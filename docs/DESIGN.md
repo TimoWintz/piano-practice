@@ -4,7 +4,7 @@ Nov 29, 2026 · @Timothée Wintz
 
 ## Vision and scope
 
-A native piano practice app that decides what to practise each day with an Anki-style memory model, instead of fixed lessons. It grades every attempt from MIDI and keeps working when practice is irregular.
+A native piano practice app that decides what to practise each day with an Anki-style memory model, instead of fixed lessons. It grades recorded performances from MIDI and keeps working when practice is irregular.
 
 | Decision | Choice |
 | --- | --- |
@@ -55,15 +55,15 @@ Every unit of practice is an item with its own memory state. An item stays in ac
 ### Two regimes
 
 - **Acquisition.** The app sets the tempo to keep the success rate in a target band. Wait mode and full feedback are allowed. An item graduates after clean takes at target tempo on at least two different days.
-- **Retention.** The item has an FSRS memory state. The first cold attempt of the day is played in keep-going mode, without guidance, and feedback comes after the attempt. Later attempts that day belong to the acquisition loop.
+- **Retention.** The item has an FSRS memory state. A cold review is a direct, unguided attempt in keep-going mode, with feedback afterwards. The player must be playing that material for the first time that day. For example, after playing bars 5–8 in a whole piece, an isolated take of bars 5–8 counts as practice. Schedule the cold review before any overlapping warm-up. If a segment and its chain are both due, choose one for the cold review. Later takes can still guide the acquisition loop.
 
 ### Grading from MIDI
 
 Each attempt is aligned to the score, then measured:
 
 - wrong, missed and extra notes
-- timing residuals around a smoothed tempo curve, so a deliberately slower tempo is not penalised
-- hesitations, from long gaps between notes
+- timing residuals around the player's local tempo, with achieved tempo reported separately against the target
+- hesitations, from gaps longer than the written interval (including rests) at the surrounding tempo. Estimate that tempo from neighbouring onsets, excluding the gap being tested
 - synchrony between the hands
 - legato and staccato, from note-off times
 - evenness, from velocity; voicing at intermediate level
@@ -71,14 +71,18 @@ Each attempt is aligned to the score, then measured:
 
 ### Mapping a cold attempt to an FSRS rating
 
+First check that the MIDI capture is usable. A device disconnect can look like a player stopping. Mark a known capture failure as ungraded, retain the events and record any passage already played as an exposure. Only a valid cold review updates FSRS.
+
+Define the minimum passing performance for the segment before the take. It requires a complete, continuous play-through within agreed limits for pitch errors, hesitations and minimum tempo. The minimum tempo can be lower than the target. Award the highest rating whose criteria are met. FSRS interprets Hard as successful recall with difficulty. [Anki manual](https://docs.ankiweb.net/deck-options.html#fsrs)
+
 | Rating | Cold attempt |
 | --- | --- |
-| Again | Stopped or restarted |
-| Hard | Complete, but with errors or below target tempo |
-| Good | Clean at target tempo |
+| Again | Stopped, restarted, or completed the passage below the passing standard |
+| Hard | Met the passing standard, with errors, hesitation or a tempo below target |
+| Good | Clean at target tempo or faster |
 | Easy | Clean, above target tempo, with even timing |
 
-The raw metrics are always logged alongside the rating. The thresholds can then be recalibrated from the learner's own data and the whole history recomputed.
+Store the raw metrics alongside each rating so the thresholds can be recalibrated from the learner's own data and the history recomputed.
 
 ## Scheduling and irregular practice
 
@@ -86,7 +90,7 @@ The planner fills the time the learner has today, and nothing is ever shown as o
 
 - **Time budget, not a due list.** The learner says "15 minutes". The planner picks the items with the highest expected benefit per minute, under interleaving constraints and a cap on new material.
 - **Priority from model state, not due date.** Priority combines retrievability, the expected stability gain and the learner's goals, such as a recital date. In Anki's backlog simulations, sorting by due date was one of the worst orders.
-- **Implicit credit.** An attempt on a chain or a tune also credits its parts and prerequisite skills by a fraction, as in Math Academy's FIRe model.
+- **Implicit credit.** Log which passages the player actually reached in a seam, chain or tune, including an unscored play-through. Those exposures determine which later attempts can count as cold. The planner can give fractional credit to practised parts and prerequisite skills, as in Math Academy's FIRe model. Store this credit separately from the direct reviews used to update and fit FSRS.
 - **Re-entry after a break.** A 3 to 5 minute diagnostic of cold plays near the edge of competence updates the model. A short consolidation phase follows, then new material. Beginners step back down the skill graph rather than resume where they stopped.
 - **No streaks.** Progress shows as repertoire health and weekly minutes, so a missed week does not read as failure.
 - **Transparent choices.** Each item shows why it was chosen now. The learner also sees their own retention for interleaved versus blocked passages.
@@ -150,7 +154,7 @@ The first user sits around level 2 to 3, so v0.1 covers levels 1 to 3. The ceili
 
 ## Technical architecture
 
-Everything is written in Rust, and an existing crate covers every part except the aligner. Verovio gives each note one ID shared by the score model and the SVG drawing, so the aligner, the feedback colours and the event log all speak the same IDs.
+Everything is written in Rust, and an existing crate covers every part except the aligner. The score model assigns each written note a stable ID within an immutable score revision. Unfolding repeats gives each visit to that note its own occurrence ID. The aligner and event log refer to occurrences, so a missed note on the second pass can be traced to that pass. The desktop renderer maps the written note ID to its SVG element in Verovio.
 
 | Part | Crate | Note |
 | --- | --- | --- |
@@ -180,23 +184,39 @@ piano/
 
 ### Aligner
 
-- **Levels 1 to 3.** Group score notes that sound together and played notes whose onsets are close. Align the two sequences by dynamic programming, scoring how well the pitch sets match. The output lists matched, missed and extra notes; the metrics are computed on top.
+- **Levels 1 to 3.** Start with measured MusicXML passages containing one voice per hand, written rests, block chords and simple repeats. Report unsupported notation when importing a segment. Align the written onsets to the played notes by dynamic programming, using pitch sets and the expected interval at the player's tempo. Allow the notes of a written chord to arrive slightly apart. Preserve separate attacks when the score calls for two fast notes in succession. Keep the original MIDI timestamps for measuring hand synchrony and hesitations.
 - **Level 4 and above.** Link [Nakamura's alignment tool](https://midialignment.github.io/demo.html) (C++, MIT licence) through FFI. [Parangonar](https://pypi.org/project/parangonar) is the Python reference to compare against.
 - **Repeats** are unfolded at import. Segments are scored separately, which avoids the failures symbolic aligners show on scores with repeats.
 
 ### Event log
 
-Every MIDI event of every attempt goes into an append-only SQLite log. The model state is derived from it and can be recomputed whenever the model or the rating thresholds change.
+Keep the original score revision and the versioned segment definition, including its boundaries in the unfolded score. Each attempt has an entry in the append-only SQLite log with the following fields.
+
+- The score and segment revisions, practice day, mode, guidance and target tempo.
+- Raw MIDI messages in capture order, with timestamps relative to the start of the take, the end time and any reported capture failure.
+- The passages played, whether the attempt qualified as a cold review, and any indirect credit.
+- The evaluator version, grading thresholds, alignment by occurrence, raw metrics and resulting grade or reason the take was ungraded.
+
+Live capture and CLI replay feed the same evaluator. Replaying a take with its original inputs and evaluator must reproduce the same alignment, metrics and grade. After a scoring change, append a new evaluation linked to the original take. Rebuild FSRS history in practice order, selecting one evaluation for each eligible review.
 
 ## Milestones
 
 Milestone 1 tests the riskiest assumption first: that grading from MIDI is reliable. Each later milestone builds on daily use by the first user.
 
-1. **Command-line loop.** Load a MusicXML piece, pick a segment, play it, align, print a report, log everything to SQLite. Gate: the grades agree with the player's own judgement of the attempts.
+1. **Command-line loop.** Load a MusicXML piece, pick a segment, capture or replay a take, and print a report identifying errors by score position. Save the take and its evaluation in SQLite. The replay checks below determine when the evaluator is ready for scheduling.
 2. **Scheduling.** Daily cold attempt, rating, FSRS update; a session planned for a time budget; the tempo ladder with a click sent over MIDI out. Gate: a week of daily practice without fighting the schedule.
 3. **Desktop interface.** Tauri with Verovio, wrong notes coloured on the score, a segment editor where bars are clicked to define segments.
 4. **Learning from the data.** Refit the FSRS parameters on the first user's attempts, start within-user randomisation, analyse in R.
 5. **Later.** Android; the beginner skill graph with generators; reading drills; sight-reading; the polyphonic evaluator for levels 4 and 5.
+
+### Milestone 1 acceptance checks
+
+Replay a small corpus of scores and timestamped takes automatically through the CLI. Include a clean reference and examples of a substituted, missed or extra note, a hesitation and a stop. Annotate the expected events by bar, beat and repeat occurrence. For real takes, have the player grade the performance before seeing the CLI report. Reserve several real takes for a final check and tune on the remaining examples.
+
+- **Alignment.** On the controlled examples, each injected error must match its annotation in both kind and position. Include a slightly spread block chord and two fast successive notes. Expect one chord in the first case and two attacks in the second.
+- **Timing.** Play the same phrase at a uniformly slower tempo and with one added pause. Expect a lower achieved tempo and no hesitation in the first take, and one hesitation at the annotated beat in the second. A written rest of the same length should pass.
+- **Replay.** Reload a saved take after closing the CLI and compare its alignment, metrics and grade with the live report. Include an error on the second pass of a repeat and a disconnected input mid-take. The error must identify the correct pass and the interrupted capture must remain ungraded.
+- **Player agreement.** Before opening the held-out takes, set acceptance thresholds for pitch-error detection by type and location, hesitation and stop detection, and agreement on the overall grade. Report missed events and false alarms alongside grade disagreements. Advance to scheduling when the controlled examples pass and the held-out results meet those thresholds.
 
 ## Open questions and risks
 
