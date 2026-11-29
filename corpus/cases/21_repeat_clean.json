@@ -1,0 +1,13 @@
+{
+  "description": "clean play through a repeat with first and second endings",
+  "score": "../scores/repeat_endings.musicxml",
+  "segment": "all",
+  "target_bpm": 90,
+  "take": "../takes/repeat_clean.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "good",
+    "findings": [],
+    "reached_to": "5"
+  }
+}

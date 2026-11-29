@@ -1,0 +1,21 @@
+{
+  "description": "wrong note inside a left-hand chord: F3 for G3",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/wrong_chord_note.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [
+      {
+        "kind": "wrong_note",
+        "bar": "2",
+        "beat": 1,
+        "hand": "left",
+        "written": "G3",
+        "played": "F3"
+      }
+    ]
+  }
+}

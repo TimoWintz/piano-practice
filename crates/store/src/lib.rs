@@ -1,0 +1,657 @@
+//! Append-only SQLite event log.
+//!
+//! Rows are only ever inserted: triggers reject UPDATE and DELETE. A scoring
+//! change appends a new evaluation that points at the take (and at the
+//! evaluation it replaces). The schema is plain so it can be read from R with
+//! DBI/RSQLite.
+
+use anyhow::{anyhow, Context, Result};
+use midi_io::{CaptureFailure, RawTake, TimedMessage};
+use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+pub const SCHEMA_VERSION: i64 = 1;
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+-- An immutable score revision: the MusicXML text exactly as imported.
+CREATE TABLE IF NOT EXISTS scores (
+    revision    TEXT PRIMARY KEY,
+    title       TEXT NOT NULL,
+    source_name TEXT,
+    musicxml    TEXT NOT NULL,
+    imported_at TEXT NOT NULL
+);
+
+-- A versioned segment definition: boundaries in the unfolded score.
+CREATE TABLE IF NOT EXISTS segments (
+    id             INTEGER PRIMARY KEY,
+    revision       TEXT NOT NULL UNIQUE,
+    score_revision TEXT NOT NULL REFERENCES scores(revision),
+    name           TEXT NOT NULL,
+    spec           TEXT NOT NULL,
+    unfolded_start INTEGER NOT NULL,
+    unfolded_end   INTEGER NOT NULL,
+    target_bpm     REAL NOT NULL,
+    created_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS takes (
+    id                     INTEGER PRIMARY KEY,
+    segment_id             INTEGER NOT NULL REFERENCES segments(id),
+    score_revision         TEXT NOT NULL,
+    segment_revision       TEXT NOT NULL,
+    recorded_at            TEXT NOT NULL,
+    practice_day           TEXT NOT NULL,
+    mode                   TEXT NOT NULL,   -- 'cold' or 'practice'
+    guidance               TEXT NOT NULL,   -- 'none' in milestone 1
+    target_bpm             REAL NOT NULL,
+    source                 TEXT NOT NULL,   -- 'live' or the file it came from
+    device                 TEXT,
+    end_us                 INTEGER NOT NULL,
+    capture_failure_at_us  INTEGER,
+    capture_failure_reason TEXT
+);
+
+-- Raw MIDI messages in capture order, timestamps relative to the take start.
+CREATE TABLE IF NOT EXISTS take_messages (
+    take_id INTEGER NOT NULL REFERENCES takes(id),
+    seq     INTEGER NOT NULL,
+    t_us    INTEGER NOT NULL,
+    status  INTEGER,
+    data1   INTEGER,
+    data2   INTEGER,
+    bytes   BLOB NOT NULL,
+    PRIMARY KEY (take_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS evaluations (
+    id                INTEGER PRIMARY KEY,
+    take_id           INTEGER NOT NULL REFERENCES takes(id),
+    replaces          INTEGER REFERENCES evaluations(id),
+    created_at        TEXT NOT NULL,
+    evaluator_version TEXT NOT NULL,
+    thresholds        TEXT NOT NULL,   -- JSON
+    alignment         TEXT NOT NULL,   -- JSON, by occurrence
+    findings          TEXT NOT NULL,   -- JSON
+    metrics           TEXT NOT NULL,   -- JSON
+    passages          TEXT NOT NULL,   -- JSON: passages actually reached
+    rating            TEXT,            -- again/hard/good/easy, NULL if ungraded
+    rating_reasons    TEXT NOT NULL,   -- JSON list
+    ungraded_reason   TEXT,
+    cold_review       INTEGER NOT NULL,
+    indirect_credit   TEXT NOT NULL    -- JSON
+);
+
+CREATE INDEX IF NOT EXISTS takes_by_day ON takes(score_revision, practice_day);
+CREATE INDEX IF NOT EXISTS evaluations_by_take ON evaluations(take_id);
+"#;
+
+const APPEND_ONLY: [&str; 5] = [
+    "scores",
+    "segments",
+    "takes",
+    "take_messages",
+    "evaluations",
+];
+
+pub struct Store {
+    conn: Connection,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SegmentRow {
+    pub id: i64,
+    pub revision: String,
+    pub score_revision: String,
+    pub name: String,
+    pub spec: String,
+    pub unfolded_start: usize,
+    pub unfolded_end: usize,
+    pub target_bpm: f64,
+    pub created_at: String,
+}
+
+pub struct NewSegment<'a> {
+    pub score_revision: &'a str,
+    pub name: &'a str,
+    pub spec: &'a str,
+    pub unfolded_start: usize,
+    pub unfolded_end: usize,
+    pub target_bpm: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TakeRow {
+    pub id: i64,
+    pub segment_id: i64,
+    pub score_revision: String,
+    pub segment_revision: String,
+    pub recorded_at: String,
+    pub practice_day: String,
+    pub mode: String,
+    pub guidance: String,
+    pub target_bpm: f64,
+    pub source: String,
+}
+
+pub struct NewTake<'a> {
+    pub segment: &'a SegmentRow,
+    pub recorded_at: &'a str,
+    pub practice_day: &'a str,
+    pub mode: &'a str,
+    pub guidance: &'a str,
+    pub target_bpm: f64,
+    pub source: &'a str,
+}
+
+/// An evaluation as stored; the JSON fields are produced by the evaluator.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EvaluationRecord {
+    pub replaces: Option<i64>,
+    pub created_at: String,
+    pub evaluator_version: String,
+    pub thresholds: String,
+    pub alignment: String,
+    pub findings: String,
+    pub metrics: String,
+    pub passages: String,
+    pub rating: Option<String>,
+    pub rating_reasons: String,
+    pub ungraded_reason: Option<String>,
+    pub cold_review: bool,
+    pub indirect_credit: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EvaluationRow {
+    pub id: i64,
+    pub take_id: i64,
+    pub record: EvaluationRecord,
+}
+
+/// Content hash of a segment's boundaries within a score revision.
+pub fn segment_revision(score_revision: &str, start: usize, end: usize) -> String {
+    let mut h = Sha256::new();
+    h.update(format!("{score_revision}:{start}:{end}").as_bytes());
+    h.finalize()
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Store> {
+        if let Some(dir) = path.parent() {
+            if !dir.as_os_str().is_empty() {
+                std::fs::create_dir_all(dir)
+                    .with_context(|| format!("creating {}", dir.display()))?;
+            }
+        }
+        let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
+        Self::init(conn)
+    }
+
+    pub fn open_in_memory() -> Result<Store> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> Result<Store> {
+        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        conn.execute_batch(SCHEMA)?;
+        for t in APPEND_ONLY {
+            conn.execute_batch(&format!(
+                "CREATE TRIGGER IF NOT EXISTS {t}_no_update BEFORE UPDATE ON {t} \
+                 BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;\n\
+                 CREATE TRIGGER IF NOT EXISTS {t}_no_delete BEFORE DELETE ON {t} \
+                 BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;"
+            ))?;
+        }
+        let version: Option<String> = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'schema_version'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match version {
+            None => {
+                conn.execute(
+                    "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
+                    [SCHEMA_VERSION.to_string()],
+                )?;
+            }
+            Some(v) if v == SCHEMA_VERSION.to_string() => {}
+            Some(v) => {
+                return Err(anyhow!(
+                    "database schema version {v} is not supported (expected {SCHEMA_VERSION})"
+                ))
+            }
+        }
+        Ok(Store { conn })
+    }
+
+    /// Store a score revision; returns false if it was already there.
+    pub fn put_score(
+        &self,
+        revision: &str,
+        title: &str,
+        source_name: Option<&str>,
+        xml: &str,
+        now: &str,
+    ) -> Result<bool> {
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO scores (revision, title, source_name, musicxml, imported_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![revision, title, source_name, xml, now],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// The stored MusicXML of a revision.
+    pub fn score_xml(&self, revision: &str) -> Result<String> {
+        self.conn
+            .query_row(
+                "SELECT musicxml FROM scores WHERE revision = ?1",
+                [revision],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| anyhow!("score revision {revision} is not in the database"))
+    }
+
+    /// Revisions starting with `prefix`, with their titles.
+    pub fn find_scores(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT revision, title FROM scores WHERE revision LIKE ?1 || '%' ORDER BY imported_at",
+        )?;
+        let rows = st.query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn put_segment(&self, s: &NewSegment, now: &str) -> Result<(SegmentRow, bool)> {
+        let revision = segment_revision(s.score_revision, s.unfolded_start, s.unfolded_end);
+        if let Some(existing) = self.segment_by_revision(&revision)? {
+            return Ok((existing, false));
+        }
+        self.conn.execute(
+            "INSERT INTO segments (revision, score_revision, name, spec, unfolded_start, unfolded_end, target_bpm, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![revision, s.score_revision, s.name, s.spec, s.unfolded_start as i64, s.unfolded_end as i64, s.target_bpm, now],
+        )?;
+        Ok((self.segment(self.conn.last_insert_rowid())?, true))
+    }
+
+    fn segment_from_row(r: &rusqlite::Row) -> rusqlite::Result<SegmentRow> {
+        Ok(SegmentRow {
+            id: r.get(0)?,
+            revision: r.get(1)?,
+            score_revision: r.get(2)?,
+            name: r.get(3)?,
+            spec: r.get(4)?,
+            unfolded_start: r.get::<_, i64>(5)? as usize,
+            unfolded_end: r.get::<_, i64>(6)? as usize,
+            target_bpm: r.get(7)?,
+            created_at: r.get(8)?,
+        })
+    }
+
+    const SEGMENT_COLS: &'static str =
+        "id, revision, score_revision, name, spec, unfolded_start, unfolded_end, target_bpm, created_at";
+
+    fn segment_by_revision(&self, revision: &str) -> Result<Option<SegmentRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {} FROM segments WHERE revision = ?1",
+                    Self::SEGMENT_COLS
+                ),
+                [revision],
+                Self::segment_from_row,
+            )
+            .optional()?)
+    }
+
+    pub fn segment(&self, id: i64) -> Result<SegmentRow> {
+        self.conn
+            .query_row(
+                &format!("SELECT {} FROM segments WHERE id = ?1", Self::SEGMENT_COLS),
+                [id],
+                Self::segment_from_row,
+            )
+            .optional()?
+            .ok_or_else(|| anyhow!("no segment with id {id}"))
+    }
+
+    pub fn segments(&self) -> Result<Vec<SegmentRow>> {
+        let mut st = self.conn.prepare(&format!(
+            "SELECT {} FROM segments ORDER BY id",
+            Self::SEGMENT_COLS
+        ))?;
+        let rows = st.query_map([], Self::segment_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn insert_take(&mut self, t: &NewTake, raw: &RawTake) -> Result<i64> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO takes (segment_id, score_revision, segment_revision, recorded_at, practice_day, mode, guidance,
+                                target_bpm, source, device, end_us, capture_failure_at_us, capture_failure_reason)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                t.segment.id,
+                t.segment.score_revision,
+                t.segment.revision,
+                t.recorded_at,
+                t.practice_day,
+                t.mode,
+                t.guidance,
+                t.target_bpm,
+                t.source,
+                raw.device,
+                raw.end_us as i64,
+                raw.capture_failure.as_ref().map(|f| f.at_us as i64),
+                raw.capture_failure.as_ref().map(|f| f.reason.clone()),
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        {
+            let mut st = tx.prepare(
+                "INSERT INTO take_messages (take_id, seq, t_us, status, data1, data2, bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for (seq, m) in raw.messages.iter().enumerate() {
+                st.execute(params![
+                    id,
+                    seq as i64,
+                    m.t_us as i64,
+                    m.bytes.first().map(|&b| b as i64),
+                    m.bytes.get(1).map(|&b| b as i64),
+                    m.bytes.get(2).map(|&b| b as i64),
+                    m.bytes,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(id)
+    }
+
+    const TAKE_COLS: &'static str =
+        "id, segment_id, score_revision, segment_revision, recorded_at, practice_day, mode, guidance, target_bpm, source";
+
+    fn take_from_row(r: &rusqlite::Row) -> rusqlite::Result<TakeRow> {
+        Ok(TakeRow {
+            id: r.get(0)?,
+            segment_id: r.get(1)?,
+            score_revision: r.get(2)?,
+            segment_revision: r.get(3)?,
+            recorded_at: r.get(4)?,
+            practice_day: r.get(5)?,
+            mode: r.get(6)?,
+            guidance: r.get(7)?,
+            target_bpm: r.get(8)?,
+            source: r.get(9)?,
+        })
+    }
+
+    pub fn take(&self, id: i64) -> Result<(TakeRow, RawTake)> {
+        let row = self
+            .conn
+            .query_row(
+                &format!("SELECT {} FROM takes WHERE id = ?1", Self::TAKE_COLS),
+                [id],
+                Self::take_from_row,
+            )
+            .optional()?
+            .ok_or_else(|| anyhow!("no take with id {id}"))?;
+        let (device, end_us, f_at, f_reason): (Option<String>, i64, Option<i64>, Option<String>) = self.conn.query_row(
+            "SELECT device, end_us, capture_failure_at_us, capture_failure_reason FROM takes WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        let mut st = self
+            .conn
+            .prepare("SELECT t_us, bytes FROM take_messages WHERE take_id = ?1 ORDER BY seq")?;
+        let messages = st
+            .query_map([id], |r| {
+                Ok(TimedMessage {
+                    t_us: r.get::<_, i64>(0)? as u64,
+                    bytes: r.get(1)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let capture_failure = f_at.map(|at| CaptureFailure {
+            at_us: at as u64,
+            reason: f_reason.unwrap_or_default(),
+        });
+        Ok((
+            row,
+            RawTake {
+                device,
+                messages,
+                end_us: end_us as u64,
+                capture_failure,
+            },
+        ))
+    }
+
+    pub fn takes(&self, segment: Option<i64>) -> Result<Vec<TakeRow>> {
+        let sql = format!(
+            "SELECT {} FROM takes WHERE (?1 IS NULL OR segment_id = ?1) ORDER BY id",
+            Self::TAKE_COLS
+        );
+        let mut st = self.conn.prepare(&sql)?;
+        let rows = st.query_map([segment], Self::take_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn insert_evaluation(&self, take_id: i64, e: &EvaluationRecord) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO evaluations (take_id, replaces, created_at, evaluator_version, thresholds, alignment, findings,
+                                      metrics, passages, rating, rating_reasons, ungraded_reason, cold_review, indirect_credit)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            params![
+                take_id,
+                e.replaces,
+                e.created_at,
+                e.evaluator_version,
+                e.thresholds,
+                e.alignment,
+                e.findings,
+                e.metrics,
+                e.passages,
+                e.rating,
+                e.rating_reasons,
+                e.ungraded_reason,
+                e.cold_review,
+                e.indirect_credit
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Evaluations of a take, oldest first.
+    pub fn evaluations(&self, take_id: i64) -> Result<Vec<EvaluationRow>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, take_id, replaces, created_at, evaluator_version, thresholds, alignment, findings, metrics,
+                    passages, rating, rating_reasons, ungraded_reason, cold_review, indirect_credit
+             FROM evaluations WHERE take_id = ?1 ORDER BY id",
+        )?;
+        let rows = st.query_map([take_id], |r| {
+            Ok(EvaluationRow {
+                id: r.get(0)?,
+                take_id: r.get(1)?,
+                record: EvaluationRecord {
+                    replaces: r.get(2)?,
+                    created_at: r.get(3)?,
+                    evaluator_version: r.get(4)?,
+                    thresholds: r.get(5)?,
+                    alignment: r.get(6)?,
+                    findings: r.get(7)?,
+                    metrics: r.get(8)?,
+                    passages: r.get(9)?,
+                    rating: r.get(10)?,
+                    rating_reasons: r.get(11)?,
+                    ungraded_reason: r.get(12)?,
+                    cold_review: r.get(13)?,
+                    indirect_credit: r.get(14)?,
+                },
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Passages JSON of the latest evaluation of each take of this score on
+    /// `day` recorded before `before_take`. Used to decide whether a take is
+    /// the first contact with its material that day.
+    pub fn earlier_passages(
+        &self,
+        score_revision: &str,
+        day: &str,
+        before_take: i64,
+    ) -> Result<Vec<(i64, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT t.id, e.passages FROM takes t
+             JOIN evaluations e ON e.id = (SELECT MAX(id) FROM evaluations WHERE take_id = t.id)
+             WHERE t.score_revision = ?1 AND t.practice_day = ?2 AND t.id < ?3
+             ORDER BY t.id",
+        )?;
+        let rows = st.query_map(params![score_revision, day, before_take], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_take() -> RawTake {
+        RawTake {
+            device: Some("Test piano".into()),
+            messages: vec![
+                TimedMessage {
+                    t_us: 0,
+                    bytes: vec![0x90, 60, 70],
+                },
+                TimedMessage {
+                    t_us: 500_000,
+                    bytes: vec![0x80, 60, 0],
+                },
+                TimedMessage {
+                    t_us: 600_000,
+                    bytes: vec![0xB0, 64, 127],
+                },
+            ],
+            end_us: 1_000_000,
+            capture_failure: Some(CaptureFailure {
+                at_us: 900_000,
+                reason: "unplugged".into(),
+            }),
+        }
+    }
+
+    fn eval_record() -> EvaluationRecord {
+        EvaluationRecord {
+            replaces: None,
+            created_at: "2026-11-29T10:00:00".into(),
+            evaluator_version: "0.1.0".into(),
+            thresholds: "{}".into(),
+            alignment: "{}".into(),
+            findings: "[]".into(),
+            metrics: "{}".into(),
+            passages: "[]".into(),
+            rating: None,
+            rating_reasons: "[]".into(),
+            ungraded_reason: Some("capture failure".into()),
+            cold_review: false,
+            indirect_credit: "[]".into(),
+        }
+    }
+
+    #[test]
+    fn round_trip_and_append_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log.sqlite3");
+        let take_id;
+        {
+            let mut s = Store::open(&path).unwrap();
+            assert!(s
+                .put_score("abc", "T", Some("t.musicxml"), "<x/>", "now")
+                .unwrap());
+            assert!(!s
+                .put_score("abc", "T", Some("t.musicxml"), "<x/>", "now")
+                .unwrap());
+            let (seg, new) = s
+                .put_segment(
+                    &NewSegment {
+                        score_revision: "abc",
+                        name: "A",
+                        spec: "1-2",
+                        unfolded_start: 0,
+                        unfolded_end: 1,
+                        target_bpm: 90.0,
+                    },
+                    "now",
+                )
+                .unwrap();
+            assert!(new);
+            let (again, new) = s
+                .put_segment(
+                    &NewSegment {
+                        score_revision: "abc",
+                        name: "B",
+                        spec: "1-2",
+                        unfolded_start: 0,
+                        unfolded_end: 1,
+                        target_bpm: 80.0,
+                    },
+                    "now",
+                )
+                .unwrap();
+            assert!(!new);
+            assert_eq!(again, seg);
+            take_id = s
+                .insert_take(
+                    &NewTake {
+                        segment: &seg,
+                        recorded_at: "now",
+                        practice_day: "2026-11-29",
+                        mode: "cold",
+                        guidance: "none",
+                        target_bpm: 90.0,
+                        source: "live",
+                    },
+                    &sample_take(),
+                )
+                .unwrap();
+            s.insert_evaluation(take_id, &eval_record()).unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let (row, raw) = s.take(take_id).unwrap();
+        assert_eq!(raw, sample_take());
+        assert_eq!(row.mode, "cold");
+        assert_eq!(s.evaluations(take_id).unwrap()[0].record, eval_record());
+        assert_eq!(
+            s.earlier_passages("abc", "2026-11-29", take_id + 1)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(s.score_xml("abc").unwrap(), "<x/>");
+
+        let err = s
+            .conn
+            .execute("UPDATE takes SET mode = 'practice'", [])
+            .unwrap_err();
+        assert!(err.to_string().contains("append-only"));
+        let err = s.conn.execute("DELETE FROM evaluations", []).unwrap_err();
+        assert!(err.to_string().contains("append-only"));
+    }
+}

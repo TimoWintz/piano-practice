@@ -1,0 +1,21 @@
+{
+  "description": "substituted note: F4 for E4 at bar 3 beat 2",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/wrong_note.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [
+      {
+        "kind": "wrong_note",
+        "bar": "3",
+        "beat": 2,
+        "hand": "right",
+        "written": "E4",
+        "played": "F4"
+      }
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "description": "three pitch errors: below the passing standard",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/many_errors.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "again",
+    "findings": [
+      {
+        "kind": "wrong_note",
+        "bar": "1",
+        "beat": 2,
+        "written": "D4",
+        "played": "E4"
+      },
+      {
+        "kind": "missed_note",
+        "bar": "3",
+        "beat": 3,
+        "written": "D4"
+      },
+      {
+        "kind": "extra_note",
+        "bar": "4",
+        "beat": 3,
+        "played": "C5"
+      }
+    ]
+  }
+}

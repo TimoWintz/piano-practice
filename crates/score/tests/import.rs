@@ -1,0 +1,129 @@
+use score::{load_file, pitch_name, Hand, Segment};
+use std::path::PathBuf;
+
+fn corpus(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/scores")
+        .join(name)
+}
+
+#[test]
+fn five_finger_study_imports() {
+    let (score, xml) = load_file(&corpus("five_finger_c.musicxml")).unwrap();
+    assert!(xml.contains("score-partwise"));
+    assert_eq!(score.title, "Five-finger study in C");
+    assert_eq!(score.tempo_bpm, Some(100.0));
+    assert_eq!(score.measures.len(), 5);
+    assert_eq!(score.unfolded.len(), 5);
+    assert!(score.unsupported.is_empty(), "{:?}", score.unsupported);
+    assert_eq!(score.revision.len(), 64);
+
+    let seg = Segment::resolve(&score, "all").unwrap();
+    let notes = seg.expected_notes(&score);
+    let rh: Vec<_> = notes.iter().filter(|n| n.hand == Hand::Right).collect();
+    let lh: Vec<_> = notes.iter().filter(|n| n.hand == Hand::Left).collect();
+    assert_eq!(rh.len(), 4 + 2 + 3 + 7 + 3);
+    assert_eq!(lh.len(), 1 + 4 + 1 + 4 + 1);
+    // Bar 2 beat 1: the left-hand chord.
+    let chord: Vec<_> = lh
+        .iter()
+        .filter(|n| n.position.bar == "2" && n.position.beat == 1.0)
+        .map(|n| pitch_name(n.pitch))
+        .collect();
+    assert_eq!(chord, ["C3", "E3", "G3"]);
+    // Sixteenths in bar 4.
+    let b4: Vec<_> = rh
+        .iter()
+        .filter(|n| n.position.bar == "4")
+        .map(|n| n.position.beat)
+        .collect();
+    assert_eq!(b4, [1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0]);
+    assert!(rh
+        .iter()
+        .any(|n| n.position.bar == "4" && n.position.beat == 4.0 && n.staccato));
+}
+
+#[test]
+fn repeats_unfold_with_endings_and_ties_merge() {
+    let (score, _) = load_file(&corpus("repeat_endings.musicxml")).unwrap();
+    let order: Vec<(String, u32)> = score
+        .unfolded
+        .iter()
+        .map(|u| (score.measures[u.measure].number.clone(), u.pass))
+        .collect();
+    let expect: Vec<(String, u32)> = [
+        ("1", 1),
+        ("2", 1),
+        ("3", 1),
+        ("1", 2),
+        ("2", 2),
+        ("4", 2),
+        ("5", 1),
+    ]
+    .iter()
+    .map(|(a, b)| (a.to_string(), *b))
+    .collect();
+    assert_eq!(order, expect);
+
+    let all = Segment::resolve(&score, "all").unwrap();
+    let notes = all.expected_notes(&score);
+    // The tied C4 from bar 4 into bar 5 is one attack lasting 5 quarters.
+    let c4: Vec<_> = notes
+        .iter()
+        .filter(|n| n.position.bar == "4" && n.hand == Hand::Right)
+        .collect();
+    assert_eq!(c4.len(), 1);
+    assert_eq!(c4[0].duration, score::Q::from_integer(5));
+    assert!(!notes
+        .iter()
+        .any(|n| n.position.bar == "5" && n.hand == Hand::Right));
+
+    // Occurrences differ by pass.
+    let bar2: Vec<_> = notes
+        .iter()
+        .filter(|n| n.position.bar == "2" && n.hand == Hand::Right)
+        .collect();
+    assert_eq!(bar2.len(), 6);
+    assert_eq!(bar2[0].occurrence.note, bar2[3].occurrence.note);
+    assert_ne!(bar2[0].occurrence, bar2[3].occurrence);
+    assert_eq!(bar2[3].position.pass, 2);
+    assert!(bar2[3].position.repeated);
+}
+
+#[test]
+fn segment_specs() {
+    let (score, _) = load_file(&corpus("repeat_endings.musicxml")).unwrap();
+    let s = Segment::resolve(&score, "1-2").unwrap();
+    assert_eq!((s.start, s.end), (0, 4)); // both passes
+    let s = Segment::resolve(&score, "1-2.1").unwrap();
+    assert_eq!((s.start, s.end), (0, 1));
+    let s = Segment::resolve(&score, "1.2-5").unwrap();
+    assert_eq!((s.start, s.end), (3, 6));
+    let s = Segment::resolve(&score, "u2-u3").unwrap();
+    assert_eq!((s.start, s.end), (1, 2));
+    assert!(Segment::resolve(&score, "9-10").is_err());
+    let s = Segment::resolve(&score, "4").unwrap();
+    assert_eq!((s.start, s.end), (5, 5));
+}
+
+#[test]
+fn unsupported_notation_is_reported() {
+    let xml = r#"<?xml version="1.0"?>
+<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+<note><grace/><pitch><step>D</step><octave>4</octave></pitch><voice>1</voice></note>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+<backup><duration>1</duration></backup>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>2</voice></note>
+<note><pitch><step>F</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><notations><ornaments><trill-mark/></ornaments></notations></note>
+</measure>
+<measure number="2"><direction><direction-type><words>D.C.</words></direction-type><sound dacapo="yes"/></direction>
+<note><rest/><duration>2</duration></note></measure>
+</part></score-partwise>"#;
+    let score = score::parse_musicxml(xml).unwrap();
+    let what: Vec<_> = score.unsupported.iter().map(|u| u.what.as_str()).collect();
+    assert!(what.contains(&"grace note"));
+    assert!(what.contains(&"ornament"));
+    assert!(what.contains(&"two voices in one hand"));
+    assert!(what.contains(&"D.C./D.S./coda jump (not unfolded)"));
+}

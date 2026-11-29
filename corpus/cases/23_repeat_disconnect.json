@@ -1,0 +1,13 @@
+{
+  "description": "input disconnects at the repeat: ungraded",
+  "score": "../scores/repeat_endings.musicxml",
+  "segment": "all",
+  "target_bpm": 90,
+  "take": "../takes/repeat_disconnect.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "ungraded",
+    "findings": [],
+    "reached_to": "3"
+  }
+}

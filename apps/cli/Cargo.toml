@@ -1,0 +1,29 @@
+[package]
+name = "piano-cli"
+description = "Command-line practice loop: load a score, pick a segment, capture or replay a take, report"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "piano"
+path = "src/main.rs"
+
+[features]
+default = ["live"]
+live = ["midi_io/live"]
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+score.workspace = true
+midi_io = { workspace = true, default-features = false }
+eval.workspace = true
+store.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

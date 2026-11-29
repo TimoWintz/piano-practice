@@ -1,0 +1,16 @@
+{
+  "description": "clean, 12% above target, even timing",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/clean_fast.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "easy",
+    "findings": [],
+    "playing_bpm": [
+      110,
+      114
+    ]
+  }
+}
