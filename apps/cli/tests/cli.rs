@@ -431,3 +431,41 @@ fn every_repertoire_segment_grades_a_clean_take_as_good() {
         "adding again reuses the segments: {out}"
     );
 }
+
+#[test]
+fn score_page_highlights_the_segment_and_links_the_edition() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(&db, &["repertoire", "add", "bach-anh114"]);
+    assert!(ok, "{out}");
+    let page = dir.path().join("p.html");
+    let (ok, out) = piano(
+        &db,
+        &["score", "2", "--no-open", "--out", page.to_str().unwrap()],
+    );
+    assert!(ok, "{out}");
+    let html = std::fs::read_to_string(&page).unwrap();
+    assert!(
+        html.contains(r#"new Set(["5","6","7","8"])"#),
+        "segment 2 is bars 5-8"
+    );
+    assert!(html.contains("Segment 2: bars 5–8, first time"));
+    assert!(html.contains("anna-magdalena-04-a4.pdf"));
+    assert!(html.contains("verovio@6.4.1"));
+    // The whole piece highlights every bar once, though repeats play twice.
+    let (ok, _) = piano(
+        &db,
+        &["score", "9", "--no-open", "--out", page.to_str().unwrap()],
+    );
+    assert!(ok);
+    let html = std::fs::read_to_string(&page).unwrap();
+    let set = html
+        .split("new Set(")
+        .nth(1)
+        .unwrap()
+        .split(')')
+        .next()
+        .unwrap();
+    let bars: Vec<String> = serde_json::from_str(set).unwrap();
+    assert_eq!(bars.len(), 32);
+}

@@ -52,13 +52,16 @@ struct Library {
 }
 
 #[derive(Deserialize)]
-struct Piece {
+pub(crate) struct Piece {
     id: String,
     title: String,
     composer: String,
     level: u8,
     tempo: f64,
-    licence: String,
+    pub(crate) licence: String,
+    pub(crate) credit: String,
+    #[serde(default)]
+    pub(crate) pdf_url: Option<String>,
     segments: Vec<SegmentDef>,
 }
 
@@ -80,6 +83,16 @@ fn score_of(piece: &Piece) -> Result<(Score, &'static str)> {
         .map(|(_, x)| *x)
         .ok_or_else(|| anyhow!("no score built for {}", piece.id))?;
     Ok((parse_musicxml(xml)?, xml))
+}
+
+/// The repertoire piece whose score has this revision, if any.
+pub(crate) fn find(revision: &str) -> Result<Option<Piece>> {
+    for p in library()? {
+        if score_of(&p)?.0.revision == revision {
+            return Ok(Some(p));
+        }
+    }
+    Ok(None)
 }
 
 fn segment_name(piece: &Piece, def: &SegmentDef) -> String {
@@ -162,7 +175,7 @@ pub fn add(st: &Store, ids: &[String], all: bool) -> Result<()> {
             );
         }
     }
-    println!("\nRecord one with `piano record SEGMENT --cold --label`.");
+    println!("\nSee a segment's score with `piano score SEGMENT`; record it with `piano record SEGMENT --cold --label`.");
     Ok(())
 }
 

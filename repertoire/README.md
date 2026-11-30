@@ -50,8 +50,9 @@ These are plain practice editions, made for grading from MIDI:
   source's fingering. Dynamics, slurs, clef changes and text are not
   carried over.
 
-Read music from a full edition, such as the Mutopia PDF of the same source.
-These files are what the evaluator grades against.
+`piano score SEGMENT` shows these practice editions, with the segment's bars
+highlighted, and links the full Mutopia PDF of the same source. Read from
+the PDF when you want the slurs, dynamics and ornaments.
 
 ## How they are made
 

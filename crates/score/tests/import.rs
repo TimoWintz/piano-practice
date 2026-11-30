@@ -205,3 +205,18 @@ fn unison_of_two_voices_is_one_key_press() {
     );
     assert_eq!(notes[1].pitch, 71);
 }
+
+#[test]
+fn segment_descriptions() {
+    let (score, _) = load_file(&corpus("repeat_endings.musicxml")).unwrap();
+    let d = |spec: &str| Segment::resolve(&score, spec).unwrap().describe(&score);
+    assert_eq!(d("1-2"), "bars 1–2, first time");
+    assert_eq!(d("1.2-2.2"), "bars 1–2, second time");
+    assert_eq!(d("4"), "bar 4");
+    assert_eq!(d("all"), "bar 1 (first time) to bar 5, 7 bars");
+    let (five, _) = load_file(&corpus("five_finger_c.musicxml")).unwrap();
+    assert_eq!(
+        Segment::resolve(&five, "2-4").unwrap().describe(&five),
+        "bars 2–4"
+    );
+}

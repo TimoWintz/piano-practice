@@ -124,20 +124,41 @@ impl Segment {
             .sum()
     }
 
+    /// For people: `bars 1–4`, `bars 5–8, first time`, or
+    /// `bar 1 (first time) to bar 16 (second time), 32 bars`.
     pub fn describe(&self, score: &Score) -> String {
         let s = score.position(self.start, Q::from_integer(0));
         let e = score.position(self.end, Q::from_integer(0));
-        let mut d = format!("bars {}–{}", s.bar, e.bar);
-        if s.repeated || e.repeated {
-            d = format!(
-                "bar {}{} to bar {}{}",
-                s.bar,
-                pass_suffix(&s),
-                e.bar,
-                pass_suffix(&e)
-            );
+        let range = |a: &str, b: &str| {
+            if a == b {
+                format!("bar {a}")
+            } else {
+                format!("bars {a}–{b}")
+            }
+        };
+        if !s.repeated && !e.repeated {
+            let written = self.written_measures(score).len();
+            return if written == self.unfolded_len() {
+                range(&s.bar, &e.bar)
+            } else {
+                format!(
+                    "{} with repeats, {} bars",
+                    range(&s.bar, &e.bar),
+                    self.unfolded_len()
+                )
+            };
         }
-        format!("{d}, {} bars unfolded", self.unfolded_len())
+        if s.pass == e.pass && self.written_measures(score).len() == self.unfolded_len() {
+            return format!("{}, {}", range(&s.bar, &e.bar), time_word(s.pass));
+        }
+        format!(
+            "bar {}{} to bar {}{}, {} bars",
+            s.bar,
+            pass_suffix(&s),
+            e.bar,
+            pass_suffix(&e),
+            self.unfolded_len()
+        )
     }
 
     pub fn expected_notes(&self, score: &Score) -> Vec<ExpectedNote> {
@@ -201,9 +222,18 @@ impl Segment {
     }
 }
 
+fn time_word(pass: u32) -> String {
+    match pass {
+        1 => "first time".into(),
+        2 => "second time".into(),
+        3 => "third time".into(),
+        n => format!("time {n}"),
+    }
+}
+
 fn pass_suffix(p: &Position) -> String {
     if p.repeated {
-        format!(" (pass {})", p.pass)
+        format!(" ({})", time_word(p.pass))
     } else {
         String::new()
     }

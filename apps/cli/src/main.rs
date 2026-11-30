@@ -7,9 +7,11 @@
 mod corpus;
 mod input;
 mod labels;
+mod live;
 mod pipeline;
 mod repertoire;
 mod report;
+mod score_page;
 mod synth;
 mod validate;
 
@@ -46,20 +48,23 @@ enum Command {
     /// Pieces that come with the app, with segments already defined
     #[command(subcommand)]
     Repertoire(RepertoireCmd),
-    /// List MIDI input ports
+    /// Show the score with a segment's bars highlighted, in the browser
+    Score {
+        segment: i64,
+        /// Write the page here instead of next to the event log
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Only write the page, do not open it
+        #[arg(long)]
+        no_open: bool,
+    },
+    /// List MIDI input and output ports
     Ports,
-    /// Capture a take from the piano, save it and print the report
+    /// Capture a take from the piano after a count-in, save it and print the report
     Record {
         segment: i64,
-        /// Port index or part of its name
-        #[arg(long)]
-        port: Option<String>,
-        /// Stop after this many seconds
-        #[arg(long)]
-        seconds: Option<f64>,
-        /// Stop after this many seconds without input, once playing started
-        #[arg(long, default_value_t = 4.0)]
-        silence: f64,
+        #[command(flatten)]
+        rec: live::RecordArgs,
         #[command(flatten)]
         opts: TakeOpts,
     },
@@ -215,19 +220,32 @@ fn run(cli: Cli) -> Result<()> {
         Command::Repertoire(RepertoireCmd::Add { ref ids, all }) => {
             repertoire::add(&open()?, ids, all)
         }
+        Command::Score {
+            segment,
+            ref out,
+            no_open,
+        } => {
+            let db = db_path(&cli.db)?;
+            let dir = db
+                .parent()
+                .map(|d| d.join("pages"))
+                .unwrap_or_else(|| PathBuf::from("pages"));
+            score_page::show(&open()?, segment, &dir, out.as_deref(), !no_open).map(|_| ())
+        }
         Command::Ports => ports(),
         Command::Record {
             segment,
-            ref port,
-            seconds,
-            silence,
+            ref rec,
             ref opts,
         } => {
             let mut st = open()?;
+            let l = pipeline::load_segment(&st, segment)?;
             // Check the tempo before playing, not after.
-            pipeline::valid_tempo(opts.tempo.unwrap_or(st.segment(segment)?.target_bpm))?;
-            let raw = record(&st, segment, port.clone(), seconds, silence)?;
-            pipeline::save_and_report(&mut st, segment, raw, "live", opts)
+            let target = pipeline::valid_tempo(opts.tempo.unwrap_or(l.row.target_bpm))?;
+            let cue = live::cue(&l, target, rec.count_in);
+            let raw = record(&cue, rec)?;
+            let guidance = if rec.metronome { "metronome" } else { "none" };
+            pipeline::save_and_report(&mut st, segment, raw, "live", guidance, opts)
         }
         Command::Grade {
             segment,
@@ -240,6 +258,7 @@ fn run(cli: Cli) -> Result<()> {
                 segment,
                 raw,
                 &take.display().to_string(),
+                "none",
                 opts,
             )
         }
@@ -287,9 +306,18 @@ fn ports() -> Result<()> {
     let names = midi_io::live::list_inputs()?;
     if names.is_empty() {
         println!("No MIDI inputs found. Connect the piano over USB and try again.");
+    } else {
+        println!("Inputs (--port):");
     }
     for (i, n) in names.iter().enumerate() {
-        println!("{i}: {n}");
+        println!("  {i}: {n}");
+    }
+    let outs = midi_io::live::list_outputs()?;
+    if !outs.is_empty() {
+        println!("Outputs, for the count-in clicks (--click-port):");
+    }
+    for (i, n) in outs.iter().enumerate() {
+        println!("  {i}: {n}");
     }
     Ok(())
 }
@@ -300,75 +328,11 @@ fn ports() -> Result<()> {
 }
 
 #[cfg(feature = "live")]
-fn record(
-    st: &store::Store,
-    segment: i64,
-    port: Option<String>,
-    seconds: Option<f64>,
-    silence: f64,
-) -> Result<midi_io::RawTake> {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
-    let seg = st.segment(segment)?;
-    let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
-    if !interactive && seconds.is_none() && silence <= 0.0 {
-        anyhow::bail!(
-            "stdin is not a terminal, so Enter cannot end the take; pass --seconds or --silence"
-        );
-    }
-    eprintln!(
-        "Recording segment {} \"{}\" ({}). Play when ready; press Enter to finish{}.",
-        seg.id,
-        seg.name,
-        seg.spec,
-        if silence > 0.0 {
-            format!(" (or stop playing for {silence} s)")
-        } else {
-            String::new()
-        }
-    );
-    let stop = Arc::new(AtomicBool::new(false));
-    let done = Arc::new(AtomicBool::new(false));
-    // Only an entered line ends the take. At end of input (stdin closed or
-    // not a terminal) keep recording until --seconds or the silence timeout.
-    // The watcher gives up stdin when the take ends, for `--label`.
-    let watcher = {
-        let (stop, done) = (stop.clone(), done.clone());
-        std::thread::spawn(move || {
-            while !done.load(Ordering::SeqCst) {
-                match input::line_within(std::time::Duration::from_millis(100)) {
-                    input::Wait::Line => {
-                        stop.store(true, Ordering::SeqCst);
-                        break;
-                    }
-                    input::Wait::Timeout => {}
-                    input::Wait::Closed => break,
-                }
-            }
-        })
-    };
-    let raw = midi_io::live::capture(&midi_io::live::CaptureOptions {
-        port,
-        max_seconds: seconds,
-        stop_after_silence: (silence > 0.0).then_some(silence),
-        stop,
-    });
-    done.store(true, Ordering::SeqCst);
-    let _ = watcher.join();
-    let raw = raw?;
-    if let Some(f) = &raw.capture_failure {
-        eprintln!("Capture failed: {}", f.reason);
-    }
-    Ok(raw)
+fn record(cue: &live::Cue, args: &live::RecordArgs) -> Result<midi_io::RawTake> {
+    live::record(cue, args)
 }
 
 #[cfg(not(feature = "live"))]
-fn record(
-    _: &store::Store,
-    _: i64,
-    _: Option<String>,
-    _: Option<f64>,
-    _: f64,
-) -> Result<midi_io::RawTake> {
+fn record(_: &live::Cue, _: &live::RecordArgs) -> Result<midi_io::RawTake> {
     anyhow::bail!("this build has no live MIDI support (built without the `live` feature)")
 }

@@ -7,7 +7,7 @@
 
 use crate::{CaptureFailure, RawTake, TimedMessage};
 use anyhow::{anyhow, bail, Result};
-use midir::{Ignore, MidiInput};
+use midir::{Ignore, MidiInput, MidiOutput, MidiOutputConnection};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -33,6 +33,9 @@ pub struct CaptureOptions {
     pub stop_after_silence: Option<f64>,
     /// Set by the caller (for example when Enter is pressed) to end the take.
     pub stop: Arc<AtomicBool>,
+    /// Told the take's start and the input port's name once the port is
+    /// open, so a count-in can begin while notes are already recorded.
+    pub started: Option<std::sync::mpsc::Sender<(Instant, String)>>,
 }
 
 struct Shared {
@@ -102,6 +105,9 @@ pub fn capture(opts: &CaptureOptions) -> Result<RawTake> {
     }
 
     let start = shared.lock().unwrap().start;
+    if let Some(tx) = &opts.started {
+        let _ = tx.send((start, port_name.clone()));
+    }
     let mut failure = None;
     let mut last_port_check = Instant::now();
     loop {
@@ -145,6 +151,76 @@ pub fn capture(opts: &CaptureOptions) -> Result<RawTake> {
         end_us: end_us.max(last),
         capture_failure: failure,
     })
+}
+
+pub fn list_outputs() -> Result<Vec<String>> {
+    let output = MidiOutput::new(CLIENT)?;
+    let names = output
+        .ports()
+        .iter()
+        .map(|p| output.port_name(p).unwrap_or_else(|_| "<unnamed>".into()))
+        .collect();
+    Ok(names)
+}
+
+/// A MIDI output, for clicks sent to the piano.
+pub struct Output {
+    conn: MidiOutputConnection,
+    pub name: String,
+}
+
+impl Output {
+    pub fn send(&mut self, bytes: &[u8]) -> Result<()> {
+        self.conn
+            .send(bytes)
+            .map_err(|e| anyhow!("sending to {:?}: {e}", self.name))
+    }
+}
+
+/// Open an output: the one `selector` names (index or part of the name),
+/// else the one named like the input `like`, else the only real one.
+/// `None` when no output fits.
+pub fn open_output(selector: Option<&str>, like: Option<&str>) -> Result<Option<Output>> {
+    let output = MidiOutput::new(CLIENT)?;
+    let ports = output.ports();
+    let names: Vec<String> = ports
+        .iter()
+        .map(|p| output.port_name(p).unwrap_or_default())
+        .collect();
+    let real = |n: &String| !n.to_lowercase().contains("through");
+    let idx = match selector {
+        Some(sel) => match sel.parse::<usize>() {
+            Ok(i) if i < ports.len() => Some(i),
+            _ => names
+                .iter()
+                .position(|n| n.to_lowercase().contains(&sel.to_lowercase())),
+        },
+        None => like
+            .and_then(|l| {
+                let stem = |s: &str| {
+                    s.split([':', '('])
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_lowercase()
+                };
+                names
+                    .iter()
+                    .position(|n| n == l)
+                    .or_else(|| names.iter().position(|n| real(n) && stem(n) == stem(l)))
+            })
+            .or_else(|| {
+                let candidates: Vec<usize> =
+                    (0..names.len()).filter(|&i| real(&names[i])).collect();
+                (candidates.len() == 1).then(|| candidates[0])
+            }),
+    };
+    let Some(i) = idx else { return Ok(None) };
+    let name = names[i].clone();
+    let conn = output
+        .connect(&ports[i], "piano-practice-output")
+        .map_err(|e| anyhow!("could not open MIDI output {name:?}: {e}"))?;
+    Ok(Some(Output { conn, name }))
 }
 
 fn port_present(name: &str) -> bool {

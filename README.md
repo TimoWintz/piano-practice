@@ -29,7 +29,8 @@ practice segments already defined:
 ```bash
 piano repertoire list
 piano repertoire add bach-anh114
-piano record 1 --cold --label         # bars 1–4; `add` prints every segment's id
+piano score 1                         # the score in your browser, bars 1–4 highlighted
+piano record 1 --cold --label         # count-in, play, then answer two questions
 ```
 
 See [repertoire/README.md](repertoire/README.md) for the sources, licences
@@ -41,8 +42,9 @@ and what the practice editions leave out.
 piano import piece.musicxml              # also .mxl; prints bars, tempo, unsupported notation
 piano bars piece.musicxml                # unfolded bar order with repeat passes
 piano segment add piece.musicxml 5-8 --name "B section" --tempo 92
-piano ports                              # list MIDI inputs
-piano record 1 --cold                    # play, then press Enter (or stop for 4 s)
+piano ports                              # list MIDI inputs and outputs
+piano score 1                            # see the segment's bars highlighted in the score
+piano record 1 --cold                    # count-in, play, then press Enter (or stop for 4 s)
 piano grade 1 take.json --cold           # same pipeline, from a take file
 piano replay 7                           # re-evaluate take 7 and compare with what was stored
 piano show 7                             # print the stored report
@@ -72,6 +74,42 @@ piano export 7 take7.json
   evaluation.
 
 `piano check score.musicxml 1-4 take.json` evaluates a take without touching the log.
+
+## Recording a take
+
+`piano record SEGMENT` first says where the segment starts and which notes
+come first:
+
+```
+Segment 2: Minuet in G major, BWV Anh. 114, bars 5–8, first time
+3/4 at 104 quarter notes per minute; count-in: one bar (3 beats)
+First notes at bar 5 beat 1 (pass 1): RH C5 · LH A3
+Recording starts now. Press Enter when you have finished, or stop playing for 4 s.
+  1 2 3  play!
+```
+
+Once the MIDI input is open, it counts in one bar at the target tempo, on
+screen and with clicks sent to the piano. Start on the beat after the last
+count; if you start early, the notes are still recorded.
+
+- `--count-in N` changes the number of bars (0 for none).
+- `--click piano` (the default) plays a short high note that any digital
+  piano can sound. `--click drums` uses a General MIDI woodblock on channel
+  10, and `--click off` counts on screen only.
+- `--click-port` picks the MIDI output; by default it is the output named
+  like the input.
+- `--metronome` keeps clicking while you play. That is guidance, so the
+  take is not a cold review.
+- If the piano echoes the clicks back, they are left out of the take.
+
+## Seeing the score
+
+`piano score SEGMENT` writes a page next to the event log and opens it in
+your browser. It shows the whole score with every bar numbered and the
+segment's bars highlighted. The page engraves the MusicXML with
+[Verovio](https://www.verovio.org) 6.4.1, loaded from jsDelivr, so it needs a
+connection the first time. For the starter pieces it also links the full
+Mutopia edition as a PDF, with slurs, dynamics and ornaments.
 
 ## What the report contains
 

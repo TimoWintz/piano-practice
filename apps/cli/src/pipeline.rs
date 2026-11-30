@@ -348,6 +348,7 @@ pub fn save_and_report(
     segment_id: i64,
     raw: RawTake,
     source: &str,
+    guidance: &str,
     opts: &TakeOpts,
 ) -> Result<()> {
     let l = load_segment(st, segment_id)?;
@@ -359,14 +360,16 @@ pub fn save_and_report(
     // Every take already in the log was recorded before this one.
     let first_contact =
         first_contact_today(st, &l.row.score_revision, &day, i64::MAX, &e.passages)?;
-    let cold_review = opts.cold && e.outcome.rating().is_some() && first_contact;
+    // A cold review is unguided, graded, and the first contact of the day.
+    let cold_review =
+        opts.cold && guidance == "none" && e.outcome.rating().is_some() && first_contact;
     let (take_id, eval_id) = st.insert_take_with_evaluation(
         &NewTake {
             segment: &l.row,
             recorded_at: &recorded_at,
             practice_day: &day,
             mode: if opts.cold { "cold" } else { "practice" },
-            guidance: "none",
+            guidance,
             target_bpm: target,
             source,
         },
@@ -404,6 +407,7 @@ pub fn save_and_report(
                 (false, _, _) => "",
                 (true, true, _) => " (counts as today's cold review)",
                 (true, false, false) => " (not a cold review: the take is ungraded)",
+                _ if guidance != "none" => " (not a cold review: played with a metronome)",
                 (true, false, true) => " (not a cold review: these bars were already played today)",
             }
         )),

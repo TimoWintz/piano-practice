@@ -41,7 +41,8 @@
       "other_parts": [
         "secondoUp",
         "secondoDown"
-      ]
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/DiabelliA/O149/diabeli.op149.1/diabeli.op149.1-a4.pdf"
     },
     {
       "id": "diabelli-op149-2",
@@ -84,7 +85,8 @@
       "other_parts": [
         "secondoUp",
         "secondoDown"
-      ]
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/DiabelliA/O149/diabeli.op149.2/diabeli.op149.2-a4.pdf"
     },
     {
       "id": "diabelli-op149-3",
@@ -130,7 +132,8 @@
       "other_parts": [
         "secondoUp",
         "secondoDown"
-      ]
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/DiabelliA/O149/op149-3/op149-3-a4.pdf"
     },
     {
       "id": "bach-anh114",
@@ -175,7 +178,8 @@
           "bars": "all",
           "name": "whole piece"
         }
-      ]
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh114/anna-magdalena-04/anna-magdalena-04-a4.pdf"
     },
     {
       "id": "bach-anh115",
@@ -220,7 +224,8 @@
           "bars": "all",
           "name": "whole piece"
         }
-      ]
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh115/anna-magdalena-05/anna-magdalena-05-a4.pdf"
     },
     {
       "id": "bach-anh116",
@@ -271,7 +276,8 @@
           "bars": "all",
           "name": "whole piece"
         }
-      ]
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh116/anna-magdalena-07/anna-magdalena-07-a4.pdf"
     },
     {
       "id": "schumann-op68-1",
@@ -307,7 +313,8 @@
           "bars": "all",
           "name": "whole piece"
         }
-      ]
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-01-melodie/schumann-op68-01-melodie-a4.pdf"
     },
     {
       "id": "schumann-op68-2",
@@ -340,7 +347,8 @@
           "bars": "all",
           "name": "whole piece"
         }
-      ]
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-02-marche-militaire/schumann-op68-02-marche-militaire-a4.pdf"
     }
   ]
 }
