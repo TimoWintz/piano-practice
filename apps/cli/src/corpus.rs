@@ -9,11 +9,11 @@
 //! Real takes and the player's own judgements live in the event log
 //! instead (`piano record --label`); `piano validate` checks those.
 
-use crate::labels::{describe_finding, match_events, Annotated};
 use crate::pipeline::{self, differences, to_record};
 use anyhow::{anyhow, bail, Context, Result};
 use eval::{Evaluation, Outcome, Thresholds};
 use midi_io::RawTake;
+use practice::labels::{describe_finding, match_events, Annotated};
 use score::{load_file, Segment};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};

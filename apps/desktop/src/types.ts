@@ -1,0 +1,249 @@
+// The shapes the Rust side sends, as serde writes them.
+
+export type Hand = "right" | "left";
+export type Rating = "again" | "hard" | "good" | "easy";
+
+export interface NoteEntry {
+  id: number;
+  /** Written measure index: engraved measures in document order. */
+  measure: number;
+  bar: string;
+  staff: number;
+  onset_q: number;
+  beat: number;
+  pitch: number;
+  hand: Hand;
+  tied: boolean;
+}
+
+export interface BarInfo {
+  label: string;
+  beats: number;
+  beat_type: number;
+  length_q: number;
+}
+
+export interface SegmentBar {
+  bar: string;
+  /** Written measure index. */
+  measure: number;
+  passes: number[];
+}
+
+export interface FirstNotes {
+  position: string;
+  after_rest: boolean;
+  hands: string[];
+}
+
+export interface Cue {
+  heading: string;
+  beats: number;
+  beat_type: number;
+  target_bpm: number;
+  first: FirstNotes | null;
+  beat: number;
+  beats_per_bar: number;
+  count_in_clicks: number;
+}
+
+export interface SegmentView {
+  segment_id: number;
+  name: string;
+  title: string;
+  description: string;
+  spec: string;
+  target_bpm: number;
+  xml: string;
+  bars: SegmentBar[];
+  cue: Cue;
+  notes: NoteEntry[];
+  score_bars: BarInfo[];
+  /** Written measure index of each unfolded measure. */
+  unfolded: number[];
+  pdf_url: string | null;
+  credit: string | null;
+}
+
+export interface SegmentSummary {
+  id: number;
+  name: string;
+  spec: string;
+  target_bpm: number;
+  takes: number;
+  last: string | null;
+}
+
+export interface LibraryPiece {
+  id: string | null;
+  title: string;
+  composer: string | null;
+  level: number | null;
+  licence: string | null;
+  added: boolean;
+  segments: SegmentSummary[];
+}
+
+export interface Library {
+  db_path: string;
+  pieces: LibraryPiece[];
+}
+
+export interface Ports {
+  inputs: string[];
+  outputs: string[];
+}
+
+export type ClickSound = "piano" | "drums" | "off";
+
+export interface TakeRequest {
+  segment: number;
+  cold: boolean;
+  tempo: number | null;
+  count_in: number;
+  port: string | null;
+  click_port: string | null;
+  click: ClickSound;
+  metronome: boolean;
+  silence: number;
+}
+
+export type CaptureEvent =
+  | { event: "opened"; input: string }
+  | { event: "click_output"; output: string }
+  | { event: "no_click_output"; reason: string }
+  | { event: "ready" }
+  | { event: "count"; n: number; i: number; of: number }
+  | { event: "play" }
+  | { event: "tick"; n: number }
+  | { event: "note"; count: number }
+  | { event: "echoes_removed"; count: number }
+  | { event: "capture_failed"; reason: string };
+
+export interface Saved {
+  take_id: number;
+  graded: boolean;
+  cold_review: boolean;
+  cold_note: string | null;
+}
+
+export interface Position {
+  bar: string;
+  beat: number;
+  pass: number;
+  repeated: boolean;
+  unfolded_measure: number;
+}
+
+export interface OccurrenceId {
+  note: number;
+  pass: number;
+}
+
+export type Finding =
+  | { kind: "wrong_note"; position: Position; hand: Hand; occurrence: OccurrenceId; written: number; played: number; t_ms: number }
+  | { kind: "missed_note"; position: Position; hand: Hand; occurrence: OccurrenceId; written: number }
+  | { kind: "extra_note"; position: Position; played: number; t_ms: number }
+  | { kind: "hesitation"; position: Position; gap_ms: number; expected_ms: number; excess_ms: number; excess_quarters: number }
+  | { kind: "stop"; position: Position; gap_ms: number | null }
+  | { kind: "restart"; position: Position; t_ms: number; notes: number };
+
+export type NoteStatus = "correct" | "wrong" | "missed" | "unplayed";
+
+export interface AlignedNote {
+  occurrence: OccurrenceId;
+  group: number;
+  hand: Hand;
+  written: number;
+  status: NoteStatus;
+  played: number | null;
+  played_pitch: number | null;
+  t_ms: number | null;
+}
+
+export interface HandStats {
+  duration_ratio_median: number | null;
+  velocity_mean: number | null;
+  velocity_sd: number | null;
+}
+
+export interface Metrics {
+  notes_expected: number;
+  notes_correct: number;
+  wrong: number;
+  missed: number;
+  extra: number;
+  unplayed: number;
+  hesitations: number;
+  stops: number;
+  restarts: number;
+  reached_end: boolean;
+  played_notes: number;
+  take_ms: number;
+  target_bpm: number;
+  playing_bpm: number | null;
+  effective_bpm: number | null;
+  tempo_ratio: number | null;
+  timing_rms_quarters: number | null;
+  hand_sync_mean_abs_ms: number | null;
+  chord_spread_max_ms: number | null;
+  right: HandStats;
+  left: HandStats;
+}
+
+export type Outcome =
+  | { status: "graded"; rating: Rating; reasons: string[] }
+  | { status: "ungraded"; reason: string };
+
+export interface Evaluation {
+  evaluator_version: string;
+  alignment: { notes: AlignedNote[] };
+  findings: Finding[];
+  metrics: Metrics;
+  passages: { from: Position; to: Position }[];
+  outcome: Outcome;
+}
+
+export type SlipKind =
+  | "wrong_note"
+  | "missed_note"
+  | "extra_note"
+  | "pitch"
+  | "hesitation"
+  | "stop"
+  | "restart";
+
+/** A slip the player noticed (practice::labels::Annotated). */
+export interface Slip {
+  kind: SlipKind;
+  bar: string;
+  beat?: number;
+  pass?: number;
+}
+
+export interface Label {
+  rating: Rating;
+  events: Slip[];
+  held_out: boolean;
+}
+
+export interface TakeSummary {
+  id: number;
+  segment_id: number;
+  recorded_at: string;
+  practice_day: string;
+  mode: string;
+  guidance: string;
+  target_bpm: number;
+  grade: string | null;
+  cold_review: boolean;
+  labelled: boolean;
+}
+
+export interface TakeResult {
+  take: TakeSummary;
+  headline: string;
+  evaluation: Evaluation;
+  report: string;
+  label: Label | null;
+}

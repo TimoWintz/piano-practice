@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [features]
 default = ["live"]
-live = ["midi_io/live"]
+live = ["midi_io/live", "practice/live"]
 
 [dependencies]
 anyhow.workspace = true
@@ -24,6 +24,7 @@ score.workspace = true
 midi_io = { workspace = true, default-features = false }
 eval.workspace = true
 store.workspace = true
+practice.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

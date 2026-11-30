@@ -11,10 +11,10 @@
 
 use crate::corpus::{self, outcome_name};
 use crate::input;
-use crate::labels::{describe_finding, match_events, parse_player_event, Annotated, KINDS};
 use crate::pipeline::{self, load_segment, now};
 use anyhow::{bail, Context, Result};
 use eval::{Evaluation, Thresholds, EVALUATOR_VERSION};
+use practice::labels::{describe_finding, match_events, parse_player_event, Annotated, KINDS};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;

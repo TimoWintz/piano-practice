@@ -1,0 +1,461 @@
+//! Commands the window calls, and the take running in the background.
+//!
+//! A take runs on its own thread: the count-in and capture events go to the
+//! window as `take:event`, then the take is evaluated and saved, and the
+//! window gets `take:saved` (or `take:error`). The window asks for the
+//! result only after the player has labelled the take, so the label is
+//! given blind.
+
+use practice::capture::CaptureSettings;
+use practice::labels::{Annotated, KINDS};
+use practice::pipeline::{self, load_segment};
+use practice::repertoire::{self, Piece};
+use practice::report::{self, ReportContext};
+use practice::view::{segment_view, SegmentView};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use store::Store;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+pub struct AppState {
+    pub store: Mutex<Store>,
+    pub db_path: String,
+    /// The repertoire with each piece's score revision.
+    pub pieces: Vec<(Piece, String)>,
+    /// Stop flag of the take being recorded, if any.
+    pub running: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+impl AppState {
+    pub fn new(store: Store, db_path: String) -> anyhow::Result<AppState> {
+        let pieces = repertoire::library()?
+            .into_iter()
+            .map(|p| {
+                let rev = repertoire::score_of(&p)?.0.revision;
+                Ok((p, rev))
+            })
+            .collect::<anyhow::Result<_>>()?;
+        Ok(AppState {
+            store: Mutex::new(store),
+            db_path,
+            pieces,
+            running: Mutex::new(None),
+        })
+    }
+}
+
+type Res<T> = Result<T, String>;
+
+fn err(e: impl std::fmt::Display) -> String {
+    format!("{e:#}")
+}
+
+fn anyhow_err(e: anyhow::Error) -> String {
+    format!("{e:#}")
+}
+
+#[derive(Serialize)]
+pub struct SegmentSummary {
+    id: i64,
+    name: String,
+    spec: String,
+    target_bpm: f64,
+    takes: usize,
+    /// Grade of the latest take (`ungraded` if it was not graded).
+    last: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct LibraryPiece {
+    /// Repertoire id, or `None` for a score imported with the CLI.
+    id: Option<String>,
+    title: String,
+    composer: Option<String>,
+    level: Option<u8>,
+    licence: Option<String>,
+    added: bool,
+    segments: Vec<SegmentSummary>,
+}
+
+#[derive(Serialize)]
+pub struct Library {
+    db_path: String,
+    pieces: Vec<LibraryPiece>,
+}
+
+fn latest_grade(st: &Store, take_id: i64) -> anyhow::Result<Option<String>> {
+    Ok(st
+        .evaluations(take_id)?
+        .last()
+        .map(|e| e.record.rating.clone().unwrap_or_else(|| "ungraded".into())))
+}
+
+fn summaries(st: &Store, rows: Vec<store::SegmentRow>) -> anyhow::Result<Vec<SegmentSummary>> {
+    rows.into_iter()
+        .map(|r| {
+            let takes = st.takes(Some(r.id))?;
+            let last = match takes.iter().max_by_key(|t| t.id) {
+                Some(t) => latest_grade(st, t.id)?,
+                None => None,
+            };
+            Ok(SegmentSummary {
+                id: r.id,
+                name: r.name,
+                spec: r.spec,
+                target_bpm: r.target_bpm,
+                takes: takes.len(),
+                last,
+            })
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn library(state: State<AppState>) -> Res<Library> {
+    let st = state.store.lock().map_err(err)?;
+    let all = st.segments().map_err(anyhow_err)?;
+    let mut pieces = Vec::new();
+    for (p, rev) in &state.pieces {
+        let rows: Vec<_> = all
+            .iter()
+            .filter(|s| &s.score_revision == rev)
+            .cloned()
+            .collect();
+        pieces.push(LibraryPiece {
+            id: Some(p.id.clone()),
+            title: p.title.clone(),
+            composer: Some(p.composer.clone()),
+            level: Some(p.level),
+            licence: Some(p.licence.clone()),
+            added: !st.find_scores(rev).map_err(anyhow_err)?.is_empty(),
+            segments: summaries(&st, rows).map_err(anyhow_err)?,
+        });
+    }
+    // Scores imported with the CLI, in the order their segments were made.
+    let mut others: Vec<String> = Vec::new();
+    for s in &all {
+        if !state.pieces.iter().any(|(_, r)| r == &s.score_revision)
+            && !others.contains(&s.score_revision)
+        {
+            others.push(s.score_revision.clone());
+        }
+    }
+    for rev in others {
+        let title = st
+            .find_scores(&rev)
+            .map_err(anyhow_err)?
+            .first()
+            .map(|(_, t)| t.clone())
+            .unwrap_or_default();
+        let rows: Vec<_> = all
+            .iter()
+            .filter(|s| s.score_revision == rev)
+            .cloned()
+            .collect();
+        pieces.push(LibraryPiece {
+            id: None,
+            title,
+            composer: None,
+            level: None,
+            licence: None,
+            added: true,
+            segments: summaries(&st, rows).map_err(anyhow_err)?,
+        });
+    }
+    Ok(Library {
+        db_path: state.db_path.clone(),
+        pieces,
+    })
+}
+
+#[tauri::command]
+pub fn add_piece(state: State<AppState>, id: String) -> Res<()> {
+    let st = state.store.lock().map_err(err)?;
+    let p = repertoire::pick(&[id], false).map_err(anyhow_err)?;
+    repertoire::add_piece(&st, &p[0]).map_err(anyhow_err)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_segment(state: State<AppState>, id: i64) -> Res<SegmentView> {
+    let st = state.store.lock().map_err(err)?;
+    segment_view(&st, id).map_err(anyhow_err)
+}
+
+#[derive(Serialize)]
+pub struct Ports {
+    inputs: Vec<String>,
+    outputs: Vec<String>,
+}
+
+#[tauri::command]
+pub fn midi_ports() -> Res<Ports> {
+    #[cfg(feature = "live")]
+    {
+        Ok(Ports {
+            inputs: midi_io::live::list_inputs().map_err(anyhow_err)?,
+            outputs: midi_io::live::list_outputs().map_err(anyhow_err)?,
+        })
+    }
+    #[cfg(not(feature = "live"))]
+    Err("this build has no live MIDI support".into())
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(not(feature = "live"), allow(dead_code))]
+pub struct TakeRequest {
+    segment: i64,
+    #[serde(default)]
+    cold: bool,
+    tempo: Option<f64>,
+    #[serde(default = "one")]
+    count_in: u32,
+    #[serde(flatten)]
+    capture: CaptureSettings,
+}
+
+fn one() -> u32 {
+    1
+}
+
+#[derive(Clone, Serialize)]
+struct Saved {
+    take_id: i64,
+    graded: bool,
+    cold_review: bool,
+    /// Why a take meant as cold does not count as the day's cold review.
+    cold_note: Option<String>,
+}
+
+#[tauri::command]
+pub fn start_take(app: AppHandle, state: State<AppState>, req: TakeRequest) -> Res<()> {
+    let mut running = state.running.lock().map_err(err)?;
+    if running.is_some() {
+        return Err("a take is already being recorded".into());
+    }
+    let (cue, target) = {
+        let st = state.store.lock().map_err(err)?;
+        let l = load_segment(&st, req.segment).map_err(anyhow_err)?;
+        let target =
+            pipeline::valid_tempo(req.tempo.unwrap_or(l.row.target_bpm)).map_err(anyhow_err)?;
+        (practice::cue::cue(&l, target, req.count_in), target)
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    *running = Some(stop.clone());
+    drop(running);
+    std::thread::spawn(move || {
+        let result = record_and_save(&app, &req, &cue, target, stop);
+        let state = app.state::<AppState>();
+        if let Ok(mut r) = state.running.lock() {
+            *r = None;
+        }
+        match result {
+            Ok(saved) => {
+                let _ = app.emit("take:saved", saved);
+            }
+            Err(e) => {
+                let _ = app.emit("take:error", format!("{e:#}"));
+            }
+        }
+    });
+    Ok(())
+}
+
+#[cfg(feature = "live")]
+fn record_and_save(
+    app: &AppHandle,
+    req: &TakeRequest,
+    cue: &practice::cue::Cue,
+    target: f64,
+    stop: Arc<AtomicBool>,
+) -> anyhow::Result<Saved> {
+    use practice::capture::CaptureEvent;
+    use practice::pipeline::TakeSettings;
+    let sink_app = app.clone();
+    let sink = Arc::new(move |e: CaptureEvent| {
+        let _ = sink_app.emit("take:event", e);
+    });
+    let raw = practice::capture::record(cue, &req.capture, stop, sink)?;
+    let state = app.state::<AppState>();
+    let mut st = state.store.lock().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let saved = pipeline::save_take(
+        &mut st,
+        req.segment,
+        raw,
+        &TakeSettings {
+            cold: req.cold,
+            tempo: Some(target),
+            thresholds: Default::default(),
+            guidance: if req.capture.metronome {
+                "metronome"
+            } else {
+                "none"
+            }
+            .into(),
+            source: "live".into(),
+        },
+    )?;
+    Ok(Saved {
+        take_id: saved.take_id,
+        graded: saved.evaluation.outcome.rating().is_some(),
+        cold_review: saved.cold_review,
+        cold_note: saved.cold_note.map(String::from),
+    })
+}
+
+#[cfg(not(feature = "live"))]
+fn record_and_save(
+    _: &AppHandle,
+    _: &TakeRequest,
+    _: &practice::cue::Cue,
+    _: f64,
+    _: Arc<AtomicBool>,
+) -> anyhow::Result<Saved> {
+    anyhow::bail!("this build has no live MIDI support")
+}
+
+#[tauri::command]
+pub fn stop_take(state: State<AppState>) -> Res<()> {
+    if let Some(stop) = state.running.lock().map_err(err)?.as_ref() {
+        stop.store(true, Ordering::SeqCst);
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct TakeSummary {
+    id: i64,
+    segment_id: i64,
+    recorded_at: String,
+    practice_day: String,
+    mode: String,
+    guidance: String,
+    target_bpm: f64,
+    grade: Option<String>,
+    cold_review: bool,
+    labelled: bool,
+}
+
+fn summary(st: &Store, t: &store::TakeRow) -> anyhow::Result<TakeSummary> {
+    let evals = st.evaluations(t.id)?;
+    let latest = evals.last();
+    Ok(TakeSummary {
+        id: t.id,
+        segment_id: t.segment_id,
+        recorded_at: t.recorded_at.clone(),
+        practice_day: t.practice_day.clone(),
+        mode: t.mode.clone(),
+        guidance: t.guidance.clone(),
+        target_bpm: t.target_bpm,
+        grade: latest.map(|e| e.record.rating.clone().unwrap_or_else(|| "ungraded".into())),
+        cold_review: latest.is_some_and(|e| e.record.cold_review),
+        labelled: st.label(t.id)?.is_some(),
+    })
+}
+
+/// The latest takes of a segment, newest first.
+#[tauri::command]
+pub fn takes(state: State<AppState>, segment: i64) -> Res<Vec<TakeSummary>> {
+    let st = state.store.lock().map_err(err)?;
+    let mut rows = st.takes(Some(segment)).map_err(anyhow_err)?;
+    rows.sort_by_key(|t| std::cmp::Reverse(t.id));
+    rows.truncate(20);
+    rows.iter()
+        .map(|t| summary(&st, t).map_err(anyhow_err))
+        .collect()
+}
+
+#[derive(Serialize)]
+pub struct Label {
+    rating: String,
+    events: Vec<Annotated>,
+    held_out: bool,
+}
+
+#[derive(Serialize)]
+pub struct TakeResult {
+    take: TakeSummary,
+    headline: String,
+    evaluation: eval::Evaluation,
+    /// The plain-text report, as `piano show` prints it.
+    report: String,
+    label: Option<Label>,
+}
+
+#[tauri::command]
+pub fn take_result(state: State<AppState>, take_id: i64) -> Res<TakeResult> {
+    let st = state.store.lock().map_err(err)?;
+    let (row, _) = st.take(take_id).map_err(anyhow_err)?;
+    let evals = st.evaluations(take_id).map_err(anyhow_err)?;
+    let latest = evals
+        .last()
+        .ok_or_else(|| format!("take {take_id} has no evaluation"))?;
+    let e = pipeline::from_record(&latest.record).map_err(anyhow_err)?;
+    let l = load_segment(&st, row.segment_id).map_err(anyhow_err)?;
+    let headline = format!(
+        "Take {take_id} · {} · {}{}",
+        row.practice_day,
+        if row.mode == "cold" {
+            "cold attempt"
+        } else {
+            "practice"
+        },
+        if latest.record.cold_review {
+            " (counts as the day's cold review)"
+        } else {
+            ""
+        }
+    );
+    let report = report::render(
+        &ReportContext {
+            title: l.score.title.clone(),
+            segment: l.label(),
+            take: Some(headline.clone()),
+        },
+        &e,
+    );
+    let label = match st.label(take_id).map_err(anyhow_err)? {
+        Some(lr) => Some(Label {
+            rating: lr.rating,
+            events: serde_json::from_str(&lr.events).map_err(err)?,
+            held_out: lr.held_out,
+        }),
+        None => None,
+    };
+    Ok(TakeResult {
+        take: summary(&st, &row).map_err(anyhow_err)?,
+        headline,
+        evaluation: e,
+        report,
+        label,
+    })
+}
+
+/// The player's own grade and slips, given before seeing the report.
+/// Returns whether the take is held out for the final check.
+#[tauri::command]
+pub fn save_label(
+    state: State<AppState>,
+    take_id: i64,
+    rating: String,
+    events: Vec<Annotated>,
+) -> Res<bool> {
+    if !["again", "hard", "good", "easy"].contains(&rating.as_str()) {
+        return Err(format!("unknown grade {rating:?}"));
+    }
+    if let Some(e) = events.iter().find(|e| !KINDS.contains(&e.kind.as_str())) {
+        return Err(format!("unknown slip {:?}", e.kind));
+    }
+    let st = state.store.lock().map_err(err)?;
+    if st.label(take_id).map_err(anyhow_err)?.is_some() {
+        return Err(format!("take {take_id} is already labelled"));
+    }
+    st.insert_label(
+        take_id,
+        &rating,
+        &serde_json::to_string(&events).map_err(err)?,
+        &pipeline::now(),
+    )
+    .map_err(anyhow_err)
+}

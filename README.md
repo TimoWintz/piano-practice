@@ -4,10 +4,16 @@ A piano practice app that grades MIDI performances against a score and, in
 later milestones, schedules practice with a spaced-repetition memory model.
 See [docs/DESIGN.md](docs/DESIGN.md) for the design.
 
-This is **milestone 1, the command-line loop**: load a MusicXML piece, pick a
-segment, capture or replay a take, and print a report that locates errors by
-bar, beat and repeat pass. Each take and its evaluation are saved in an
-append-only SQLite log.
+This is **milestone 1**: load a MusicXML piece, pick a segment, capture or
+replay a take, and get a report that locates errors by bar, beat and repeat
+pass. Each take and its evaluation are saved in an append-only SQLite log.
+There are two ways in, sharing that log:
+
+- the **desktop app** (`apps/desktop`): the segment on its score, Record
+  with a count-in, your own grade and slips clicked on the score, then the
+  report with wrong and missed notes coloured on the notation;
+- the **`piano` command line**: the same loop, plus importing scores,
+  defining segments, replay and validation.
 
 ## Build
 
@@ -20,6 +26,45 @@ needed. On Linux, live MIDI capture needs the ALSA headers (`libasound2-dev`);
 without them, build with `--no-default-features` to get everything except
 `record` and `ports`.
 
+## Desktop app
+
+Needs Node.js 20 or later as well as Rust. On Windows and macOS nothing else
+is needed. On Linux, install the WebKitGTK and ALSA headers first
+(`libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev`).
+
+```bash
+cd apps/desktop
+npm install
+npm run tauri dev       # or `npm run tauri build` for an installer
+```
+
+On first start every piece in the repertoire is listed. **Add this piece**
+defines its segments; pick one to see it on the score, with its bars
+shaded and the first notes named. Then:
+
+1. **Record** (or Space) counts in one bar, on screen and with clicks sent
+   to the piano, and records until you press Stop (or Space) or stop
+   playing for 4 s. *Cold attempt*, the tempo, the count-in, the MIDI ports,
+   the click sound and a metronome are set in the panel.
+2. **How did that go?** Before seeing anything, choose your grade, then add
+   the slips you noticed: pick what happened and click the note (or the bar)
+   on the score. In repeated bars, choose the pass first. This is the
+   `--label` step of the command line, and `piano validate` uses it.
+3. **The report** colours wrong notes red and missed ones orange, marks
+   extra notes, pauses, stops and restarts above the bar, and lists every
+   finding; click one to find it on the score. Earlier takes reopen from
+   the panel.
+
+The app uses the same event log as the CLI (`PIANO_DB` overrides it), so
+segments defined with `piano segment add` appear in the app.
+
+`npm run dev` without Tauri serves the window in a browser with a stand-in
+backend made from real takes (`test/fixtures.json`), for trying the
+interface without a piano. `npm test` checks that every note of every
+included score is found on Verovio's engraving and that slips are placed
+correctly; `npm run e2e` (with `npm run dev` running) drives a whole take in
+Chromium.
+
 ## Start with the included pieces
 
 Eight public-domain and openly licensed pieces at levels 1 and 2 (Diabelli
@@ -29,7 +74,6 @@ practice segments already defined:
 ```bash
 piano repertoire list
 piano repertoire add bach-anh114
-piano score 1                         # the score in your browser, bars 1–4 highlighted
 piano record 1 --cold --label         # count-in, play, then answer two questions
 ```
 
@@ -43,7 +87,6 @@ piano import piece.musicxml              # also .mxl; prints bars, tempo, unsupp
 piano bars piece.musicxml                # unfolded bar order with repeat passes
 piano segment add piece.musicxml 5-8 --name "B section" --tempo 92
 piano ports                              # list MIDI inputs and outputs
-piano score 1                            # see the segment's bars highlighted in the score
 piano record 1 --cold                    # count-in, play, then press Enter (or stop for 4 s)
 piano grade 1 take.json --cold           # same pipeline, from a take file
 piano replay 7                           # re-evaluate take 7 and compare with what was stored
@@ -102,15 +145,6 @@ count; if you start early, the notes are still recorded.
   take is not a cold review.
 - If the piano echoes the clicks back, they are left out of the take.
 
-## Seeing the score
-
-`piano score SEGMENT` writes a page next to the event log and opens it in
-your browser. It shows the whole score with every bar numbered and the
-segment's bars highlighted. The page engraves the MusicXML with
-[Verovio](https://www.verovio.org) 6.4.1, loaded from jsDelivr, so it needs a
-connection the first time. For the starter pieces it also links the full
-Mutopia edition as a PDF, with slurs, dynamics and ornaments.
-
 ## What the report contains
 
 - wrong, missed and extra notes, with bar, beat, pass and hand
@@ -129,7 +163,9 @@ crates/score    MusicXML import, note and occurrence IDs, hands, repeats, segmen
 crates/midi_io  timestamped takes, take files, live capture (midir)
 crates/eval     alignment, metrics, rating
 crates/store    append-only SQLite event log
+crates/practice the loop both apps share: cue, capture, saving and labelling takes
 apps/cli        the `piano` binary
+apps/desktop    the desktop app: Tauri 2, TypeScript, Verovio 6.4.1 (bundled)
 corpus/         replay corpus: scores, takes, annotated cases
 repertoire/     starter pieces: Mutopia sources, MusicXML, segments, build.py
 ```
