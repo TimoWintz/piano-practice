@@ -93,8 +93,15 @@ fn repeats_unfold_with_endings_and_ties_merge() {
 #[test]
 fn segment_specs() {
     let (score, _) = load_file(&corpus("repeat_endings.musicxml")).unwrap();
+    // Bars inside a repeated section: one pass.
     let s = Segment::resolve(&score, "1-2").unwrap();
-    assert_eq!((s.start, s.end), (0, 4)); // both passes
+    assert_eq!((s.start, s.end), (0, 1));
+    // A range that runs past the repeat sign includes the repeat.
+    let s = Segment::resolve(&score, "1-5").unwrap();
+    assert_eq!((s.start, s.end), (0, 6));
+    // Both passes of the section, explicitly.
+    let s = Segment::resolve(&score, "1-2.2").unwrap();
+    assert_eq!((s.start, s.end), (0, 4));
     let s = Segment::resolve(&score, "1-2.1").unwrap();
     assert_eq!((s.start, s.end), (0, 1));
     let s = Segment::resolve(&score, "1.2-5").unwrap();
@@ -174,4 +181,27 @@ fn tie_into_second_ending_links_on_its_pass() {
         .iter()
         .all(|n| n.position.bar == "1" && n.duration == score::Q::from_integer(8)));
     assert_eq!(notes[1].position.pass, 2);
+}
+
+#[test]
+fn unison_of_two_voices_is_one_key_press() {
+    // Voice 1: D5 half. Voice 2: D5 quarter, then B4 quarter.
+    let xml = r#"<?xml version="1.0"?>
+<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+<note><pitch><step>D</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice></note>
+<backup><duration>2</duration></backup>
+<note><pitch><step>D</step><octave>5</octave></pitch><duration>1</duration><voice>2</voice></note>
+<note><pitch><step>B</step><octave>4</octave></pitch><duration>1</duration><voice>2</voice></note>
+</measure></part></score-partwise>"#;
+    let score = score::parse_musicxml(xml).unwrap();
+    let notes = Segment::resolve(&score, "all")
+        .unwrap()
+        .expected_notes(&score);
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert_eq!(
+        (notes[0].pitch, notes[0].duration),
+        (74, score::Q::from_integer(2))
+    );
+    assert_eq!(notes[1].pitch, 71);
 }

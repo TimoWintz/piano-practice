@@ -8,8 +8,9 @@ use std::collections::BTreeSet;
 /// A range of unfolded measures (inclusive on both ends).
 ///
 /// Resolved from a spec such as `5-8`, `1.2-4.2` or `all`. `A-B` runs from
-/// the first visit of bar `A` to the last visit of bar `B` that follows it, so
-/// a repeated section includes both passes. `A.p` names pass `p` of bar `A`
+/// the first visit of bar `A` to the next visit of bar `B`: bars 5–8 inside a
+/// repeated section are played once, while a range that runs past a repeat
+/// sign includes the repeat. `A.p` names pass `p` of bar `A`
 /// explicitly. `uN-uM` gives 1-based unfolded bars.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Segment {
@@ -85,7 +86,7 @@ impl Segment {
             .ok_or_else(|| anyhow!("bar {a} is not in the score"))?;
         let end = match b_pass {
             Some(p) => (start..n).find(|&u| label(u) == b_bar && score.unfolded[u].pass == p),
-            None => (start..n).rfind(|&u| label(u) == b_bar),
+            None => (start..n).find(|&u| label(u) == b_bar),
         }
         .ok_or_else(|| anyhow!("bar {b} does not follow bar {a} in the score"))?;
         Ok(Segment {
@@ -182,7 +183,21 @@ impl Segment {
                 .then(a.pitch.cmp(&b.pitch))
                 .then(a.occurrence.cmp(&b.occurrence))
         });
-        out
+        // Two voices (or hands) striking the same key at once are one key
+        // press: keep the first, sounding as long as the longest.
+        let mut kept: Vec<ExpectedNote> = Vec::with_capacity(out.len());
+        for n in out {
+            match kept
+                .iter_mut()
+                .rev()
+                .take_while(|k| k.onset == n.onset)
+                .find(|k| k.pitch == n.pitch)
+            {
+                Some(k) => k.duration = k.duration.max(n.duration),
+                None => kept.push(n),
+            }
+        }
+        kept
     }
 }
 

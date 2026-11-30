@@ -1,0 +1,1107 @@
+#!/usr/bin/env python3
+"""Build the starter repertoire's MusicXML from Mutopia LilyPond sources.
+
+    python3 repertoire/build.py            # build scores/ and check them
+    python3 repertoire/build.py --check    # only check that scores/ is current
+
+The LilyPond files are read as text by a small reader for the subset these
+pieces use (relative octaves, chords, ties, tuplets, volta repeats with
+alternatives, two-voice passages). Nothing in them is executed. Grace notes
+and ornaments are left out: these are plain practice editions.
+
+Every piece is checked against the MIDI file Mutopia rendered with LilyPond
+from the same source: each note must match in pitch, onset and duration.
+
+Standard library only; no LilyPond installation needed.
+"""
+
+import json
+import math
+import re
+import struct
+import sys
+from fractions import Fraction as F
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+# ---------------------------------------------------------------- tokenizer
+
+TOKEN = re.compile(
+    r"""
+    (?P<ws>\s+)
+  | (?P<blockcomment>%\{.*?%\})
+  | (?P<comment>%[^\n]*)
+  | (?P<string>"(?:\\.|[^"\\])*")
+  | (?P<scheme>\#)
+  | (?P<simstart><<)
+  | (?P<simend>>>)
+  | (?P<voicesep>\\\\)
+  | (?P<command>\\[a-zA-Z]+|\\[()<>!])
+  | (?P<fraction>\d+/\d+)
+  | (?P<number>\d+)
+  | (?P<word>[a-zA-Z]+)
+  | (?P<sym>[{}<>'\,.~()\[\]|=*!?:^_\-+])
+  | (?P<other>\S)
+""",
+    re.X | re.S,
+)
+
+
+def tokenize(text):
+    out = []
+    i = 0
+    while i < len(text):
+        m = TOKEN.match(text, i)
+        if not m:
+            raise SyntaxError(f"cannot read {text[i:i + 30]!r}")
+        kind = m.lastgroup
+        if kind == "scheme":
+            j = skip_scheme(text, m.end())
+            out.append(("scheme", text[i:j]))
+            i = j
+            continue
+        if kind not in ("ws", "comment", "blockcomment"):
+            out.append((kind, m.group()))
+        i = m.end()
+    return out
+
+
+def skip_scheme(text, i):
+    """End of a Scheme expression starting at text[i] (after '#')."""
+    while i < len(text) and text[i] in "'`#":
+        i += 1
+    if i < len(text) and text[i] == "(":
+        depth = 0
+        while i < len(text):
+            c = text[i]
+            if c == '"':
+                i = text.index('"', i + 1) + 1
+                continue
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            i += 1
+        raise SyntaxError("unbalanced Scheme expression")
+    if i < len(text) and text[i] == '"':
+        return text.index('"', i + 1) + 1
+    while i < len(text) and not text[i].isspace() and text[i] not in "{}()":
+        i += 1
+    return i
+
+
+# ---------------------------------------------------------------- reader
+
+NOTE_RE = re.compile(r"^([a-g])(isis|eses|ses|is|es|s)?$")
+STEP = {"c": 0, "d": 1, "e": 2, "f": 3, "g": 4, "a": 5, "b": 6}
+SEMI = [0, 2, 4, 5, 7, 9, 11]
+ALTER = {None: 0, "is": 1, "isis": 2, "es": -1, "s": -1, "eses": -2, "ses": -2}
+
+# Commands that take no argument, or whose effect we ignore.
+ZERO_ARG = {
+    "stemUp", "stemDown", "stemNeutral", "voiceOne", "voiceTwo", "voiceThree",
+    "voiceFour", "oneVoice", "break", "pageBreak", "noBreak", "autoBeamOff",
+    "autoBeamOn", "slurUp", "slurDown", "slurNeutral", "tieUp", "tieDown",
+    "tieNeutral", "dynamicUp", "dynamicDown", "dynamicNeutral", "default",
+    "numericTimeSignature", "cadenzaOn", "cadenzaOff", "arpeggio",
+    "sustainOn", "sustainOff", "laissezVibrer", "breathe", "startTrillSpan",
+    "stopTrillSpan", "phrasingSlurUp", "phrasingSlurDown", "textLengthOn",
+    "textLengthOff", "hideNotes", "unHideNotes", "shiftOn", "shiftOff",
+}
+ORNAMENTS = {"mordent", "prall", "trill", "turn", "prallprall", "prallmordent",
+             "upprall", "downprall", "reverseturn", "lineprall", "prallup", "pralldown"}
+ARTICULATIONS = {"staccato", "staccatissimo", "tenuto", "accent", "marcato",
+                 "portato", "espressivo", "fermata", "shortfermata", "longfermata",
+                 "upbow", "downbow", "open", "stopped", "thumb", "flageolet"}
+DYNAMICS = {"ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sf", "sfz", "fp",
+            "rfz", "cresc", "decresc", "dim", "endcresc", "enddim", "sp", "spp"}
+
+
+class Reader:
+    """Interprets one music expression into timed notes and repeat structure."""
+
+    def __init__(self, tokens, variables):
+        self.toks = tokens
+        self.pos = 0
+        self.vars = variables
+        self.notes = []  # dict(t, dur, pitch, tie, fingering, staccato)
+        self.repeats = []  # (start, body_len, [alt lens], count)
+        self.times = []  # (t, n, d)
+        self.key = None  # (tonic pitch class name, mode)
+        self.partial = None
+        self.clef = None
+        self.graces_dropped = 0
+        self.ornaments_dropped = 0
+        self.last_dur = F(1, 4)
+        self.rel = None  # current relative reference (position, alter) or None
+        self.scale = F(1)
+        self.grace = 0
+
+    # token helpers
+    def peek(self, k=0):
+        i = self.pos + k
+        return self.toks[i] if i < len(self.toks) else (None, None)
+
+    def take(self):
+        t = self.peek()
+        self.pos += 1
+        return t
+
+    def expect(self, value):
+        k, v = self.take()
+        if v != value:
+            raise SyntaxError(f"expected {value!r}, got {v!r} near token {self.pos}")
+
+    # music expressions; each returns its length (whole notes)
+    def music(self, t):
+        kind, val = self.peek()
+        if val == "{":
+            self.take()
+            start = t
+            while self.peek()[1] != "}":
+                if self.peek()[0] is None:
+                    raise SyntaxError("unterminated {")
+                t += self.element(t)
+            self.take()
+            return t - start
+        if kind == "simstart":
+            return self.simultaneous(t)
+        return self.element(t)
+
+    def simultaneous(self, t):
+        self.expect("<<")
+        longest = F(0)
+        while self.peek()[0] != "simend":
+            if self.peek()[0] == "voicesep":
+                self.take()
+                continue
+            # A branch is either a braced/command expression, or loose elements
+            # up to the next separator.
+            if self.peek()[1] == "{" or self.peek()[0] in ("command", "simstart"):
+                longest = max(longest, self.music(t))
+            else:
+                length = F(0)
+                while self.peek()[0] not in ("voicesep", "simend"):
+                    length += self.element(t + length)
+                longest = max(longest, length)
+        self.take()
+        return longest
+
+    def element(self, t):
+        kind, val = self.peek()
+        if val == "{" or kind == "simstart":
+            return self.music(t)
+        if kind == "command":
+            return self.command(t)
+        if kind == "word":
+            if val in ("r", "s", "R"):
+                self.take()
+                return self.duration()[0]
+            if val == "q":
+                raise SyntaxError("chord repetition (q) is not supported")
+            if NOTE_RE.match(val):
+                return self.note(t)
+            raise SyntaxError(f"unexpected word {val!r}")
+        if val == "<":
+            return self.chord(t)
+        if val in ("|", "~", "(", ")", "[", "]") or kind in ("string", "scheme"):
+            self.take()
+            if val == "~":
+                self.tie_last()
+            return F(0)
+        if val in ("-", "^", "_"):
+            self.post_event(self.notes[-1:] if self.notes else [])
+            return F(0)
+        raise SyntaxError(f"unexpected {val!r} at token {self.pos}")
+
+    def command(self, t):
+        _, val = self.take()
+        name = val[1:]
+        if name in ("relative",):
+            ref = None
+            if self.peek()[0] == "word" and NOTE_RE.match(self.peek()[1]):
+                ref = self.pitch(absolute=True)
+            saved = self.rel
+            self.rel = ref if ref is not None else (3 * 7 + STEP["f"], 0)
+            length = self.music(t)
+            self.rel = saved
+            return length
+        if name in ("repeat",):
+            kind = self.take()[1].strip('"')
+            count = int(self.take()[1])
+            start = t
+            body = self.music(t)
+            alts = []
+            if self.peek()[1] == "\\alternative":
+                self.take()
+                self.expect("{")
+                tt = t + body
+                while self.peek()[1] != "}":
+                    a = self.music(tt)
+                    alts.append(a)
+                    tt += a
+                self.take()
+            if kind == "volta":
+                self.repeats.append((start, body, alts, count))
+                return body + sum(alts, F(0))
+            if kind == "unfold":
+                raise SyntaxError("\\repeat unfold is not supported")
+            raise SyntaxError(f"\\repeat {kind} is not supported")
+        if name in ("times", "tuplet"):
+            frac = F(self.take()[1])
+            if name == "tuplet":
+                frac = 1 / frac
+            saved = self.scale
+            self.scale *= frac
+            length = self.music(t)
+            self.scale = saved
+            return length
+        if name in ("grace", "acciaccatura", "appoggiatura", "slashedGrace"):
+            before = len(self.notes)
+            self.grace += 1
+            self.music(t)
+            self.grace -= 1
+            self.graces_dropped += len(self.notes) - before
+            del self.notes[before:]
+            return F(0)
+        if name in ("context", "new"):
+            self.take()  # context type
+            if self.peek()[1] == "=":
+                self.take()
+                self.take()
+            if self.peek()[1] == "\\with":
+                self.take()
+                self.skip_block()
+            return self.music(t)
+        if name == "applyMusic":
+            self.take()  # scheme function
+            return self.music(t)
+        if name == "time":
+            n, d = self.take()[1].split("/")
+            self.times.append((t, int(n), int(d)))
+            return F(0)
+        if name == "key":
+            tonic = self.take()[1]
+            mode = self.take()[1][1:]
+            if self.key is None:
+                self.key = (tonic, mode)
+            return F(0)
+        if name == "partial":
+            self.partial = self.duration()[0]
+            return F(0)
+        if name == "clef":
+            c = self.take()[1].strip('"')
+            if self.clef is None:
+                self.clef = c
+            return F(0)
+        if name in ("override", "set", "once"):
+            if name == "once":
+                return self.command(t) if self.peek()[0] == "command" else F(0)
+            while self.peek()[1] != "=":
+                self.take()
+            self.take()
+            self.take()  # value
+            return F(0)
+        if name in ("revert", "unset"):
+            self.take()
+            if self.peek()[0] == "scheme":
+                self.take()
+            return F(0)
+        if name in ("ottava", "bar", "mark", "accidentalStyle", "tag", "barNumberCheck"):
+            if self.peek()[1] in ("\\markup",):
+                self.take()
+                self.skip_markup()
+            else:
+                self.take()
+            return F(0)
+        if name == "tempo":
+            if self.peek()[0] == "string":
+                self.take()
+            elif self.peek()[1] == "\\markup":
+                self.take()
+                self.skip_markup()
+            if self.peek()[0] == "number":
+                self.duration()
+                self.expect("=")
+                self.take()
+                if self.peek()[1] == "-":
+                    self.take()
+                    self.take()
+            return F(0)
+        if name == "markup":
+            self.skip_markup()
+            return F(0)
+        if name in ("tweak",):
+            self.take()
+            self.take()
+            return F(0)
+        if name in ZERO_ARG or name in DYNAMICS or name in ORNAMENTS or name in ARTICULATIONS:
+            if name in ORNAMENTS:
+                self.ornaments_dropped += 1
+            if name in ("staccato", "staccatissimo") and self.notes:
+                self.notes[-1]["staccato"] = True
+            return F(0)
+        if val in ("\\(", "\\)", "\\<", "\\>", "\\!"):
+            return F(0)
+        if name in self.vars:
+            return self.music_from(self.vars[name], t)
+        raise SyntaxError(f"unsupported command {val}")
+
+    def music_from(self, tokens, t):
+        saved = (self.toks, self.pos)
+        self.toks, self.pos = tokens, 0
+        length = self.music(t)
+        self.toks, self.pos = saved
+        return length
+
+    def skip_block(self):
+        self.expect("{")
+        depth = 1
+        while depth:
+            v = self.take()[1]
+            if v == "{":
+                depth += 1
+            elif v == "}":
+                depth -= 1
+
+    def skip_markup(self):
+        while self.peek()[0] == "command" and self.peek()[1] != "\\markup":
+            self.take()
+            if self.peek()[0] == "scheme":
+                self.take()
+        if self.peek()[1] == "{":
+            self.skip_block()
+        else:
+            self.take()
+
+    # pitches and durations
+    def pitch(self, absolute=False):
+        _, word = self.take()
+        m = NOTE_RE.match(word)
+        step = STEP[m.group(1)]
+        suffix = m.group(2)
+        if suffix == "s" and m.group(1) not in "ae":
+            raise SyntaxError(f"bad note name {word}")
+        alter = ALTER[suffix]
+        marks = 0
+        while self.peek()[1] in ("'", ","):
+            marks += 1 if self.take()[1] == "'" else -1
+        while self.peek()[1] in ("!", "?"):
+            self.take()
+        if absolute or self.rel is None:
+            pos = 3 * 7 + step + 7 * marks
+        else:
+            ref = self.rel[0]
+            up = (step - ref % 7) % 7
+            pos = ref + up if up <= 3 else ref - (7 - up)
+            pos += 7 * marks
+        if self.peek()[1] == "=":  # octave check: c=''
+            self.take()
+            while self.peek()[1] in ("'", ","):
+                self.take()
+        if not absolute and self.rel is not None:
+            self.rel = (pos, alter)
+        return (pos, alter)
+
+    @staticmethod
+    def midi(p):
+        pos, alter = p
+        octave, step = divmod(pos, 7)
+        return (octave + 1) * 12 + SEMI[step] + alter
+
+    def duration(self):
+        """Parse an optional duration; returns (scaled length, explicit?)."""
+        if self.peek()[0] == "number" or self.peek()[1] == "\\breve":
+            v = self.take()[1]
+            base = F(2) if v == "\\breve" else F(1, int(v))
+            d = base
+            add = base
+            while self.peek()[1] == ".":
+                self.take()
+                add /= 2
+                d += add
+            while self.peek()[1] == "*":
+                self.take()
+                d *= F(self.take()[1])
+            self.last_dur = d
+        return self.last_dur * self.scale, True
+
+    def post_event(self, targets):
+        """Fingering, articulation, slur and text after a note or chord."""
+        while True:
+            kind, val = self.peek()
+            if val in ("-", "^", "_"):
+                self.take()
+                k2, v2 = self.peek()
+                if k2 == "number":
+                    self.take()
+                    for n in targets:
+                        n.setdefault("fingering", v2)
+                elif v2 == ".":
+                    self.take()
+                    for n in targets:
+                        n["staccato"] = True
+                elif v2 in (">", "^", "_", "-", "+", "!", "[", "]", "(", ")"):
+                    self.take()
+                elif k2 == "string":
+                    self.take()
+                elif v2 == "\\markup":
+                    self.take()
+                    self.skip_markup()
+                elif k2 == "command":
+                    self.take()
+                    name = v2[1:]
+                    if name in ORNAMENTS:
+                        self.ornaments_dropped += 1
+                    if name in ("staccato", "staccatissimo"):
+                        for n in targets:
+                            n["staccato"] = True
+                else:
+                    raise SyntaxError(f"unexpected {v2!r} after {val}")
+            elif val in ("(", ")", "[", "]") or val in ("\\(", "\\)", "\\<", "\\>", "\\!"):
+                self.take()
+            elif val == "~":
+                self.take()
+                for n in targets:
+                    n["tie"] = True
+            elif kind == "command" and (
+                val[1:] in ORNAMENTS or val[1:] in ARTICULATIONS or val[1:] in DYNAMICS
+            ):
+                self.take()
+                if val[1:] in ORNAMENTS:
+                    self.ornaments_dropped += 1
+                if val[1:] in ("staccato", "staccatissimo"):
+                    for n in targets:
+                        n["staccato"] = True
+            else:
+                return
+
+    def note(self, t):
+        p = self.pitch()
+        dur, _ = self.duration()
+        if self.peek()[1] == "\\rest":
+            self.take()
+            self.post_event([])
+            return dur
+        n = dict(t=t, dur=dur, pitch=self.midi(p), tie=False)
+        self.notes.append(n)
+        self.post_event([n])
+        return dur
+
+    def chord(self, t):
+        self.expect("<")
+        members = []
+        first = None
+        while self.peek()[1] != ">":
+            p = self.pitch()
+            if first is None:
+                first = p
+            n = dict(t=t, dur=None, pitch=self.midi(p), tie=False)
+            members.append(n)
+            self.post_event([n])
+        self.take()
+        if first is not None and self.rel is not None:
+            self.rel = first
+        dur, _ = self.duration()
+        for n in members:
+            n["dur"] = dur
+        self.notes.extend(members)
+        self.post_event(members)
+        return dur
+
+    def tie_last(self):
+        if self.notes:
+            t = self.notes[-1]["t"]
+            for n in self.notes:
+                if n["t"] == t:
+                    n["tie"] = True
+
+
+def read_variables(text):
+    """Top-level `name = <music>` assignments, as token lists."""
+    toks = tokenize(text)
+    out = {}
+    i = 0
+    while i < len(toks):
+        kind, val = toks[i]
+        if kind == "word" and i + 1 < len(toks) and toks[i + 1][1] == "=":
+            j = i + 2
+            # the expression: optional commands then a balanced { } or << >>
+            start = j
+            depth = 0
+            while j < len(toks):
+                v = toks[j][1]
+                if v in ("{", "<<"):
+                    depth += 1
+                elif v in ("}", ">>"):
+                    depth -= 1
+                    if depth == 0:
+                        j += 1
+                        break
+                elif depth == 0 and toks[j][0] in ("string", "number", "scheme") and j == start:
+                    j += 1
+                    break
+                j += 1
+            out[val] = toks[start:j]
+            i = j
+        else:
+            i += 1
+    return out
+
+
+def read_staff(variables, name):
+    r = Reader(variables[name], variables)
+    length = r.music(F(0))
+    notes = merge_ties(r.notes)
+    return r, notes, length
+
+
+def merge_ties(notes):
+    notes = sorted(notes, key=lambda n: (n["t"], n["pitch"]))
+    out = []
+    open_ties = {}
+    for n in notes:
+        prev = open_ties.pop(n["pitch"], None)
+        if prev is not None and prev["t"] + prev["dur"] == n["t"]:
+            prev["dur"] += n["dur"]
+            if n["tie"]:
+                open_ties[n["pitch"]] = prev
+            continue
+        m = dict(n)
+        out.append(m)
+        if m["tie"]:
+            open_ties[m["pitch"]] = m
+    # Two voices striking the same key at once are one key press.
+    unique = {}
+    for n in out:
+        k = (n["t"], n["pitch"])
+        if k not in unique or n["dur"] > unique[k]["dur"]:
+            unique[k] = n
+    return sorted(unique.values(), key=lambda n: (n["t"], n["pitch"]))
+
+
+# ---------------------------------------------------------------- unfolding
+
+
+def unfold(notes, repeats, length):
+    """Notes in playing order, for comparison with an unfolded rendering."""
+    segments = []  # (written start, written end)
+    t = F(0)
+    for start, body, alts, count in sorted(repeats):
+        if start > t:
+            segments.append((t, start))
+        n = len(alts)
+        for p in range(1, count + 1):
+            segments.append((start, start + body))
+            if n:
+                # The first alternative takes the extra passes.
+                i = max(0, p - (count - n) - 1)
+                a0 = start + body + sum(alts[:i], F(0))
+                segments.append((a0, a0 + alts[i]))
+        t = start + body + sum(alts, F(0))
+    if t < length:
+        segments.append((t, length))
+    out = []
+    shift = F(0)
+    for a, b in segments:
+        for n in notes:
+            if a <= n["t"] < b:
+                out.append(dict(n, t=n["t"] - a + shift))
+        shift += b - a
+    return out
+
+
+# ---------------------------------------------------------------- MIDI
+
+
+def read_midi(path):
+    """Notes per track: list of (start ticks, end ticks, pitch)."""
+    data = Path(path).read_bytes()
+    if data[:4] != b"MThd":
+        raise ValueError("not a MIDI file")
+    _, ntracks, division = struct.unpack(">HHH", data[8:14])
+    pos = 14
+    tracks = []
+    for _ in range(ntracks):
+        assert data[pos:pos + 4] == b"MTrk"
+        (length,) = struct.unpack(">I", data[pos + 4:pos + 8])
+        chunk = data[pos + 8:pos + 8 + length]
+        pos += 8 + length
+        i = 0
+        t = 0
+        status = 0
+        on = {}
+        notes = []
+
+        def varlen():
+            nonlocal i
+            v = 0
+            while True:
+                b = chunk[i]
+                i += 1
+                v = (v << 7) | (b & 0x7F)
+                if not b & 0x80:
+                    return v
+
+        while i < len(chunk):
+            t += varlen()
+            b = chunk[i]
+            if b == 0xFF:
+                i += 2
+                n = varlen()
+                i += n
+                continue
+            if b in (0xF0, 0xF7):
+                i += 1
+                n = varlen()
+                i += n
+                continue
+            if b & 0x80:
+                status = b
+                i += 1
+            kind = status & 0xF0
+            nbytes = 1 if kind in (0xC0, 0xD0) else 2
+            d = chunk[i:i + nbytes]
+            i += nbytes
+            if kind == 0x90 and d[1] > 0:
+                on.setdefault(d[0], []).append(t)
+            elif kind == 0x80 or (kind == 0x90 and d[1] == 0):
+                if on.get(d[0]):
+                    notes.append((on[d[0]].pop(0), t, d[0]))
+        tracks.append(sorted(notes))
+    return division, tracks
+
+
+# ---------------------------------------------------------------- MusicXML
+
+TYPES = [(F(4), "whole"), (F(2), "half"), (F(1), "quarter"), (F(1, 2), "eighth"),
+         (F(1, 4), "16th"), (F(1, 8), "32nd"), (F(1, 16), "64th")]
+STEP_NAMES = "CDEFGAB"
+SHARP_SPELL = [("C", 0), ("C", 1), ("D", 0), ("D", 1), ("E", 0), ("F", 0),
+               ("F", 1), ("G", 0), ("G", 1), ("A", 0), ("A", 1), ("B", 0)]
+FLAT_SPELL = [("C", 0), ("D", -1), ("D", 0), ("E", -1), ("E", 0), ("F", 0),
+              ("G", -1), ("G", 0), ("A", -1), ("A", 0), ("B", -1), ("B", 0)]
+MAJOR_FIFTHS = {"c": 0, "g": 1, "d": 2, "a": 3, "e": 4, "b": 5, "fis": 6, "cis": 7,
+                "f": -1, "bes": -2, "es": -3, "ees": -3, "as": -4, "aes": -4,
+                "des": -5, "ges": -6, "ces": -7}
+
+
+def key_fifths(key):
+    if key is None:
+        return 0
+    tonic, mode = key
+    if mode == "major":
+        return MAJOR_FIFTHS[tonic]
+    # A minor key has the signature of the major key a minor third above.
+    pc = (SEMI[STEP[tonic[0]]] + ALTER[tonic[1:] or None]) % 12
+    for name, f in MAJOR_FIFTHS.items():
+        p = (SEMI[STEP[name[0]]] + ALTER[name[1:] or None]) % 12
+        if p == (pc + 3) % 12 and -7 <= f <= 7:
+            return f
+    raise ValueError(f"unknown key {key}")
+
+
+def spell(pitch, fifths):
+    table = SHARP_SPELL if fifths >= 0 else FLAT_SPELL
+    step, alter = table[pitch % 12]
+    octave = pitch // 12 - 1
+    return step, alter, octave
+
+
+def note_values(d):
+    """Split a duration (quarters) into notated values: (type, dots, actual)."""
+    out = []
+    rest = d
+    for tuplet in (F(1), F(2, 3)):
+        out, rest = [], d
+        while rest > 0:
+            for v, name in TYPES:
+                vv = v * tuplet
+                if vv <= rest:
+                    if vv * F(3, 2) <= rest:
+                        out.append((name, 1, vv * F(3, 2), tuplet))
+                        rest -= vv * F(3, 2)
+                    else:
+                        out.append((name, 0, vv, tuplet))
+                        rest -= vv
+                    break
+            else:
+                break
+        if rest == 0:
+            return out
+    raise ValueError(f"cannot notate a duration of {d} quarters")
+
+
+def build_musicxml(piece, staves, repeats, length, meta):
+    """staves: [(hand label, notes, clef)], times in whole notes."""
+    beats, beat_type = meta["time"]
+    measure_len = F(beats, beat_type)  # whole notes
+    partial = meta["partial"]
+    # Measure boundaries in written time.
+    bounds = [F(0)]
+    t = partial if partial else measure_len
+    while t < length:
+        bounds.append(t)
+        t += measure_len
+    bounds.append(length)
+    for start, body, alts, _ in repeats:
+        edges = [start, start + body]
+        acc = start + body
+        for a in alts:
+            acc += a
+            edges.append(acc)
+        for e in edges:
+            if e not in bounds:
+                raise ValueError(f"{piece['id']}: a repeat boundary at {e} falls inside a bar")
+    nmeasures = len(bounds) - 1
+    # Repeat barlines and endings per measure.
+    forward = set()
+    backward = {}
+    endings = {}  # measure -> (numbers, start?, stop kind)
+    m_of = {b: i for i, b in enumerate(bounds)}
+    for start, body, alts, count in repeats:
+        forward.add(m_of[start])
+        n = len(alts)
+        if n == 0:
+            backward[m_of[start + body] - 1] = count
+            continue
+        acc = start + body
+        for i, a in enumerate(alts):
+            first, last = m_of[acc], m_of[acc + a] - 1
+            nums = list(range(1, count - n + 2)) if i == 0 else [count - n + 1 + i]
+            final = i == n - 1
+            endings[first] = endings.get(first, {})
+            endings[first]["start"] = nums
+            endings.setdefault(last, {})["stop"] = (nums, "discontinue" if final else "stop")
+            if not final:
+                backward[last] = count
+            acc += a
+
+    # Divisions per quarter.
+    denoms = [1]
+    for _, notes, _ in staves:
+        for n in notes:
+            denoms += [(n["t"] * 4).denominator, (n["dur"] * 4).denominator]
+    denoms += [(b * 4).denominator for b in bounds]
+    divisions = 1
+    for d in denoms:
+        divisions = divisions * d // math.gcd(divisions, d)
+    divisions = max(divisions, 4)
+    while divisions % 4:  # keep dotted sixteenths exact
+        divisions *= 2
+
+    fifths = key_fifths(meta["key"])
+
+    def dur_div(q):
+        v = q * divisions
+        assert v.denominator == 1, (q, divisions)
+        return int(v)
+
+    def staff_measure(notes, staff, m):
+        a, b = bounds[m], bounds[m + 1]
+        cuts = {a, b}
+        for n in notes:
+            e = n["t"] + n["dur"]
+            if n["t"] < b and e > a:
+                cuts.add(max(n["t"], a))
+                cuts.add(min(e, b))
+        cuts = sorted(cuts)
+        xml = []
+        for s0, s1 in zip(cuts, cuts[1:]):
+            sounding = sorted(
+                (n for n in notes if n["t"] < s1 and n["t"] + n["dur"] > s0),
+                key=lambda n: n["pitch"],
+            )
+            q = (s1 - s0) * 4
+            pieces = note_values(q)
+            offset = F(0)
+            for k, (typ, dots, val, tuplet) in enumerate(pieces):
+                p0 = s0 + offset / 4
+                p1 = p0 + val / 4
+                offset += val
+                if not sounding:
+                    xml.append(note_xml(None, val, typ, dots, tuplet, staff, False, False, None, False, dur_div))
+                    continue
+                for ci, n in enumerate(sounding):
+                    starts = n["t"] == p0
+                    tie_stop = n["t"] < p0
+                    tie_start = n["t"] + n["dur"] > p1
+                    xml.append(note_xml(
+                        spell(n["pitch"], fifths), val, typ, dots, tuplet, staff,
+                        tie_start, tie_stop, n.get("fingering") if starts else None,
+                        n.get("staccato") and starts, dur_div, chord=ci > 0,
+                    ))
+        return xml, dur_div((b - a) * 4)
+
+    title = piece["title"]
+    rights = f"{piece['licence']}. {piece['credit']}"
+    out = ['<?xml version="1.0" encoding="UTF-8"?>',
+           '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">',
+           '<score-partwise version="4.0">',
+           f"  <work><work-title>{esc(title)}</work-title></work>",
+           "  <identification>",
+           f'    <creator type="composer">{esc(piece["composer"])}</creator>',
+           f"    <rights>{esc(rights)}</rights>",
+           "    <encoding><software>piano-practice repertoire/build.py</software></encoding>",
+           f"    <source>{esc(piece['source_url'])}</source>",
+           "  </identification>",
+           '  <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>',
+           '  <part id="P1">']
+    number = 0 if partial else 1
+    for m in range(nmeasures):
+        implicit = (m == 0 and partial) or (bounds[m + 1] - bounds[m] != measure_len)
+        attrs = ' implicit="yes"' if implicit else ""
+        out.append(f'    <measure number="{number}"{attrs}>')
+        number += 1
+        left = []
+        if m in forward:
+            left.append('<repeat direction="forward"/>')
+        e = endings.get(m, {})
+        if "start" in e:
+            nums = ", ".join(map(str, e["start"]))
+            left.append(f'<ending number="{nums}" type="start">{nums}.</ending>')
+        if left:
+            out.append('      <barline location="left">' + "".join(left) + "</barline>")
+        if m == 0:
+            clefs = "".join(
+                f'<clef number="{i + 1}"><sign>{c[0]}</sign><line>{c[1]}</line></clef>'
+                for i, c in enumerate(clef_signs(s[2]) for s in staves)
+            )
+            out.append(
+                f"      <attributes><divisions>{divisions}</divisions><key><fifths>{fifths}</fifths></key>"
+                f"<time><beats>{beats}</beats><beat-type>{beat_type}</beat-type></time>"
+                f"<staves>{len(staves)}</staves>{clefs}</attributes>"
+            )
+            out.append(
+                f'      <direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>'
+                f'<per-minute>{piece["tempo"]}</per-minute></metronome></direction-type><sound tempo="{piece["tempo"]}"/></direction>'
+            )
+        for si, (_, notes, _) in enumerate(staves):
+            xml, mlen = staff_measure(notes, si + 1, m)
+            if si > 0:
+                out.append(f"      <backup><duration>{mlen}</duration></backup>")
+            out.extend("      " + x for x in xml)
+        right = []
+        if "stop" in e:
+            nums, kind = e["stop"]
+            right.append(f'<ending number="{", ".join(map(str, nums))}" type="{kind}"/>')
+        if m in backward:
+            times = backward[m]
+            right.append(f'<repeat direction="backward" times="{times}"/>')
+        if m == nmeasures - 1:
+            right.insert(0, "<bar-style>light-heavy</bar-style>")
+        elif m in backward:
+            right.insert(0, "<bar-style>light-heavy</bar-style>")
+        if right:
+            out.append('      <barline location="right">' + "".join(right) + "</barline>")
+        out.append("    </measure>")
+    out += ["  </part>", "</score-partwise>", ""]
+    return "\n".join(out)
+
+
+def clef_signs(clef):
+    return {"treble": ("G", 2), "bass": ("F", 4), "alto": ("C", 3)}.get(clef or "treble", ("G", 2))
+
+
+def esc(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def note_xml(sp, val, typ, dots, tuplet, staff, tie_start, tie_stop, fingering, staccato, dur_div, chord=False):
+    parts = ["<note>"]
+    if chord:
+        parts.append("<chord/>")
+    if sp is None:
+        parts.append("<rest/>")
+    else:
+        step, alter, octave = sp
+        parts.append(f"<pitch><step>{step}</step>" + (f"<alter>{alter}</alter>" if alter else "") + f"<octave>{octave}</octave></pitch>")
+    parts.append(f"<duration>{dur_div(val)}</duration>")
+    if tie_stop:
+        parts.append('<tie type="stop"/>')
+    if tie_start:
+        parts.append('<tie type="start"/>')
+    parts.append(f"<voice>1</voice><type>{typ}</type>" + "<dot/>" * dots)
+    if tuplet != 1:
+        parts.append("<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>")
+    parts.append(f"<staff>{staff}</staff>")
+    nots = []
+    if tie_stop:
+        nots.append('<tied type="stop"/>')
+    if tie_start:
+        nots.append('<tied type="start"/>')
+    if staccato:
+        nots.append("<articulations><staccato/></articulations>")
+    if fingering:
+        nots.append(f"<technical><fingering>{fingering}</fingering></technical>")
+    if nots:
+        parts.append("<notations>" + "".join(nots) + "</notations>")
+    parts.append("</note>")
+    return "".join(parts)
+
+
+# ---------------------------------------------------------------- per piece
+
+
+def build(piece):
+    text = (HERE / "sources" / (piece["id"] + ".ly")).read_text(encoding="utf-8")
+    variables = read_variables(text)
+    staves = []
+    readers = []
+    lengths = []
+    for hand, var in (("right", piece["staves"][0]), ("left", piece["staves"][1])):
+        r, notes, length = read_staff(variables, var)
+        staves.append((hand, notes, r.clef))
+        readers.append(r)
+        lengths.append(length)
+    r0 = readers[0]
+    if lengths[0] != lengths[1]:
+        raise ValueError(f"{piece['id']}: staves differ in length ({lengths})")
+    # Repeats must agree between staves.
+    reps = sorted(set(map(lambda x: (x[0], x[1], tuple(x[2]), x[3]), r0.repeats)))
+    reps1 = sorted(set(map(lambda x: (x[0], x[1], tuple(x[2]), x[3]), readers[1].repeats)))
+    if reps != reps1:
+        raise ValueError(f"{piece['id']}: the staves repeat differently: {reps} vs {reps1}")
+    reps = [(a, b, list(c), d) for a, b, c, d in reps]
+    times = r0.times or [(F(0), 4, 4)]
+    if any(t[1:] != times[0][1:] for t in times[1:]):
+        raise ValueError(f"{piece['id']}: time signature changes are not supported")
+    meta = dict(time=times[0][1:], key=r0.key, partial=r0.partial)
+    xml = build_musicxml(piece, staves, reps, lengths[0], meta)
+    info = dict(
+        graces_dropped=sum(r.graces_dropped for r in readers),
+        ornaments_dropped=sum(r.ornaments_dropped for r in readers),
+    )
+    return xml, staves, reps, lengths[0], info
+
+
+def check_against_midi(piece, staves, reps, length):
+    """Compare with the MIDI Mutopia rendered from the same source.
+
+    Returns (problems, notes); no problems means every note matches."""
+    division, tracks = read_midi(HERE / "sources" / (piece["id"] + ".mid"))
+    unfolded = piece["midi_unfolded"]
+    parts = [(hand, unfold(notes, reps, length) if unfolded else notes) for hand, notes, _ in staves]
+    other = piece.get("other_parts")
+    if other:
+        # Duets: Mutopia renders both players into the same two staves, so
+        # read the other part too, each unfolded with its own repeats, and
+        # expect the union.
+        variables = read_variables((HERE / "sources" / (piece["id"] + ".ly")).read_text(encoding="utf-8"))
+        merged = []
+        for (hand, notes), var in zip(parts, other):
+            r, extra, extra_len = read_staff(variables, var)
+            merged.append((hand, notes + unfold(extra, r.repeats, extra_len)))
+        parts = merged
+    tracks = [t for t in tracks if t]
+    problems = []
+    notes_info = []
+    # LilyPond renders a grace note as a very short note that takes its time
+    # from the note before. Graces are left out here, so allow for both.
+    grace_max = division // 8
+    steal_max = division // 4
+    for (hand, mine), track in zip(parts, tracks[: len(parts)]):
+        want = sorted((int(n["t"] * 4 * division), int((n["t"] + n["dur"]) * 4 * division), n["pitch"]) for n in mine)
+        have = list(track)
+        graces = [h for h in have if h[1] - h[0] <= grace_max]
+        for g in graces:
+            have.remove(g)
+        missing = []
+        shortened = 0
+        for w in want:
+            if w in have:
+                have.remove(w)
+                continue
+            cut = next((h for h in have if h[0] == w[0] and h[2] == w[2] and 0 < w[1] - h[1] <= steal_max), None)
+            if cut is not None and graces:
+                have.remove(cut)
+                shortened += 1
+            else:
+                missing.append(w)
+        if shortened > len(graces):
+            problems.append(f"{hand} hand: {shortened} notes end early but only {len(graces)} grace notes explain it")
+        if graces:
+            notes_info.append(f"{hand} hand: {len(graces)} rendered grace notes ignored")
+        if missing:
+            problems.append(f"{hand} hand: {len(missing)} notes not in the MIDI, first {missing[:3]}")
+        if have:
+            problems.append(f"{hand} hand: {len(have)} MIDI notes not read, first {have[:3]}")
+    return problems, notes_info
+
+
+def check_import(piano, path, staves, reps, length, xml):
+    """Read the MusicXML back with the app's own importer (through `piano
+    synth`, which renders every expected note at an exact tempo) and compare
+    with what was read from the LilyPond source."""
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        score = Path(d) / "score.musicxml"
+        score.write_text(xml, encoding="utf-8")
+        out = Path(d) / "take.json"
+        r = subprocess.run([piano, "synth", str(score), "all", "--tempo", "60", "--legato", "1", "-o", str(out)],
+                           capture_output=True, text=True)
+        if r.returncode:
+            return [f"piano synth failed: {r.stderr.strip()}"]
+        take = json.loads(out.read_text())
+    on = {}
+    got = []
+    for t_us, b in take["messages"]:
+        if b[0] & 0xF0 == 0x90 and b[2] > 0:
+            on.setdefault(b[1], []).append(t_us)
+        elif b[0] & 0xF0 in (0x80, 0x90):
+            got.append((on[b[1]].pop(0), t_us, b[1]))
+    want = []
+    for hand, notes, _ in staves:
+        for n in unfold(notes, reps, length):
+            start = 500_000 + round(n["t"] * 4 * 1_000_000)
+            end = 500_000 + round((n["t"] * 4 + n["dur"] * 4 * (F(2, 5) if n.get("staccato") else 1)) * 1_000_000)
+            want.append((start, end, n["pitch"]))
+    want.sort()
+    got.sort()
+    if want == got:
+        return []
+    a, b = set(want), set(got)
+    return [f"the app's importer disagrees: {len(a - b)} notes missing, {len(b - a)} unexpected, first {sorted(a - b)[:2]} / {sorted(b - a)[:2]}"]
+
+
+def main():
+    check_only = "--check" in sys.argv
+    piano = sys.argv[sys.argv.index("--piano") + 1] if "--piano" in sys.argv else None
+    library = json.loads((HERE / "library.json").read_text(encoding="utf-8"))
+    ok = True
+    for piece in library["pieces"]:
+        xml, staves, reps, length, info = build(piece)
+        problems, notes_info = check_against_midi(piece, staves, reps, length)
+        target = HERE / "scores" / (piece["id"] + ".musicxml")
+        notes = sum(len(s[1]) for s in staves)
+        status = "ok"
+        if problems:
+            ok = False
+            status = "MISMATCH"
+        elif check_only:
+            if not target.exists() or target.read_text(encoding="utf-8") != xml:
+                ok = False
+                status = "OUT OF DATE"
+        else:
+            target.write_text(xml, encoding="utf-8")
+        if piano and not problems:
+            problems += check_import(piano, target if not check_only else target, staves, reps, length, xml)
+            if problems:
+                ok = False
+                status = "MISMATCH"
+        extra = [f"{n} {w}{'s' if n != 1 else ''} left out" for n, w in
+                 ((info["graces_dropped"], "grace note"), (info["ornaments_dropped"], "ornament")) if n]
+        extra += notes_info
+        print(f"{status:<11} {piece['id']:<22} {notes:>4} notes, {len(reps)} repeats{'; ' + ', '.join(extra) if extra else ''}")
+        for p in problems:
+            print(f"            {p}")
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

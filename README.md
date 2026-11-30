@@ -20,6 +20,21 @@ needed. On Linux, live MIDI capture needs the ALSA headers (`libasound2-dev`);
 without them, build with `--no-default-features` to get everything except
 `record` and `ports`.
 
+## Start with the included pieces
+
+Eight public-domain and openly licensed pieces at levels 1 and 2 (Diabelli
+op. 149, the Anna Magdalena minuets, Schumann op. 68 nos. 1–2) come with
+practice segments already defined:
+
+```bash
+piano repertoire list
+piano repertoire add bach-anh114
+piano record 1 --cold --label         # bars 1–4; `add` prints every segment's id
+```
+
+See [repertoire/README.md](repertoire/README.md) for the sources, licences
+and what the practice editions leave out.
+
 ## Use
 
 ```bash
@@ -35,8 +50,10 @@ piano takes
 piano export 7 take7.json
 ```
 
-- **Bars**: `5-8` runs from the first visit of bar 5 to the last visit of bar 8,
-  so a repeated section includes both passes. `1.2-4.2` picks pass 2 only,
+- **Bars**: `5-8` runs from the first visit of bar 5 to the next visit of
+  bar 8. Bars inside a repeated section are played once, and a range that
+  runs past a repeat sign includes the repeat. `1-16.2` covers both passes of
+  a repeated bars 1–16, `1.2-4.2` picks pass 2 only,
   `u3-u6` gives unfolded bars, and `all` gives the whole piece.
 - **Tempo** is always in quarter notes per minute.
 - **A segment is identified by its bars.** Adding the same bars again with
@@ -76,6 +93,7 @@ crates/eval     alignment, metrics, rating
 crates/store    append-only SQLite event log
 apps/cli        the `piano` binary
 corpus/         replay corpus: scores, takes, annotated cases
+repertoire/     starter pieces: Mutopia sources, MusicXML, segments, build.py
 ```
 
 The `learner` and `planner` crates come with milestone 2.

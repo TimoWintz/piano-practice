@@ -8,6 +8,7 @@ mod corpus;
 mod input;
 mod labels;
 mod pipeline;
+mod repertoire;
 mod report;
 mod synth;
 mod validate;
@@ -42,6 +43,9 @@ enum Command {
     /// Define and list segments
     #[command(subcommand)]
     Segment(SegmentCmd),
+    /// Pieces that come with the app, with segments already defined
+    #[command(subcommand)]
+    Repertoire(RepertoireCmd),
     /// List MIDI input ports
     Ports,
     /// Capture a take from the piano, save it and print the report
@@ -113,6 +117,19 @@ enum Command {
     /// Run every milestone 1 check: corpus, replay of stored takes, and
     /// agreement with your labelled takes
     Validate(validate::ValidateArgs),
+}
+
+#[derive(Subcommand)]
+enum RepertoireCmd {
+    /// List the pieces
+    List,
+    /// Add pieces and their segments: `piano repertoire add bach-anh114`
+    Add {
+        ids: Vec<String>,
+        /// Add every piece
+        #[arg(long)]
+        all: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -194,6 +211,10 @@ fn run(cli: Cli) -> Result<()> {
             allow_unsupported,
         ),
         Command::Segment(SegmentCmd::List) => pipeline::segment_list(&open()?),
+        Command::Repertoire(RepertoireCmd::List) => repertoire::list(&open()?),
+        Command::Repertoire(RepertoireCmd::Add { ref ids, all }) => {
+            repertoire::add(&open()?, ids, all)
+        }
         Command::Ports => ports(),
         Command::Record {
             segment,

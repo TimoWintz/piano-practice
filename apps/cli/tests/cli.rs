@@ -367,3 +367,67 @@ fn disagreements_are_listed_and_block_the_verdict() {
         "{out}"
     );
 }
+
+#[test]
+fn every_repertoire_segment_grades_a_clean_take_as_good() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(&db, &["repertoire", "add", "--all"]);
+    assert!(ok, "{out}");
+    let library: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(repo().join("repertoire/library.json")).unwrap(),
+    )
+    .unwrap();
+    let mut id = 0;
+    for piece in library["pieces"].as_array().unwrap() {
+        let score = format!(
+            "repertoire/scores/{}.musicxml",
+            piece["id"].as_str().unwrap()
+        );
+        let tempo = piece["tempo"].to_string();
+        for seg in piece["segments"].as_array().unwrap() {
+            id += 1;
+            let bars = seg["bars"].as_str().unwrap();
+            let take = dir.path().join(format!("{id}.json"));
+            let take = take.to_str().unwrap();
+            let (ok, out) = piano(
+                &db,
+                &[
+                    "synth",
+                    &score,
+                    bars,
+                    "--tempo",
+                    &tempo,
+                    "--jitter-ms",
+                    "6",
+                    "--seed",
+                    &id.to_string(),
+                    "-o",
+                    take,
+                ],
+            );
+            assert!(ok, "{out}");
+            let (ok, out) = piano(&db, &["grade", &id.to_string(), take, "--json"]);
+            assert!(ok, "{out}");
+            let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+            let r = &v["result"];
+            assert_eq!(
+                r["outcome"]["rating"], "good",
+                "{score} {bars}: {}",
+                r["outcome"]
+            );
+            assert_eq!(
+                r["findings"].as_array().unwrap().len(),
+                0,
+                "{score} {bars}: {}",
+                r["findings"]
+            );
+        }
+    }
+    assert_eq!(id, 62);
+    let (ok, out) = piano(&db, &["repertoire", "add", "bach-anh114"]);
+    assert!(
+        ok && out.contains("segment   23  1-4"),
+        "adding again reuses the segments: {out}"
+    );
+}
