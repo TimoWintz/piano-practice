@@ -39,6 +39,9 @@ piano export 7 take7.json
   so a repeated section includes both passes. `1.2-4.2` picks pass 2 only,
   `u3-u6` gives unfolded bars, and `all` gives the whole piece.
 - **Tempo** is always in quarter notes per minute.
+- **A segment is identified by its bars.** Adding the same bars again with
+  another `--name` or `--tempo` is refused, because the log is append-only.
+  Pass `--tempo` to `record` or `grade` to practise at another tempo.
 - **The log** lives in the platform data directory (for example
   `%APPDATA%\piano-practice\piano.sqlite3` on Windows). Override it with
   `--db PATH` or `PIANO_DB`.

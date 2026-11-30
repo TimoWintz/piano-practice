@@ -48,6 +48,9 @@ pub struct SynthArgs {
     /// Play up to POS, then start again from the beginning
     #[arg(long)]
     restart_at: Option<String>,
+    /// With --restart-at: where to start again (default: the segment start)
+    #[arg(long, requires = "restart_at")]
+    restart_from: Option<String>,
     /// The input disconnects this many ms into the take
     #[arg(long)]
     disconnect_ms: Option<f64>,
@@ -119,7 +122,7 @@ pub fn run(a: &SynthArgs) -> Result<()> {
     let (score, _) = load_file(&a.score)?;
     let seg = Segment::resolve(&score, &a.bars)?;
     let expected = seg.expected_notes(&score);
-    let q_ms = 60000.0 / a.tempo;
+    let q_ms = 60000.0 / crate::pipeline::valid_tempo(a.tempo)?;
     let mut rng = Lcg(a.seed);
     let find = |spec: &str| -> Result<(f64, Vec<usize>)> {
         let p = parse_pos(spec)?;
@@ -234,9 +237,18 @@ pub fn run(a: &SynthArgs) -> Result<()> {
             .fold(f64::MAX, f64::min);
         let prefix: Vec<SNote> = notes.iter().filter(|n| n.t < cut).cloned().collect();
         let restart = prefix.iter().map(|n| n.t + n.dur).fold(0.0, f64::max) + 800.0;
-        let mut again: Vec<SNote> = notes.clone();
+        let from_q = match &a.restart_from {
+            Some(p) => find(p)?.0,
+            None => f64::NEG_INFINITY,
+        };
+        let mut again: Vec<SNote> = notes
+            .iter()
+            .filter(|n| n.q.is_nan() || n.q >= from_q - 1e-9) // extra notes have no score time
+            .cloned()
+            .collect();
+        let from_t = again.iter().map(|n| n.t).fold(f64::MAX, f64::min);
         for n in again.iter_mut() {
-            n.t += restart - LEAD_MS;
+            n.t += restart - from_t;
         }
         notes = prefix;
         notes.extend(again);

@@ -1,0 +1,15 @@
+{
+  "description": "breaks off in bar 2 on the second pass and starts again from bar 1, pass 2",
+  "score": "../scores/repeat_endings.musicxml",
+  "segment": "all",
+  "target_bpm": 90,
+  "take": "../takes/repeat_restart.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "again",
+    "findings": [
+      { "kind": "restart", "bar": "1", "beat": 1, "pass": 2 }
+    ],
+    "reached_to": "5"
+  }
+}

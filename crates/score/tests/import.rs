@@ -127,3 +127,51 @@ fn unsupported_notation_is_reported() {
     assert!(what.contains(&"two voices in one hand"));
     assert!(what.contains(&"D.C./D.S./coda jump (not unfolded)"));
 }
+
+#[test]
+fn time_signature_in_a_later_attributes_element() {
+    let xml = r#"<?xml version="1.0"?>
+<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions></attributes>
+<attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>3</duration></note></measure>
+<measure number="2"><note><pitch><step>D</step><octave>4</octave></pitch><duration>3</duration></note></measure>
+</part></score-partwise>"#;
+    let score = score::parse_musicxml(xml).unwrap();
+    assert_eq!(score.measures[0].time.beats, 3);
+    assert_eq!(score.measures[0].duration, score::Q::from_integer(3));
+    assert_eq!(score.unfolded_start[1], score::Q::from_integer(3));
+}
+
+#[test]
+fn tie_into_second_ending_links_on_its_pass() {
+    // 1 (C4 tie start) | [1. 2 (C4 tie stop) :| [2. 3 (C4 tie stop)
+    let note = |tie: &str| {
+        format!(
+            r#"<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><tie type="{tie}"/></note>"#
+        )
+    };
+    let xml = format!(
+        r#"<?xml version="1.0"?>
+<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><barline location="left"><repeat direction="forward"/></barline>
+<attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>{}</measure>
+<measure number="2"><barline location="left"><ending number="1" type="start"/></barline>{}
+<barline location="right"><ending number="1" type="stop"/><repeat direction="backward"/></barline></measure>
+<measure number="3"><barline location="left"><ending number="2" type="start"/></barline>{}
+<barline location="right"><ending number="2" type="discontinue"/></barline></measure>
+</part></score-partwise>"#,
+        note("start"),
+        note("stop"),
+        note("stop")
+    );
+    let score = score::parse_musicxml(&xml).unwrap();
+    let all = Segment::resolve(&score, "all").unwrap();
+    let notes = all.expected_notes(&score);
+    // One attack per pass, each held for two bars.
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes
+        .iter()
+        .all(|n| n.position.bar == "1" && n.duration == score::Q::from_integer(8)));
+    assert_eq!(notes[1].position.pass, 2);
+}

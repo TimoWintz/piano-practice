@@ -196,6 +196,8 @@ fn run(cli: Cli) -> Result<()> {
             ref opts,
         } => {
             let mut st = open()?;
+            // Check the tempo before playing, not after.
+            pipeline::valid_tempo(opts.tempo.unwrap_or(st.segment(segment)?.target_bpm))?;
             let raw = record(&st, segment, port.clone(), seconds, silence)?;
             pipeline::save_and_report(&mut st, segment, raw, "live", opts)
         }
@@ -277,11 +279,22 @@ fn record(
     let seg = st.segment(segment)?;
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
+    let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
     std::thread::spawn(move || {
         let mut line = String::new();
-        let _ = std::io::stdin().lock().read_line(&mut line);
-        flag.store(true, Ordering::SeqCst);
+        // Only a line ends the take. At end of input (stdin closed or not a
+        // terminal) keep recording until --seconds or the silence timeout.
+        if let Ok(n) = std::io::stdin().lock().read_line(&mut line) {
+            if n > 0 {
+                flag.store(true, Ordering::SeqCst);
+            }
+        }
     });
+    if !interactive && seconds.is_none() && silence <= 0.0 {
+        anyhow::bail!(
+            "stdin is not a terminal, so Enter cannot end the take; pass --seconds or --silence"
+        );
+    }
     eprintln!(
         "Recording segment {} \"{}\" ({}). Play when ready; press Enter to finish{}.",
         seg.id,

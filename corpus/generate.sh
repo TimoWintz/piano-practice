@@ -29,3 +29,4 @@ synth $FIVE all --tempo 100 --jitter-ms 8 --seed 15 --disconnect-ms 4500 -o take
 synth $REP all --tempo 90 --jitter-ms 8 --seed 21 -o takes/repeat_clean.json
 synth $REP all --tempo 90 --jitter-ms 8 --seed 22 --wrong 2:2@2=G4 -o takes/repeat_second_pass.json
 synth $REP all --tempo 90 --jitter-ms 8 --seed 23 --disconnect-ms 6000 -o takes/repeat_disconnect.json
+synth $REP all --tempo 90 --jitter-ms 8 --seed 24 --restart-at 2:3@2 --restart-from 1:1@2 -o takes/repeat_restart.json

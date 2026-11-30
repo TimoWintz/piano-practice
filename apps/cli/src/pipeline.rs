@@ -24,6 +24,15 @@ pub fn practice_day() -> String {
         .to_string()
 }
 
+/// A target tempo must be a positive number of quarter notes per minute.
+pub fn valid_tempo(bpm: f64) -> Result<f64> {
+    if bpm.is_finite() && bpm > 0.0 {
+        Ok(bpm)
+    } else {
+        bail!("tempo must be a positive number of quarter notes per minute, not {bpm}")
+    }
+}
+
 pub fn load_thresholds(path: Option<&Path>) -> Result<Thresholds> {
     match path {
         None => Ok(Thresholds::default()),
@@ -163,7 +172,11 @@ pub fn segment_add(
             bail!("the segment contains notation the evaluator does not handle; pass --allow-unsupported to define it anyway");
         }
     }
-    let target = tempo.or(score.tempo_bpm).unwrap_or(DEFAULT_BPM);
+    let n = seg.expected_notes(&score).len();
+    if n == 0 {
+        bail!("bars {bars} contain no notes to play");
+    }
+    let target = valid_tempo(tempo.or(score.tempo_bpm).unwrap_or(DEFAULT_BPM))?;
     let default_name = format!("{} {}", score.title, bars);
     let (row, new) = st.put_segment(
         &NewSegment {
@@ -176,7 +189,24 @@ pub fn segment_add(
         },
         &now(),
     )?;
-    let n = seg.expected_notes(&score).len();
+    if !new {
+        // The log is append-only and a segment is identified by its bars, so
+        // an existing definition cannot take a new name or tempo.
+        let mut conflicts = Vec::new();
+        if name.is_some_and(|n| n != row.name) {
+            conflicts.push(format!("name \"{}\"", row.name));
+        }
+        if tempo.is_some_and(|t| t != row.target_bpm) {
+            conflicts.push(format!("target {} bpm", row.target_bpm));
+        }
+        if !conflicts.is_empty() {
+            bail!(
+                "segment {} already covers these bars, with {}; use it as it is, and pass --tempo to `record` or `grade` to practise at another tempo",
+                row.id,
+                conflicts.join(" and ")
+            );
+        }
+    }
     println!(
         "{} segment {}: \"{}\" ({}, {n} notes), target {} bpm",
         if new { "Defined" } else { "Already defined:" },
@@ -293,14 +323,14 @@ fn first_contact_today(
     st: &Store,
     score_revision: &str,
     day: &str,
-    take_id: i64,
+    before_take: i64,
     passages: &[Passage],
 ) -> Result<bool> {
     let mine: BTreeSet<usize> = passages
         .iter()
         .flat_map(|p| p.written_measures.iter().copied())
         .collect();
-    for (_, json) in st.earlier_passages(score_revision, day, take_id)? {
+    for (_, json) in st.earlier_passages(score_revision, day, before_take)? {
         let earlier: Vec<Passage> = serde_json::from_str(&json)?;
         if earlier
             .iter()
@@ -321,12 +351,16 @@ pub fn save_and_report(
     opts: &TakeOpts,
 ) -> Result<()> {
     let l = load_segment(st, segment_id)?;
-    let target = opts.tempo.unwrap_or(l.row.target_bpm);
+    let target = valid_tempo(opts.tempo.unwrap_or(l.row.target_bpm))?;
     let th = load_thresholds(opts.thresholds.as_deref())?;
     let e = evaluate_take(&l, &raw, target, &th);
     let day = practice_day();
     let recorded_at = now();
-    let take_id = st.insert_take(
+    // Every take already in the log was recorded before this one.
+    let first_contact =
+        first_contact_today(st, &l.row.score_revision, &day, i64::MAX, &e.passages)?;
+    let cold_review = opts.cold && e.outcome.rating().is_some() && first_contact;
+    let (take_id, eval_id) = st.insert_take_with_evaluation(
         &NewTake {
             segment: &l.row,
             recorded_at: &recorded_at,
@@ -337,10 +371,8 @@ pub fn save_and_report(
             source,
         },
         &raw,
+        &to_record(&e, cold_review, None)?,
     )?;
-    let first_contact = first_contact_today(st, &l.row.score_revision, &day, take_id, &e.passages)?;
-    let cold_review = opts.cold && e.outcome.rating().is_some() && first_contact;
-    let eval_id = st.insert_evaluation(take_id, &to_record(&e, cold_review, None)?)?;
     if opts.json {
         println!(
             "{}",
@@ -389,7 +421,7 @@ pub fn check(
     let segment = Segment::resolve(&score, bars)?;
     let raw = RawTake::load(take)?;
     let th = load_thresholds(th)?;
-    let target = tempo.or(score.tempo_bpm).unwrap_or(DEFAULT_BPM);
+    let target = valid_tempo(tempo.or(score.tempo_bpm).unwrap_or(DEFAULT_BPM))?;
     let e = eval::evaluate(&segment.expected_notes(&score), &raw, target, &th);
     if json {
         println!("{}", serde_json::to_string_pretty(&e)?);

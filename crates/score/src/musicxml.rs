@@ -7,7 +7,7 @@
 //! voices in one hand...) is listed in [`Score::unsupported`].
 
 use crate::unfold::unfold;
-use crate::{Hand, Measure, NoteId, Score, TimeSig, Unsupported, WrittenNote, Q};
+use crate::{Hand, Measure, NoteId, Score, TimeSig, UnfoldedMeasure, Unsupported, WrittenNote, Q};
 use anyhow::{anyhow, bail, Context, Result};
 use roxmltree::{Document, Node, ParsingOptions};
 use sha2::{Digest, Sha256};
@@ -155,7 +155,6 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
             let mut ending_stop = false;
             let mut this_ending: Option<Vec<u32>> = None;
             let mut time_at_start = st.time;
-            let mut first_attributes = true;
 
             for el in m.children().filter(|c| c.is_element()) {
                 match el.tag_name().name() {
@@ -179,14 +178,13 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
                                 beats: beats.max(1),
                                 beat_type: beat_type.max(1),
                             };
-                            if first_attributes && pos == Q::from_integer(0) {
+                            if pos == Q::from_integer(0) {
                                 time_at_start = st.time;
                             }
                         }
                         if let Some(s) = parse_int(child_text(el, "staves")) {
                             staves = staves.max(s as u32);
                         }
-                        first_attributes = false;
                     }
                     "note" => {
                         let is_chord = child(el, "chord").is_some();
@@ -474,10 +472,10 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
         };
     }
 
-    link_ties(&measures, &mut notes);
     check_voices(&notes, &mut flag);
 
     let (unfolded, unfolded_start) = unfold(&measures);
+    link_ties(&unfolded, &unfolded_start, &mut notes);
 
     let mut hasher = Sha256::new();
     hasher.update(xml.as_bytes());
@@ -502,45 +500,54 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
 
 /// Merge tied notes: continuations are not new attacks, and the head's
 /// sounding duration covers the whole tie.
-fn link_ties(measures: &[Measure], notes: &mut [WrittenNote]) {
-    let mut start = Vec::with_capacity(measures.len());
-    let mut acc = Q::from_integer(0);
-    for m in measures {
-        start.push(acc);
-        acc += m.duration;
+///
+/// Ties are followed in the unfolded order, so a tie from the bar before a
+/// repeat into a second ending links to its head on that pass.
+fn link_ties(unfolded: &[UnfoldedMeasure], unfolded_start: &[Q], notes: &mut [WrittenNote]) {
+    let mut by_measure: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (i, n) in notes.iter().enumerate().filter(|(_, n)| n.pitch.is_some()) {
+        by_measure.entry(n.measure).or_default().push(i);
     }
-    let mut order: Vec<usize> = (0..notes.len())
-        .filter(|&i| notes[i].pitch.is_some())
-        .collect();
-    order.sort_by_key(|&i| (start[notes[i].measure] + notes[i].offset, notes[i].id));
-    // key -> (head index, end time of the chain so far)
-    let mut open: HashMap<(usize, u32, u8), (usize, Q)> = HashMap::new();
-    for i in order {
-        let n = &notes[i];
-        let key = (n.part, n.staff, n.pitch.unwrap());
-        let onset = start[n.measure] + n.offset;
-        let (tie_stop, tie_start, dur) = (n.tie_stop, n.tie_start, n.duration);
-        let mut continued = false;
-        if tie_stop {
-            if let Some(&(head, end)) = open.get(&key) {
-                if end == onset {
-                    notes[head].sounding += dur;
-                    let head_id = notes[head].id;
-                    notes[i].tied_from = Some(head_id);
-                    continued = true;
-                    if tie_start {
-                        open.insert(key, (head, onset + dur));
-                    } else {
-                        open.remove(&key);
+    for v in by_measure.values_mut() {
+        v.sort_by_key(|&i| (notes[i].offset, notes[i].id));
+    }
+    // key -> (head index, end of the chain so far, length of the chain)
+    let mut open: HashMap<(usize, u32, u8), (usize, Q, Q)> = HashMap::new();
+    for (u, um) in unfolded.iter().enumerate() {
+        let Some(ids) = by_measure.get(&um.measure) else {
+            continue;
+        };
+        for &i in ids {
+            let n = &notes[i];
+            let key = (n.part, n.staff, n.pitch.unwrap());
+            let onset = unfolded_start[u] + n.offset;
+            let (tie_stop, tie_start, dur) = (n.tie_stop, n.tie_start, n.duration);
+            let mut continued = false;
+            if tie_stop {
+                if let Some(&(head, end, len)) = open.get(&key) {
+                    if end == onset && head != i {
+                        let len = len + dur;
+                        if len > notes[head].sounding {
+                            notes[head].sounding = len;
+                        }
+                        if notes[i].tied_from.is_none() {
+                            notes[i].tied_from = Some(notes[head].id);
+                        }
+                        continued = true;
+                        if tie_start {
+                            open.insert(key, (head, onset + dur, len));
+                        } else {
+                            open.remove(&key);
+                        }
                     }
                 }
             }
-        }
-        if !continued {
-            if tie_start {
-                open.insert(key, (i, onset + dur));
-            } else {
-                open.remove(&key);
+            if !continued {
+                if tie_start {
+                    open.insert(key, (i, onset + dur, dur));
+                } else {
+                    open.remove(&key);
+                }
             }
         }
     }

@@ -256,7 +256,7 @@ pub struct HandStats {
     pub velocity_sd: Option<f64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Metrics {
     pub notes_expected: u32,
     pub notes_correct: u32,
@@ -348,6 +348,29 @@ pub fn evaluate(
 ) -> Evaluation {
     let (played, pedal) = take.notes_and_pedal();
     let groups = groups(expected);
+    if groups.is_empty() {
+        // Nothing to align against: no position to report anything at.
+        return Evaluation {
+            evaluator_version: EVALUATOR_VERSION.to_string(),
+            thresholds: th.clone(),
+            alignment: Alignment {
+                notes: vec![],
+                extras: vec![],
+                groups: vec![],
+            },
+            findings: vec![],
+            metrics: Metrics {
+                played_notes: played.len() as u32,
+                take_ms: r3(take.end_us as f64 / 1000.0),
+                target_bpm,
+                ..Metrics::default()
+            },
+            passages: vec![],
+            outcome: Outcome::Ungraded {
+                reason: "the segment has no notes to play".into(),
+            },
+        };
+    }
     let default_q_ms = 60000.0 / target_bpm.max(1.0);
 
     // Pass 1: pitch only. Pass 2: with a tempo map fitted to pass 1.
@@ -380,6 +403,7 @@ pub fn evaluate(
 
     // Gaps between consecutive reached groups.
     struct Gap {
+        from_ms: f64,
         to: usize,
         exp_q: f64,
         act_ms: f64,
@@ -387,6 +411,7 @@ pub fn evaluate(
     let gaps: Vec<Gap> = reached
         .windows(2)
         .map(|w| Gap {
+            from_ms: times[w[0]].unwrap(),
             to: w[1],
             exp_q: groups[w[1]].onset_q - groups[w[0]].onset_q,
             act_ms: times[w[1]].unwrap() - times[w[0]].unwrap(),
@@ -400,6 +425,8 @@ pub fn evaluate(
     let mut flagged = vec![false; gaps.len()];
     let mut excess_total = 0.0;
     let mut local_q_ms_at = vec![global_q_ms; gaps.len()];
+    // (index into findings, gap start, gap end) for stops and hesitations.
+    let mut gap_findings: Vec<(usize, f64, f64)> = Vec::new();
     for (i, gap) in gaps.iter().enumerate() {
         let lo = i.saturating_sub(th.tempo_window);
         let hi = (i + th.tempo_window).min(gaps.len() - 1);
@@ -407,16 +434,16 @@ pub fn evaluate(
             .filter(|&j| j != i)
             .filter_map(|j| ratios[j])
             .collect();
-        let q_ms = median(neighbours).unwrap_or(if gaps.len() > 1 {
-            global_q_ms
-        } else {
-            default_q_ms
-        });
+        // With no neighbouring intervals, the player's own overall tempo is
+        // the only fair reference; the target is not.
+        let q_ms = median(neighbours).unwrap_or(global_q_ms);
         local_q_ms_at[i] = q_ms;
         let expected_ms = gap.exp_q * q_ms;
         let excess = gap.act_ms - expected_ms;
         let pos = group_pos(gap.to);
+        let span = (findings.len(), gap.from_ms, gap.from_ms + gap.act_ms);
         if excess >= (th.stop_min_quarters * q_ms).max(th.stop_min_ms) {
+            gap_findings.push(span);
             flagged[i] = true;
             excess_total += excess;
             findings.push(Finding::Stop {
@@ -426,6 +453,7 @@ pub fn evaluate(
         } else if gap.act_ms >= th.hesitation_min_ratio * expected_ms
             && excess >= (th.hesitation_min_quarters * q_ms).max(th.hesitation_min_ms)
         {
+            gap_findings.push(span);
             flagged[i] = true;
             excess_total += excess;
             findings.push(Finding::Hesitation {
@@ -508,8 +536,19 @@ pub fn evaluate(
     extras.sort_by_key(|x| x.played);
 
     // Restarts: a run of extra notes that replays written material.
-    let restarts = detect_restarts(expected, &groups, &played, &mut extras, &times, th);
-    for (g, t, n) in restarts {
+    let restarts = detect_restarts(expected, &groups, &played, &notes, &mut extras, &times, th);
+    // A gap that holds an abandoned attempt is explained by the restart; it
+    // stays out of the playing tempo but is not also a stop or hesitation.
+    let mut drop: Vec<usize> = gap_findings
+        .iter()
+        .filter(|(_, a, b)| restarts.iter().any(|r| r.3 >= *a && r.4 <= *b))
+        .map(|(k, _, _)| *k)
+        .collect();
+    drop.sort_unstable();
+    for k in drop.into_iter().rev() {
+        findings.remove(k);
+    }
+    for (g, t, n, _, _) in restarts {
         findings.push(Finding::Restart {
             position: group_pos(g),
             t_ms: r3(t),
@@ -604,7 +643,10 @@ pub fn evaluate(
         }
         _ => (None, None),
     };
-    let tempo_ratio = playing_bpm.map(|b| r3(b / target_bpm));
+    let valid_target = target_bpm.is_finite() && target_bpm > 0.0;
+    let tempo_ratio = playing_bpm
+        .filter(|_| valid_target)
+        .map(|b| r3(b / target_bpm));
     let play_q_ms = playing_bpm.map_or(global_q_ms, |b| 60000.0 / b);
 
     // Hands, articulation, dynamics.
@@ -822,18 +864,27 @@ fn fit_line(pts: &[(f64, f64)]) -> Option<(f64, f64)> {
     Some((my - b * mx, b))
 }
 
-/// Find runs of extra notes that replay written material. Returns
-/// (group where the replay starts, time, notes in the run) and marks those
+/// Find runs of extra notes that replay written material. Returns (group
+/// where the replay starts, time of the jump back, notes in the run, run
+/// start and end in ms) and marks those
 /// extras as part of a restart.
 fn detect_restarts(
     expected: &[ExpectedNote],
     groups: &[Group],
     played: &[PlayedNote],
+    aligned: &[AlignedNote],
     extras: &mut [AlignedExtra],
     times: &[Option<f64>],
     th: &Thresholds,
-) -> Vec<(usize, f64, usize)> {
+) -> Vec<(usize, f64, usize, f64, f64)> {
     let need = th.restart_min_notes.max(2);
+    // Group each aligned played note belongs to.
+    let mut played_group: Vec<Option<usize>> = vec![None; played.len()];
+    for n in aligned {
+        if let Some(p) = n.played {
+            played_group[p] = Some(n.group);
+        }
+    }
     // Written pitches in order, chords low to high, with their group.
     let mut written: Vec<(u8, usize)> = Vec::new();
     for (g, grp) in groups.iter().enumerate() {
@@ -868,10 +919,26 @@ fn detect_restarts(
                 k = l;
             }
             let prefix = &seq[..need];
-            if let Some(w) = written
+            // Repeated material matches in several places (one per pass).
+            // Take the match nearest the aligned notes around the run: the
+            // next one played after it, else the last one before it.
+            let (first_p, last_p) = (extras[i].played, extras[j - 1].played);
+            let anchor = (last_p + 1..played.len())
+                .find_map(|p| played_group[p])
+                .or_else(|| (0..first_p).rev().find_map(|p| played_group[p]));
+            let candidates = written
                 .windows(need)
-                .position(|w| w.iter().map(|x| x.0).eq(prefix.iter().copied()))
-            {
+                .enumerate()
+                .filter(|(_, w)| w.iter().map(|x| x.0).eq(prefix.iter().copied()))
+                .map(|(k, _)| k);
+            let best = match anchor {
+                Some(a) => candidates.min_by(|&x, &y| {
+                    let d = |k: usize| (groups[written[k].1].onset_q - groups[a].onset_q).abs();
+                    d(x).total_cmp(&d(y))
+                }),
+                None => candidates.min(),
+            };
+            if let Some(w) = best {
                 for x in extras[i..j].iter_mut() {
                     x.in_restart = true;
                 }
@@ -885,7 +952,14 @@ fn detect_restarts(
                     (true, Some(next)) => next.on_us,
                     _ => run_start,
                 };
-                out.push((g, at as f64 / 1000.0, j - i));
+                let run_end = played[last_p].on_us as f64 / 1000.0;
+                out.push((
+                    g,
+                    at as f64 / 1000.0,
+                    j - i,
+                    run_start as f64 / 1000.0,
+                    run_end,
+                ));
             }
         }
         i = j;
@@ -894,6 +968,11 @@ fn detect_restarts(
 }
 
 fn rate(take: &RawTake, m: &Metrics, th: &Thresholds) -> Outcome {
+    if !(m.target_bpm.is_finite() && m.target_bpm > 0.0) {
+        return Outcome::Ungraded {
+            reason: format!("invalid target tempo {} bpm", m.target_bpm),
+        };
+    }
     if let Some(f) = &take.capture_failure {
         return Outcome::Ungraded {
             reason: format!(

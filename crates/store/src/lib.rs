@@ -268,7 +268,7 @@ impl Store {
     /// Revisions starting with `prefix`, with their titles.
     pub fn find_scores(&self, prefix: &str) -> Result<Vec<(String, String)>> {
         let mut st = self.conn.prepare(
-            "SELECT revision, title FROM scores WHERE revision LIKE ?1 || '%' ORDER BY imported_at",
+            "SELECT revision, title FROM scores WHERE substr(revision, 1, length(?1)) = ?1 ORDER BY imported_at",
         )?;
         let rows = st.query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -338,7 +338,14 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn insert_take(&mut self, t: &NewTake, raw: &RawTake) -> Result<i64> {
+    /// Store a take with its first evaluation, atomically: the log never
+    /// holds a take without an evaluation.
+    pub fn insert_take_with_evaluation(
+        &mut self,
+        t: &NewTake,
+        raw: &RawTake,
+        e: &EvaluationRecord,
+    ) -> Result<(i64, i64)> {
         let tx = self.conn.transaction()?;
         tx.execute(
             "INSERT INTO takes (segment_id, score_revision, segment_revision, recorded_at, practice_day, mode, guidance,
@@ -377,8 +384,9 @@ impl Store {
                 ])?;
             }
         }
+        let eval_id = insert_evaluation_on(&tx, id, e)?;
         tx.commit()?;
-        Ok(id)
+        Ok((id, eval_id))
     }
 
     const TAKE_COLS: &'static str =
@@ -450,29 +458,9 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Append a further evaluation of a stored take (after a scoring change).
     pub fn insert_evaluation(&self, take_id: i64, e: &EvaluationRecord) -> Result<i64> {
-        self.conn.execute(
-            "INSERT INTO evaluations (take_id, replaces, created_at, evaluator_version, thresholds, alignment, findings,
-                                      metrics, passages, rating, rating_reasons, ungraded_reason, cold_review, indirect_credit)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-            params![
-                take_id,
-                e.replaces,
-                e.created_at,
-                e.evaluator_version,
-                e.thresholds,
-                e.alignment,
-                e.findings,
-                e.metrics,
-                e.passages,
-                e.rating,
-                e.rating_reasons,
-                e.ungraded_reason,
-                e.cold_review,
-                e.indirect_credit
-            ],
-        )?;
-        Ok(self.conn.last_insert_rowid())
+        insert_evaluation_on(&self.conn, take_id, e)
     }
 
     /// Evaluations of a take, oldest first.
@@ -526,6 +514,31 @@ impl Store {
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+}
+
+fn insert_evaluation_on(conn: &Connection, take_id: i64, e: &EvaluationRecord) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO evaluations (take_id, replaces, created_at, evaluator_version, thresholds, alignment, findings,
+                                  metrics, passages, rating, rating_reasons, ungraded_reason, cold_review, indirect_credit)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            take_id,
+            e.replaces,
+            e.created_at,
+            e.evaluator_version,
+            e.thresholds,
+            e.alignment,
+            e.findings,
+            e.metrics,
+            e.passages,
+            e.rating,
+            e.rating_reasons,
+            e.ungraded_reason,
+            e.cold_review,
+            e.indirect_credit
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
 }
 
 #[cfg(test)]
@@ -617,8 +630,8 @@ mod tests {
                 .unwrap();
             assert!(!new);
             assert_eq!(again, seg);
-            take_id = s
-                .insert_take(
+            (take_id, _) = s
+                .insert_take_with_evaluation(
                     &NewTake {
                         segment: &seg,
                         recorded_at: "now",
@@ -629,9 +642,9 @@ mod tests {
                         source: "live",
                     },
                     &sample_take(),
+                    &eval_record(),
                 )
                 .unwrap();
-            s.insert_evaluation(take_id, &eval_record()).unwrap();
         }
         let s = Store::open(&path).unwrap();
         let (row, raw) = s.take(take_id).unwrap();

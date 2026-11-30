@@ -23,6 +23,7 @@ reproduce the same alignment, metrics and grade.
 | 08 | uniformly slower: lower tempo, no hesitation |
 | 09, 10 | stop before the end, and a long stop mid-passage |
 | 11 | restart from the beginning |
+| 24 | restart inside the second pass of a repeat, reported on pass 2 |
 | 12 | slightly spread block chords stay one chord |
 | 13 | repeated sixteenths 107 ms apart stay two attacks |
 | 14 | three pitch errors fall below the passing standard |

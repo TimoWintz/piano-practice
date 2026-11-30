@@ -120,3 +120,110 @@ fn unsupported_notation_blocks_a_segment() {
     let (ok, out) = piano(&db, &["segment", "add", s, "2"]);
     assert!(ok, "{out}");
 }
+
+#[test]
+fn segment_add_rejects_conflicts_empty_bars_and_bad_tempos() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let score = "corpus/scores/five_finger_c.musicxml";
+    let (ok, out) = piano(&db, &["segment", "add", score, "1-2", "--tempo", "80"]);
+    assert!(ok, "{out}");
+    // Same bars, same settings: fine.
+    let (ok, out) = piano(&db, &["segment", "add", score, "1-2"]);
+    assert!(ok, "{out}");
+    // Same bars, another tempo: refused rather than silently ignored.
+    let (ok, out) = piano(&db, &["segment", "add", score, "1-2", "--tempo", "92"]);
+    assert!(!ok);
+    assert!(
+        out.contains("already covers these bars, with target 80 bpm"),
+        "{out}"
+    );
+
+    let (ok, out) = piano(&db, &["segment", "add", score, "3-4", "--tempo", "0"]);
+    assert!(!ok);
+    assert!(out.contains("tempo must be a positive number"), "{out}");
+    let (ok, out) = piano(
+        &db,
+        &["grade", "1", "corpus/takes/clean.json", "--tempo", "-5"],
+    );
+    assert!(!ok, "{out}");
+    let (ok, out) = piano(&db, &["takes"]);
+    assert!(ok && out.contains("No takes yet"), "{out}");
+}
+
+#[test]
+fn segment_with_only_rests_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let score = dir.path().join("rest.musicxml");
+    std::fs::write(
+        &score,
+        r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions></attributes><note><rest/><duration>4</duration></note></measure>
+<measure number="2"><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure>
+</part></score-partwise>"#,
+    )
+    .unwrap();
+    let take = dir.path().join("take.json");
+    std::fs::write(
+        &take,
+        r#"{"format":"piano-take/1","notes":[{"t_ms":0,"pitch":"C4","dur_ms":400}]}"#,
+    )
+    .unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (s, t) = (score.to_str().unwrap(), take.to_str().unwrap());
+    let (ok, out) = piano(&db, &["segment", "add", s, "1"]);
+    assert!(!ok);
+    assert!(out.contains("contain no notes"), "{out}");
+    // Evaluating directly does not panic either.
+    let (ok, out) = piano(&db, &["check", s, "1", t]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("Ungraded: the segment has no notes to play"),
+        "{out}"
+    );
+}
+
+#[test]
+fn revision_prefixes_are_not_patterns() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(&db, &["import", "corpus/scores/five_finger_c.musicxml"]);
+    assert!(ok, "{out}");
+    for pattern in ["_", "%", "%%"] {
+        let (ok, out) = piano(&db, &["bars", pattern]);
+        assert!(!ok, "{pattern} matched: {out}");
+        assert!(
+            out.contains("neither a file nor a stored score revision"),
+            "{out}"
+        );
+    }
+    let rev = out
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("revision "))
+        .unwrap()
+        .to_string();
+    let (ok, out) = piano(&db, &["bars", &rev[..8]]);
+    assert!(ok, "{out}");
+    let (ok, _) = piano(&db, &["bars", &rev[..8].to_uppercase()]);
+    assert!(!ok, "revision prefixes are case-sensitive");
+}
+
+#[test]
+fn record_without_a_terminal_needs_another_way_to_stop() {
+    // Test processes get a closed stdin, like a script or launcher would.
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(
+        &db,
+        &[
+            "segment",
+            "add",
+            "corpus/scores/five_finger_c.musicxml",
+            "1-2",
+        ],
+    );
+    assert!(ok, "{out}");
+    let (ok, out) = piano(&db, &["record", "1", "--silence", "0"]);
+    assert!(!ok);
+    assert!(out.contains("stdin is not a terminal"), "{out}");
+}

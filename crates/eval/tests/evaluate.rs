@@ -119,3 +119,41 @@ fn ritardando_is_not_a_hesitation_but_a_held_breath_is() {
         ("3", 2.0)
     );
 }
+
+#[test]
+fn segment_without_notes_does_not_panic() {
+    let notes = five_finger();
+    let take = render(&notes[..1], 100.0, |_| 0.0);
+    let e = evaluate(&[], &take, 100.0, &Thresholds::default());
+    assert!(matches!(e.outcome, Outcome::Ungraded { .. }));
+    assert!(e.findings.is_empty());
+    assert_eq!(e.metrics.played_notes, 1);
+}
+
+#[test]
+fn two_onsets_played_evenly_slower_is_not_a_hesitation() {
+    // Bar 1 beats 1 and 2 (C4 with C3, then D4), at 70 bpm for a 100 bpm target.
+    let notes: Vec<ExpectedNote> = five_finger()
+        .into_iter()
+        .filter(|n| n.position.bar == "1" && n.position.beat <= 2.0)
+        .collect();
+    let take = render(&notes, 70.0, |_| 0.0);
+    let e = evaluate(&notes, &take, 100.0, &Thresholds::default());
+    assert!(e.findings.is_empty(), "{:?}", e.findings);
+    assert_eq!(e.outcome.rating(), Some(Rating::Hard));
+}
+
+#[test]
+fn invalid_target_tempo_is_ungraded() {
+    let notes = five_finger();
+    let take = render(&notes, 100.0, |_| 0.0);
+    for bpm in [0.0, -10.0, f64::NAN] {
+        let e = evaluate(&notes, &take, bpm, &Thresholds::default());
+        assert!(
+            matches!(e.outcome, Outcome::Ungraded { .. }),
+            "{bpm}: {:?}",
+            e.outcome
+        );
+        assert_eq!(e.metrics.tempo_ratio, None);
+    }
+}

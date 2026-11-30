@@ -226,7 +226,7 @@ fn round_trip(l: &Loaded, c: &Case, e: &Evaluation) -> Result<Vec<&'static str>>
             },
             "corpus",
         )?;
-        let id = st.insert_take(
+        let (id, _) = st.insert_take_with_evaluation(
             &NewTake {
                 segment: &seg,
                 recorded_at: "corpus",
@@ -237,8 +237,8 @@ fn round_trip(l: &Loaded, c: &Case, e: &Evaluation) -> Result<Vec<&'static str>>
                 source: "corpus",
             },
             &l.raw,
+            &to_record(e, false, None)?,
         )?;
-        st.insert_evaluation(id, &to_record(e, false, None)?)?;
         id
     };
     let st = Store::open(&path)?;
@@ -293,6 +293,7 @@ pub fn run(dir: &Path, include_held_out: bool) -> Result<bool> {
             continue;
         }
         let base = f.parent().unwrap();
+        crate::pipeline::valid_tempo(c.target_bpm).with_context(|| format!("case {name}"))?;
         let l = load_case(base, &c).with_context(|| format!("loading case {name}"))?;
         let e = eval::evaluate(
             &l.segment.expected_notes(&l.score),
