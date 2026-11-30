@@ -5,9 +5,12 @@
 //! and its evaluation in the SQLite event log.
 
 mod corpus;
+mod input;
+mod labels;
 mod pipeline;
 mod report;
 mod synth;
+mod validate;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -101,15 +104,15 @@ enum Command {
     Export { take: i64, out: PathBuf },
     /// Make a synthetic take of a segment, for the test corpus
     Synth(synth::SynthArgs),
-    /// Run the replay corpus and check every annotation
+    /// Run the controlled replay corpus and check every annotation
     Corpus {
         /// Corpus directory (with cases/*.json)
         #[arg(default_value = "corpus")]
         dir: PathBuf,
-        /// Include held-out real takes
-        #[arg(long)]
-        held_out: bool,
     },
+    /// Run every milestone 1 check: corpus, replay of stored takes, and
+    /// agreement with your labelled takes
+    Validate(validate::ValidateArgs),
 }
 
 #[derive(Subcommand)]
@@ -144,6 +147,10 @@ pub struct TakeOpts {
     /// Grading thresholds as JSON (default: built in)
     #[arg(long)]
     thresholds: Option<PathBuf>,
+    /// Before the report, give your own grade and the slips you noticed, to
+    /// validate the evaluator (see `piano validate`)
+    #[arg(long)]
+    label: bool,
     #[arg(long)]
     json: bool,
 }
@@ -239,8 +246,14 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Synth(ref args) => synth::run(args),
-        Command::Corpus { ref dir, held_out } => {
-            if !corpus::run(dir, held_out)? {
+        Command::Corpus { ref dir } => {
+            if !corpus::run(dir, false)?.failed.is_empty() {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
+        Command::Validate(ref args) => {
+            if !validate::run(&open()?, args)? {
                 std::process::exit(1);
             }
             Ok(())
@@ -273,23 +286,10 @@ fn record(
     seconds: Option<f64>,
     silence: f64,
 ) -> Result<midi_io::RawTake> {
-    use std::io::BufRead;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     let seg = st.segment(segment)?;
-    let stop = Arc::new(AtomicBool::new(false));
-    let flag = stop.clone();
     let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        // Only a line ends the take. At end of input (stdin closed or not a
-        // terminal) keep recording until --seconds or the silence timeout.
-        if let Ok(n) = std::io::stdin().lock().read_line(&mut line) {
-            if n > 0 {
-                flag.store(true, Ordering::SeqCst);
-            }
-        }
-    });
     if !interactive && seconds.is_none() && silence <= 0.0 {
         anyhow::bail!(
             "stdin is not a terminal, so Enter cannot end the take; pass --seconds or --silence"
@@ -306,12 +306,35 @@ fn record(
             String::new()
         }
     );
+    let stop = Arc::new(AtomicBool::new(false));
+    let done = Arc::new(AtomicBool::new(false));
+    // Only an entered line ends the take. At end of input (stdin closed or
+    // not a terminal) keep recording until --seconds or the silence timeout.
+    // The watcher gives up stdin when the take ends, for `--label`.
+    let watcher = {
+        let (stop, done) = (stop.clone(), done.clone());
+        std::thread::spawn(move || {
+            while !done.load(Ordering::SeqCst) {
+                match input::line_within(std::time::Duration::from_millis(100)) {
+                    input::Wait::Line => {
+                        stop.store(true, Ordering::SeqCst);
+                        break;
+                    }
+                    input::Wait::Timeout => {}
+                    input::Wait::Closed => break,
+                }
+            }
+        })
+    };
     let raw = midi_io::live::capture(&midi_io::live::CaptureOptions {
         port,
         max_seconds: seconds,
         stop_after_silence: (silence > 0.0).then_some(silence),
         stop,
-    })?;
+    });
+    done.store(true, Ordering::SeqCst);
+    let _ = watcher.join();
+    let raw = raw?;
     if let Some(f) = &raw.capture_failure {
         eprintln!("Capture failed: {}", f.reason);
     }

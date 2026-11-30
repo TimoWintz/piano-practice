@@ -373,6 +373,9 @@ pub fn save_and_report(
         &raw,
         &to_record(&e, cold_review, None)?,
     )?;
+    if opts.label {
+        crate::validate::ask_label(st, take_id, &e)?;
+    }
     if opts.json {
         println!(
             "{}",
@@ -469,24 +472,55 @@ pub fn differences(a: &EvaluationRecord, b: &EvaluationRecord) -> Vec<&'static s
 
 /// Re-evaluate a stored take with its original inputs. Returns whether the
 /// result matches the latest stored evaluation.
-pub fn replay(st: &Store, take_id: i64, append: bool, json: bool) -> Result<bool> {
+/// A stored take re-evaluated with its original inputs.
+pub struct Reproduced {
+    pub row: store::TakeRow,
+    pub loaded: Loaded,
+    pub stored: store::EvaluationRow,
+    pub evaluation: Evaluation,
+    pub record: EvaluationRecord,
+    /// Fields that differ from the latest stored evaluation.
+    pub diff: Vec<&'static str>,
+}
+
+pub fn reproduce(st: &Store, take_id: i64) -> Result<Reproduced> {
     let (row, raw) = st.take(take_id)?;
-    let evals = st.evaluations(take_id)?;
-    let latest = evals
-        .last()
+    let stored = st
+        .evaluations(take_id)?
+        .pop()
         .ok_or_else(|| anyhow!("take {take_id} has no evaluation"))?;
-    let l = load_segment(st, row.segment_id)?;
-    if l.row.revision != row.segment_revision {
+    let loaded = load_segment(st, row.segment_id)?;
+    if loaded.row.revision != row.segment_revision {
         bail!(
             "take {take_id} was recorded against segment revision {}, not {}",
             row.segment_revision,
-            l.row.revision
+            loaded.row.revision
         );
     }
-    let th: Thresholds = serde_json::from_str(&latest.record.thresholds)?;
-    let e = evaluate_take(&l, &raw, row.target_bpm, &th);
-    let rec = to_record(&e, latest.record.cold_review, Some(latest.id))?;
-    let diff = differences(&latest.record, &rec);
+    let th: Thresholds = serde_json::from_str(&stored.record.thresholds)?;
+    let evaluation = evaluate_take(&loaded, &raw, row.target_bpm, &th);
+    let record = to_record(&evaluation, stored.record.cold_review, Some(stored.id))?;
+    let diff = differences(&stored.record, &record);
+    Ok(Reproduced {
+        row,
+        loaded,
+        stored,
+        evaluation,
+        record,
+        diff,
+    })
+}
+
+pub fn replay(st: &Store, take_id: i64, append: bool, json: bool) -> Result<bool> {
+    let Reproduced {
+        row,
+        loaded: l,
+        stored,
+        evaluation: e,
+        record: rec,
+        diff,
+    } = reproduce(st, take_id)?;
+    let latest = &stored;
     if json {
         println!(
             "{}",

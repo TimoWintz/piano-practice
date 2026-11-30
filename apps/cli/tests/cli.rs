@@ -227,3 +227,143 @@ fn record_without_a_terminal_needs_another_way_to_stop() {
     assert!(!ok);
     assert!(out.contains("stdin is not a terminal"), "{out}");
 }
+
+fn piano_with_input(db: &Path, args: &[&str], input: &str) -> (bool, String) {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_piano"))
+        .arg("--db")
+        .arg(db)
+        .args(args)
+        .current_dir(repo())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run piano");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.success(), text)
+}
+
+#[test]
+fn labelled_takes_validate_and_the_final_check_opens_held_out_takes_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(
+        &db,
+        &[
+            "segment",
+            "add",
+            "corpus/scores/five_finger_c.musicxml",
+            "all",
+        ],
+    );
+    assert!(ok, "{out}");
+    // (take, what the player answers: grade, then slips, then an empty line)
+    let takes = [
+        ("clean", "g\n\n"),
+        ("wrong_note", "h\n3:2 wrong\n\n"),
+        ("missed_note", "h\n1:3 missed\n\n"),
+        ("hesitation", "h\n2:3 hes\n\n"), // held out
+        ("extra_note", "h\n2 extra\n\n"),
+        ("slower", "h\n\n"),
+        ("stop", "a\n4 stop\n\n"),
+        ("clean_fast", "e\n\n"), // held out
+        ("spread_chord", "g\n\n"),
+        ("many_errors", "a\n1 pitch\n3:3 m\n4 x\n\n"),
+        ("restart", "a\n1 restart\n\n"),
+        ("stop_midway", "a\n3:2 stop\n\n"), // held out
+    ];
+    for (i, (take, answers)) in takes.iter().enumerate() {
+        let file = format!("corpus/takes/{take}.json");
+        let (ok, out) = piano_with_input(&db, &["grade", "1", &file, "--label"], answers);
+        assert!(ok, "{out}");
+        assert!(out.contains("Before you see the report"), "{out}");
+        if i == 2 {
+            // Too few held-out takes for the final check yet.
+            let (ok, out) = piano(&db, &["validate", "--final"]);
+            assert!(!ok);
+            assert!(out.contains("needs at least 3 held-out takes"), "{out}");
+        }
+    }
+
+    let (ok, out) = piano(&db, &["validate"]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("Controlled corpus   19 of 19 cases pass  ok"),
+        "{out}"
+    );
+    assert!(
+        out.contains("12 stored takes reproduce exactly  ok"),
+        "{out}"
+    );
+    assert!(
+        out.contains("9 labelled, need 8; 3 held out, not opened"),
+        "{out}"
+    );
+    assert!(out.contains("9 of 9 agree"), "{out}");
+    assert!(!out.contains("NOT MET"), "{out}");
+    assert!(out.contains("run `piano validate --final` once"), "{out}");
+
+    let (ok, out) = piano(&db, &["validate", "--final"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("held-out takes (3)"), "{out}");
+    assert!(out.contains("milestone 1 passes"), "{out}");
+    assert!(!out.contains("no longer blind"), "{out}");
+    let (_, out) = piano(&db, &["validate", "--final"]);
+    assert!(out.contains("no longer blind"), "{out}");
+}
+
+#[test]
+fn disagreements_are_listed_and_block_the_verdict() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    piano(
+        &db,
+        &[
+            "segment",
+            "add",
+            "corpus/scores/five_finger_c.musicxml",
+            "all",
+        ],
+    );
+    // The player hears a hesitation the evaluator does not find, and grades
+    // a take Good that the evaluator rates Hard.
+    let (ok, out) = piano_with_input(
+        &db,
+        &["grade", "1", "corpus/takes/clean.json", "--label"],
+        "g\n4 hes\n\n",
+    );
+    assert!(ok, "{out}");
+    let (ok, out) = piano_with_input(
+        &db,
+        &["grade", "1", "corpus/takes/wrong_note.json", "--label"],
+        "good\nnonsense\n\n",
+    );
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("unknown event") || out.contains("write the bar"),
+        "{out}"
+    );
+    let (ok, out) = piano(&db, &["validate", "--corpus", "does-not-exist"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("Controlled corpus   skipped"), "{out}");
+    assert!(out.contains("1 of 2 agree"), "{out}");
+    assert!(
+        out.contains("you noted hesitation at bar 4, not found"),
+        "{out}"
+    );
+    assert!(out.contains("you said good, the evaluator hard"), "{out}");
+    assert!(
+        out.contains("found wrong note at bar 3 beat 2, which you did not note"),
+        "{out}"
+    );
+}

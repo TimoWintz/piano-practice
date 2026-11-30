@@ -11,7 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -90,14 +90,39 @@ CREATE TABLE IF NOT EXISTS evaluations (
 
 CREATE INDEX IF NOT EXISTS takes_by_day ON takes(score_revision, practice_day);
 CREATE INDEX IF NOT EXISTS evaluations_by_take ON evaluations(take_id);
+
+-- The player's own judgement of a take, given before seeing the report.
+CREATE TABLE IF NOT EXISTS player_labels (
+    id          INTEGER PRIMARY KEY,
+    take_id     INTEGER NOT NULL UNIQUE REFERENCES takes(id),
+    created_at  TEXT NOT NULL,
+    rating      TEXT NOT NULL,      -- again/hard/good/easy
+    events      TEXT NOT NULL,      -- JSON list of noticed slips
+    held_out    INTEGER NOT NULL    -- reserved for the final check
+);
+
+-- Each validation run, so it is visible when held-out takes were opened
+-- and with which acceptance thresholds.
+CREATE TABLE IF NOT EXISTS validation_runs (
+    id                INTEGER PRIMARY KEY,
+    created_at        TEXT NOT NULL,
+    final             INTEGER NOT NULL, -- 1 if the held-out takes were opened
+    evaluator_version TEXT NOT NULL,
+    thresholds        TEXT NOT NULL,    -- JSON
+    acceptance        TEXT NOT NULL,    -- JSON
+    results           TEXT NOT NULL,    -- JSON
+    passed            INTEGER NOT NULL
+);
 "#;
 
-const APPEND_ONLY: [&str; 5] = [
+const APPEND_ONLY: [&str; 7] = [
     "scores",
     "segments",
     "takes",
     "take_messages",
     "evaluations",
+    "player_labels",
+    "validation_runs",
 ];
 
 pub struct Store {
@@ -228,6 +253,13 @@ impl Store {
                 )?;
             }
             Some(v) if v == SCHEMA_VERSION.to_string() => {}
+            // Version 2 only added tables, created above.
+            Some(v) if v == "1" => {
+                conn.execute(
+                    "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
+                    [SCHEMA_VERSION.to_string()],
+                )?;
+            }
             Some(v) => {
                 return Err(anyhow!(
                     "database schema version {v} is not supported (expected {SCHEMA_VERSION})"
@@ -516,6 +548,117 @@ impl Store {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabelRow {
+    pub take_id: i64,
+    pub created_at: String,
+    pub rating: String,
+    pub events: String,
+    pub held_out: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ValidationRun {
+    pub id: i64,
+    pub created_at: String,
+    pub final_check: bool,
+    pub evaluator_version: String,
+    pub thresholds: String,
+    pub acceptance: String,
+    pub results: String,
+    pub passed: bool,
+}
+
+impl Store {
+    /// Record the player's label for a take. Every fourth label is held out
+    /// for the final check. Returns whether this one was.
+    pub fn insert_label(
+        &self,
+        take_id: i64,
+        rating: &str,
+        events: &str,
+        now: &str,
+    ) -> Result<bool> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM player_labels", [], |r| r.get(0))?;
+        let held_out = count % 4 == 3;
+        self.conn.execute(
+            "INSERT INTO player_labels (take_id, created_at, rating, events, held_out) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![take_id, now, rating, events, held_out],
+        )?;
+        Ok(held_out)
+    }
+
+    pub fn label(&self, take_id: i64) -> Result<Option<LabelRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT take_id, created_at, rating, events, held_out FROM player_labels WHERE take_id = ?1",
+                [take_id],
+                Self::label_from_row,
+            )
+            .optional()?)
+    }
+
+    fn label_from_row(r: &rusqlite::Row) -> rusqlite::Result<LabelRow> {
+        Ok(LabelRow {
+            take_id: r.get(0)?,
+            created_at: r.get(1)?,
+            rating: r.get(2)?,
+            events: r.get(3)?,
+            held_out: r.get(4)?,
+        })
+    }
+
+    /// All labels, oldest first.
+    pub fn labels(&self) -> Result<Vec<LabelRow>> {
+        let mut st = self.conn.prepare(
+            "SELECT take_id, created_at, rating, events, held_out FROM player_labels ORDER BY id",
+        )?;
+        let rows = st.query_map([], Self::label_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn insert_validation_run(&self, run: &ValidationRun) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO validation_runs (created_at, final, evaluator_version, thresholds, acceptance, results, passed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                run.created_at,
+                run.final_check,
+                run.evaluator_version,
+                run.thresholds,
+                run.acceptance,
+                run.results,
+                run.passed
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Final checks run so far, oldest first.
+    pub fn final_checks(&self) -> Result<Vec<ValidationRun>> {
+        let mut st = self.conn.prepare(
+            "SELECT id, created_at, final, evaluator_version, thresholds, acceptance, results, passed
+             FROM validation_runs WHERE final = 1 ORDER BY id",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(ValidationRun {
+                id: r.get(0)?,
+                created_at: r.get(1)?,
+                final_check: r.get(2)?,
+                evaluator_version: r.get(3)?,
+                thresholds: r.get(4)?,
+                acceptance: r.get(5)?,
+                results: r.get(6)?,
+                passed: r.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
 fn insert_evaluation_on(conn: &Connection, take_id: i64, e: &EvaluationRecord) -> Result<i64> {
     conn.execute(
         "INSERT INTO evaluations (take_id, replaces, created_at, evaluator_version, thresholds, alignment, findings,
@@ -570,7 +713,7 @@ mod tests {
         }
     }
 
-    fn eval_record() -> EvaluationRecord {
+    pub(super) fn eval_record() -> EvaluationRecord {
         EvaluationRecord {
             replaces: None,
             created_at: "2026-11-29T10:00:00".into(),
@@ -659,6 +802,14 @@ mod tests {
         );
         assert_eq!(s.score_xml("abc").unwrap(), "<x/>");
 
+        assert!(!s.insert_label(take_id, "hard", "[]", "now").unwrap());
+        assert!(
+            s.insert_label(take_id, "good", "[]", "now").is_err(),
+            "one label per take"
+        );
+        assert_eq!(s.label(take_id).unwrap().unwrap().rating, "hard");
+        assert_eq!(s.labels().unwrap().len(), 1);
+
         let err = s
             .conn
             .execute("UPDATE takes SET mode = 'practice'", [])
@@ -666,5 +817,71 @@ mod tests {
         assert!(err.to_string().contains("append-only"));
         let err = s.conn.execute("DELETE FROM evaluations", []).unwrap_err();
         assert!(err.to_string().contains("append-only"));
+    }
+}
+
+#[cfg(test)]
+mod migration {
+    use super::*;
+
+    #[test]
+    fn version_1_database_upgrades() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v1.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES ('schema_version', '1');").unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert!(s.labels().unwrap().is_empty());
+        let v: String = s
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key='schema_version'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(v, "2");
+    }
+
+    #[test]
+    fn every_fourth_label_is_held_out() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.put_score("abc", "T", None, "<x/>", "now").unwrap();
+        let (seg, _) = s
+            .put_segment(
+                &NewSegment {
+                    score_revision: "abc",
+                    name: "A",
+                    spec: "1",
+                    unfolded_start: 0,
+                    unfolded_end: 0,
+                    target_bpm: 90.0,
+                },
+                "now",
+            )
+            .unwrap();
+        let held: Vec<bool> = (0..8)
+            .map(|_| {
+                let (id, _) = s
+                    .insert_take_with_evaluation(
+                        &NewTake {
+                            segment: &seg,
+                            recorded_at: "now",
+                            practice_day: "d",
+                            mode: "cold",
+                            guidance: "none",
+                            target_bpm: 90.0,
+                            source: "t",
+                        },
+                        &RawTake::default(),
+                        &tests::eval_record(),
+                    )
+                    .unwrap();
+                s.insert_label(id, "good", "[]", "now").unwrap()
+            })
+            .collect();
+        assert_eq!(held, [false, false, false, true, false, false, false, true]);
     }
 }

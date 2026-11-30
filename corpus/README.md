@@ -55,7 +55,8 @@ reproduce the same alignment, metrics and grade.
 
 - `outcome` is one of `again`, `hard`, `good`, `easy` or `ungraded`.
 - `kind` in a finding is `wrong_note`, `missed_note`, `extra_note`,
-  `hesitation`, `stop` or `restart`. `pass` defaults to 1. `hand`,
+  `pitch` (any of the three), `hesitation`, `stop` or `restart`. `beat`
+  must match exactly when given. Without `pass`, any pass matches. `hand`,
   `written` and `played` are optional.
 - An extra note is placed at the nearest written onset.
 - With `exhaustive` (the default), any finding without an annotation counts
@@ -63,26 +64,6 @@ reproduce the same alignment, metrics and grade.
 
 ## Real takes
 
-Record a take with `piano record`, then copy it out with `piano export <id>
-corpus/takes/real_<name>.json`. Write down your own grade and the events you
-noticed **before** you look at the report, then add a case:
-
-```json
-{
-  "description": "Minuet in G, bars 1-8, morning cold attempt",
-  "score": "../scores/minuet_g.musicxml",
-  "segment": "1-8",
-  "target_bpm": 96,
-  "take": "../takes/real_minuet_01.json",
-  "kind": "real",
-  "held_out": false,
-  "player_grade": "hard",
-  "player_events": [ { "kind": "hesitation", "bar": "5", "beat": 1 } ]
-}
-```
-
-The runner reports grade agreement, events missed and false alarms,
-separately for tuning takes and held-out ones. Mark several takes
-`"held_out": true` and leave them out of tuning: they run only with
-`piano corpus corpus --held-out`. Set the acceptance thresholds before you
-open them.
+Real takes are not kept here. Label them as you play with
+`piano record SEGMENT --label` and check them with `piano validate`; see
+the main README.

@@ -84,12 +84,56 @@ MusicXML is read with `roxmltree` instead of the `musicxml` crate named in the
 design. A small reader of our own makes it easier to report exactly which
 notation the levels 1–3 evaluator does not handle.
 
-## Acceptance checks
+## Validating milestone 1
+
+Milestone 1 is done when grading from MIDI agrees with your own judgement.
+Two commands cover it:
 
 ```bash
-cargo test                   # unit tests, plus the corpus and replay checks end to end
-piano corpus corpus          # the replay corpus on its own
+piano record 1 --cold --label     # play, then answer two questions before the report
+piano validate                    # every check at once, run from the repository
 ```
 
-See [corpus/README.md](corpus/README.md) for the case format and for adding
-real takes with the player's own grades.
+**`--label`** (on `record` or `grade`) asks, right after the take and before
+the report:
+
+```
+Your grade: [a]gain, [h]ard, [g]ood, [e]asy, or [s]kip labelling: h
+Slips you noticed, one per line; an empty line when done.
+  > 5 wrong
+  > 6:1 hes
+  >
+```
+
+A slip is the bar, an optional `:beat`, and what happened: `wrong`,
+`missed`, `extra`, `pitch` (any of those three, if you are not sure which),
+`hes`, `stop` or `restart`. Write `5.2` for bar 5 on its second pass. A bar
+alone is enough, and a beat matches within half a beat. Labels go into the
+event log, and every fourth labelled take is held out for the final check
+automatically.
+
+**`piano validate`** prints one summary:
+
+- the controlled corpus (`corpus/`, 19 synthetic cases)
+- the replay of every stored take, which must reproduce its stored
+  evaluation exactly
+- agreement on the tuning takes: grades that match yours, the slips you
+  noted that were found, and findings you did not note per take, each
+  against its acceptance threshold
+- every take where you and the evaluator differ, and what to do next
+
+Try other grading thresholds on the tuning takes with
+`piano validate --thresholds t.json`. When the tuning takes pass and at
+least 3 takes are held out, run `piano validate --final` once. It opens the
+held-out takes and gives the verdict for moving on to scheduling. Every run
+is recorded, and a later final check says it is no longer blind.
+
+The default acceptance thresholds: at least 8 tuning and 3 held-out takes,
+80% grade agreement, 85% of noted slips found, and at most 0.5 unnoted
+findings per take. Change them with `--acceptance a.json` (fields
+`min_tuning_takes`, `min_held_out_takes`, `grade_agreement`, `event_recall`,
+`unnoted_findings_per_take`, `beat_tolerance`), but before the final check.
+
+`cargo test` runs the unit tests, the corpus and the replay checks end to
+end. See [corpus/README.md](corpus/README.md) for the controlled case
+format.
