@@ -1,0 +1,21 @@
+[package]
+name = "practice"
+description = "The practice loop shared by the CLI and the desktop app: segments, cue, capture, saving and labelling takes"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Live capture with a count-in. Needs ALSA headers on Linux.
+live = ["midi_io/live"]
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+score.workspace = true
+midi_io = { workspace = true, default-features = false }
+eval.workspace = true
+store.workspace = true

@@ -1,0 +1,18 @@
+{
+  "description": "breaks off before bar 3 and starts again from bar 1",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/restart.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "again",
+    "findings": [
+      {
+        "kind": "restart",
+        "bar": "1",
+        "beat": 1
+      }
+    ]
+  }
+}

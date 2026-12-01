@@ -1,0 +1,20 @@
+{
+  "description": "missed note: E4 at bar 1 beat 3",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/missed_note.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [
+      {
+        "kind": "missed_note",
+        "bar": "1",
+        "beat": 3,
+        "hand": "right",
+        "written": "E4"
+      }
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "description": "clean reference at the target tempo",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/clean.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "good",
+    "findings": [],
+    "playing_bpm": [
+      98,
+      102
+    ],
+    "reached_to": "5"
+  }
+}

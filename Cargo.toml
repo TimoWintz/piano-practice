@@ -1,0 +1,49 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/score",
+    "crates/midi_io",
+    "crates/eval",
+    "crates/store",
+    "crates/practice",
+    "apps/cli",
+    "apps/desktop/src-tauri",
+]
+# The desktop app needs WebKitGTK headers on Linux; build it with
+# `cargo build -p piano-desktop` or `npm run tauri build` in apps/desktop.
+default-members = [
+    "crates/score",
+    "crates/midi_io",
+    "crates/eval",
+    "crates/store",
+    "crates/practice",
+    "apps/cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+score = { path = "crates/score" }
+midi_io = { path = "crates/midi_io", default-features = false }
+eval = { path = "crates/eval" }
+store = { path = "crates/store" }
+practice = { path = "crates/practice" }
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+roxmltree = "0.21"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+num-rational = { version = "0.4", features = ["serde"] }
+num-traits = "0.2"
+sha2 = "0.10"
+rusqlite = { version = "0.32", features = ["bundled"] }
+clap = { version = "4", features = ["derive"] }
+crossterm = "0.29"
+midir = "0.10"
+chrono = "0.4"
+dirs = "5"
+tempfile = "3"

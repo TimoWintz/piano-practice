@@ -1,0 +1,354 @@
+{
+  "pieces": [
+    {
+      "id": "diabelli-op149-1",
+      "title": "Melodious Exercise op. 149 no. 1 (primo)",
+      "composer": "Anton Diabelli",
+      "level": 1,
+      "tempo": 100,
+      "licence": "CC BY-SA 3.0",
+      "credit": "Typeset by Alberto Simões for the Mutopia Project under Creative Commons Attribution-ShareAlike 3.0; primo part converted to MusicXML for piano-practice without grace notes, under the same licence.",
+      "source_url": "https://www.mutopiaproject.org/ftp/DiabelliA/O149/diabeli.op149.1/diabeli.op149.1.ly",
+      "staves": [
+        "primoUp",
+        "primoDown"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ],
+      "other_parts": [
+        "secondoUp",
+        "secondoDown"
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/DiabelliA/O149/diabeli.op149.1/diabeli.op149.1-a4.pdf"
+    },
+    {
+      "id": "diabelli-op149-2",
+      "title": "Melodious Exercise op. 149 no. 2 (primo)",
+      "composer": "Anton Diabelli",
+      "level": 1,
+      "tempo": 92,
+      "licence": "CC BY-SA 3.0",
+      "credit": "Typeset by Alberto Simões for the Mutopia Project under Creative Commons Attribution-ShareAlike 3.0; primo part converted to MusicXML for piano-practice without grace notes, under the same licence.",
+      "source_url": "https://www.mutopiaproject.org/ftp/DiabelliA/O149/diabeli.op149.2/diabeli.op149.2.ly",
+      "staves": [
+        "primoUp",
+        "primoDown"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ],
+      "other_parts": [
+        "secondoUp",
+        "secondoDown"
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/DiabelliA/O149/diabeli.op149.2/diabeli.op149.2-a4.pdf"
+    },
+    {
+      "id": "diabelli-op149-3",
+      "title": "Melodious Exercise op. 149 no. 3 (primo)",
+      "composer": "Anton Diabelli",
+      "level": 1,
+      "tempo": 100,
+      "licence": "CC BY-SA 3.0",
+      "credit": "Typeset by Alberto Simões for the Mutopia Project under Creative Commons Attribution-ShareAlike 3.0; primo part converted to MusicXML for piano-practice without grace notes, under the same licence.",
+      "source_url": "https://www.mutopiaproject.org/ftp/DiabelliA/O149/op149-3/op149-3.ly",
+      "staves": [
+        "primoUp",
+        "primoDown"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-8"
+        },
+        {
+          "bars": "9-16"
+        },
+        {
+          "bars": "17-24"
+        },
+        {
+          "bars": "25-32"
+        },
+        {
+          "bars": "33-40"
+        },
+        {
+          "bars": "41-48"
+        },
+        {
+          "bars": "49-56"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ],
+      "other_parts": [
+        "secondoUp",
+        "secondoDown"
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/DiabelliA/O149/op149-3/op149-3-a4.pdf"
+    },
+    {
+      "id": "bach-anh114",
+      "title": "Minuet in G major, BWV Anh. 114",
+      "composer": "Christian Petzold (Notebook for Anna Magdalena Bach)",
+      "level": 2,
+      "tempo": 104,
+      "licence": "Public domain",
+      "credit": "Bach-Gesellschaft edition typeset by Allen Garvin for the Mutopia Project and placed in the public domain; converted to MusicXML for piano-practice without grace notes and ornaments.",
+      "source_url": "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh114/anna-magdalena-04/anna-magdalena-04.ly",
+      "staves": [
+        "voiceone",
+        "voicetwo"
+      ],
+      "midi_unfolded": false,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "25-28"
+        },
+        {
+          "bars": "29-32"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh114/anna-magdalena-04/anna-magdalena-04-a4.pdf"
+    },
+    {
+      "id": "bach-anh115",
+      "title": "Minuet in G minor, BWV Anh. 115",
+      "composer": "Christian Petzold (Notebook for Anna Magdalena Bach)",
+      "level": 2,
+      "tempo": 104,
+      "licence": "Public domain",
+      "credit": "Bach-Gesellschaft edition typeset by Allen Garvin for the Mutopia Project and placed in the public domain; converted to MusicXML for piano-practice without grace notes and ornaments.",
+      "source_url": "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh115/anna-magdalena-05/anna-magdalena-05.ly",
+      "staves": [
+        "voiceone",
+        "voicetwo"
+      ],
+      "midi_unfolded": false,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "25-28"
+        },
+        {
+          "bars": "29-32"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh115/anna-magdalena-05/anna-magdalena-05-a4.pdf"
+    },
+    {
+      "id": "bach-anh116",
+      "title": "Minuet in G major, BWV Anh. 116",
+      "composer": "Anonymous (Notebook for Anna Magdalena Bach)",
+      "level": 2,
+      "tempo": 100,
+      "licence": "Public domain",
+      "credit": "Bach-Gesellschaft edition typeset by Allen Garvin for the Mutopia Project and placed in the public domain; converted to MusicXML for piano-practice without grace notes and ornaments.",
+      "source_url": "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh116/anna-magdalena-07/anna-magdalena-07.ly",
+      "staves": [
+        "voiceone",
+        "voicetwo"
+      ],
+      "midi_unfolded": false,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "25-28"
+        },
+        {
+          "bars": "29-32"
+        },
+        {
+          "bars": "33-36"
+        },
+        {
+          "bars": "37-40"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh116/anna-magdalena-07/anna-magdalena-07-a4.pdf"
+    },
+    {
+      "id": "schumann-op68-1",
+      "title": "Melody, Album for the Young op. 68 no. 1",
+      "composer": "Robert Schumann",
+      "level": 2,
+      "tempo": 84,
+      "licence": "CC BY-SA 2.5",
+      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
+      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-01-melodie/schumann-op68-01-melodie.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-01-melodie/schumann-op68-01-melodie-a4.pdf"
+    },
+    {
+      "id": "schumann-op68-2",
+      "title": "Soldiers' March, Album for the Young op. 68 no. 2",
+      "composer": "Robert Schumann",
+      "level": 2,
+      "tempo": 100,
+      "licence": "CC BY-SA 2.5",
+      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
+      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-02-marche-militaire/schumann-op68-02-marche-militaire.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-8"
+        },
+        {
+          "bars": "9-16"
+        },
+        {
+          "bars": "17-24"
+        },
+        {
+          "bars": "25-32"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ],
+      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-02-marche-militaire/schumann-op68-02-marche-militaire-a4.pdf"
+    }
+  ]
+}

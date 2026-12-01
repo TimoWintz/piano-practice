@@ -1,0 +1,19 @@
+{
+  "description": "stops before bar 4",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/stop.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "again",
+    "findings": [
+      {
+        "kind": "stop",
+        "bar": "4",
+        "beat": 1
+      }
+    ],
+    "reached_to": "3"
+  }
+}

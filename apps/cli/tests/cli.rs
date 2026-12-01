@@ -1,0 +1,458 @@
+//! End-to-end checks of the `piano` binary, each step in its own process.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn repo() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn piano(db: &Path, args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_piano"))
+        .arg("--db")
+        .arg(db)
+        .args(args)
+        .current_dir(repo())
+        .output()
+        .expect("run piano");
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.success(), text)
+}
+
+#[test]
+fn corpus_passes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ok, out) = piano(&dir.path().join("unused.sqlite3"), &["corpus", "corpus"]);
+    assert!(ok, "{out}");
+    assert!(out.contains(" 0 failed"), "{out}");
+}
+
+fn json(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
+}
+
+#[test]
+fn replay_after_closing_reproduces_the_live_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(
+        &db,
+        &[
+            "segment",
+            "add",
+            "corpus/scores/repeat_endings.musicxml",
+            "all",
+            "--name",
+            "repeat",
+        ],
+    );
+    assert!(ok, "{out}");
+
+    // An error on the second pass of the repeat, then an interrupted capture.
+    let (ok, live1) = piano(
+        &db,
+        &[
+            "grade",
+            "1",
+            "corpus/takes/repeat_second_pass.json",
+            "--cold",
+            "--json",
+        ],
+    );
+    assert!(ok, "{live1}");
+    let (ok, live2) = piano(
+        &db,
+        &[
+            "grade",
+            "1",
+            "corpus/takes/repeat_disconnect.json",
+            "--cold",
+            "--json",
+        ],
+    );
+    assert!(ok, "{live2}");
+    let live1 = json(&live1);
+    let live2 = json(&live2);
+
+    let finding = &live1["result"]["findings"][0];
+    assert_eq!(finding["kind"], "wrong_note");
+    assert_eq!(finding["position"]["bar"], "2");
+    assert_eq!(finding["position"]["pass"], 2);
+    assert_eq!(live1["cold_review"], true);
+    assert_eq!(live2["result"]["outcome"]["status"], "ungraded");
+    assert_eq!(live2["cold_review"], false);
+
+    for (take, live) in [("1", &live1), ("2", &live2)] {
+        let (ok, out) = piano(&db, &["replay", take, "--json"]);
+        assert!(ok, "{out}");
+        let replay = json(&out);
+        assert_eq!(replay["identical"], true, "{out}");
+        assert_eq!(
+            replay["result"], live["result"],
+            "replay of take {take} differs from the live report"
+        );
+        let (ok, shown) = piano(&db, &["show", take, "--json"]);
+        assert!(ok, "{shown}");
+        assert_eq!(json(&shown), live["result"]);
+    }
+}
+
+#[test]
+fn unsupported_notation_blocks_a_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let score = dir.path().join("grace.musicxml");
+    std::fs::write(
+        &score,
+        r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions></attributes>
+<note><grace/><pitch><step>D</step><octave>4</octave></pitch></note>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure>
+<measure number="2"><note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration></note></measure>
+</part></score-partwise>"#,
+    )
+    .unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let s = score.to_str().unwrap();
+    let (ok, out) = piano(&db, &["segment", "add", s, "1-2"]);
+    assert!(!ok);
+    assert!(out.contains("bar 1: grace note"), "{out}");
+    let (ok, out) = piano(&db, &["segment", "add", s, "2"]);
+    assert!(ok, "{out}");
+}
+
+#[test]
+fn segment_add_rejects_conflicts_empty_bars_and_bad_tempos() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let score = "corpus/scores/five_finger_c.musicxml";
+    let (ok, out) = piano(&db, &["segment", "add", score, "1-2", "--tempo", "80"]);
+    assert!(ok, "{out}");
+    // Same bars, same settings: fine.
+    let (ok, out) = piano(&db, &["segment", "add", score, "1-2"]);
+    assert!(ok, "{out}");
+    // Same bars, another tempo: refused rather than silently ignored.
+    let (ok, out) = piano(&db, &["segment", "add", score, "1-2", "--tempo", "92"]);
+    assert!(!ok);
+    assert!(
+        out.contains("already covers these bars, with target 80 bpm"),
+        "{out}"
+    );
+
+    let (ok, out) = piano(&db, &["segment", "add", score, "3-4", "--tempo", "0"]);
+    assert!(!ok);
+    assert!(out.contains("tempo must be a positive number"), "{out}");
+    let (ok, out) = piano(
+        &db,
+        &["grade", "1", "corpus/takes/clean.json", "--tempo", "-5"],
+    );
+    assert!(!ok, "{out}");
+    let (ok, out) = piano(&db, &["takes"]);
+    assert!(ok && out.contains("No takes yet"), "{out}");
+}
+
+#[test]
+fn segment_with_only_rests_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let score = dir.path().join("rest.musicxml");
+    std::fs::write(
+        &score,
+        r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions></attributes><note><rest/><duration>4</duration></note></measure>
+<measure number="2"><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure>
+</part></score-partwise>"#,
+    )
+    .unwrap();
+    let take = dir.path().join("take.json");
+    std::fs::write(
+        &take,
+        r#"{"format":"piano-take/1","notes":[{"t_ms":0,"pitch":"C4","dur_ms":400}]}"#,
+    )
+    .unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (s, t) = (score.to_str().unwrap(), take.to_str().unwrap());
+    let (ok, out) = piano(&db, &["segment", "add", s, "1"]);
+    assert!(!ok);
+    assert!(out.contains("contain no notes"), "{out}");
+    // Evaluating directly does not panic either.
+    let (ok, out) = piano(&db, &["check", s, "1", t]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("Ungraded: the segment has no notes to play"),
+        "{out}"
+    );
+}
+
+#[test]
+fn revision_prefixes_are_not_patterns() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(&db, &["import", "corpus/scores/five_finger_c.musicxml"]);
+    assert!(ok, "{out}");
+    for pattern in ["_", "%", "%%"] {
+        let (ok, out) = piano(&db, &["bars", pattern]);
+        assert!(!ok, "{pattern} matched: {out}");
+        assert!(
+            out.contains("neither a file nor a stored score revision"),
+            "{out}"
+        );
+    }
+    let rev = out
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("revision "))
+        .unwrap()
+        .to_string();
+    let (ok, out) = piano(&db, &["bars", &rev[..8]]);
+    assert!(ok, "{out}");
+    let (ok, _) = piano(&db, &["bars", &rev[..8].to_uppercase()]);
+    assert!(!ok, "revision prefixes are case-sensitive");
+}
+
+#[test]
+fn record_without_a_terminal_needs_another_way_to_stop() {
+    // Test processes get a closed stdin, like a script or launcher would.
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(
+        &db,
+        &[
+            "segment",
+            "add",
+            "corpus/scores/five_finger_c.musicxml",
+            "1-2",
+        ],
+    );
+    assert!(ok, "{out}");
+    let (ok, out) = piano(&db, &["record", "1", "--silence", "0"]);
+    assert!(!ok);
+    assert!(out.contains("stdin is not a terminal"), "{out}");
+}
+
+#[test]
+fn keyboard_record_needs_a_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(
+        &db,
+        &[
+            "segment",
+            "add",
+            "corpus/scores/five_finger_c.musicxml",
+            "1-2",
+        ],
+    );
+    assert!(ok, "{out}");
+    let (ok, out) = piano(&db, &["record", "1", "--keyboard", "--layout", "qwerty"]);
+    assert!(!ok);
+    assert!(
+        out.contains("--keyboard reads the keys from a terminal"),
+        "{out}"
+    );
+    let (ok, out) = piano(&db, &["record", "1", "--keyboard", "--port", "0"]);
+    assert!(!ok);
+    assert!(out.contains("cannot be used with"), "{out}");
+}
+
+fn piano_with_input(db: &Path, args: &[&str], input: &str) -> (bool, String) {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_piano"))
+        .arg("--db")
+        .arg(db)
+        .args(args)
+        .current_dir(repo())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run piano");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.success(), text)
+}
+
+#[test]
+fn labelled_takes_validate_and_the_final_check_opens_held_out_takes_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(
+        &db,
+        &[
+            "segment",
+            "add",
+            "corpus/scores/five_finger_c.musicxml",
+            "all",
+        ],
+    );
+    assert!(ok, "{out}");
+    // (take, what the player answers: grade, then slips, then an empty line)
+    let takes = [
+        ("clean", "g\n\n"),
+        ("wrong_note", "h\n3:2 wrong\n\n"),
+        ("missed_note", "h\n1:3 missed\n\n"),
+        ("hesitation", "h\n2:3 hes\n\n"), // held out
+        ("extra_note", "h\n2 extra\n\n"),
+        ("slower", "h\n\n"),
+        ("stop", "a\n4 stop\n\n"),
+        ("clean_fast", "e\n\n"), // held out
+        ("spread_chord", "g\n\n"),
+        ("many_errors", "a\n1 pitch\n3:3 m\n4 x\n\n"),
+        ("restart", "a\n1 restart\n\n"),
+        ("stop_midway", "a\n3:2 stop\n\n"), // held out
+    ];
+    for (i, (take, answers)) in takes.iter().enumerate() {
+        let file = format!("corpus/takes/{take}.json");
+        let (ok, out) = piano_with_input(&db, &["grade", "1", &file, "--label"], answers);
+        assert!(ok, "{out}");
+        assert!(out.contains("Before you see the report"), "{out}");
+        if i == 2 {
+            // Too few held-out takes for the final check yet.
+            let (ok, out) = piano(&db, &["validate", "--final"]);
+            assert!(!ok);
+            assert!(out.contains("needs at least 3 held-out takes"), "{out}");
+        }
+    }
+
+    let (ok, out) = piano(&db, &["validate"]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("Controlled corpus   19 of 19 cases pass  ok"),
+        "{out}"
+    );
+    assert!(
+        out.contains("12 stored takes reproduce exactly  ok"),
+        "{out}"
+    );
+    assert!(
+        out.contains("9 labelled, need 8; 3 held out, not opened"),
+        "{out}"
+    );
+    assert!(out.contains("9 of 9 agree"), "{out}");
+    assert!(!out.contains("NOT MET"), "{out}");
+    assert!(out.contains("run `piano validate --final` once"), "{out}");
+
+    let (ok, out) = piano(&db, &["validate", "--final"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("held-out takes (3)"), "{out}");
+    assert!(out.contains("milestone 1 passes"), "{out}");
+    assert!(!out.contains("no longer blind"), "{out}");
+    let (_, out) = piano(&db, &["validate", "--final"]);
+    assert!(out.contains("no longer blind"), "{out}");
+}
+
+#[test]
+fn disagreements_are_listed_and_block_the_verdict() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    piano(
+        &db,
+        &[
+            "segment",
+            "add",
+            "corpus/scores/five_finger_c.musicxml",
+            "all",
+        ],
+    );
+    // The player hears a hesitation the evaluator does not find, and grades
+    // a take Good that the evaluator rates Hard.
+    let (ok, out) = piano_with_input(
+        &db,
+        &["grade", "1", "corpus/takes/clean.json", "--label"],
+        "g\n4 hes\n\n",
+    );
+    assert!(ok, "{out}");
+    let (ok, out) = piano_with_input(
+        &db,
+        &["grade", "1", "corpus/takes/wrong_note.json", "--label"],
+        "good\nnonsense\n\n",
+    );
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("unknown event") || out.contains("write the bar"),
+        "{out}"
+    );
+    let (ok, out) = piano(&db, &["validate", "--corpus", "does-not-exist"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("Controlled corpus   skipped"), "{out}");
+    assert!(out.contains("1 of 2 agree"), "{out}");
+    assert!(
+        out.contains("you noted hesitation at bar 4, not found"),
+        "{out}"
+    );
+    assert!(out.contains("you said good, the evaluator hard"), "{out}");
+    assert!(
+        out.contains("found wrong note at bar 3 beat 2, which you did not note"),
+        "{out}"
+    );
+}
+
+#[test]
+fn every_repertoire_segment_grades_a_clean_take_as_good() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(&db, &["repertoire", "add", "--all"]);
+    assert!(ok, "{out}");
+    let library: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(repo().join("repertoire/library.json")).unwrap(),
+    )
+    .unwrap();
+    let mut id = 0;
+    for piece in library["pieces"].as_array().unwrap() {
+        let score = format!(
+            "repertoire/scores/{}.musicxml",
+            piece["id"].as_str().unwrap()
+        );
+        let tempo = piece["tempo"].to_string();
+        for seg in piece["segments"].as_array().unwrap() {
+            id += 1;
+            let bars = seg["bars"].as_str().unwrap();
+            let take = dir.path().join(format!("{id}.json"));
+            let take = take.to_str().unwrap();
+            let (ok, out) = piano(
+                &db,
+                &[
+                    "synth",
+                    &score,
+                    bars,
+                    "--tempo",
+                    &tempo,
+                    "--jitter-ms",
+                    "6",
+                    "--seed",
+                    &id.to_string(),
+                    "-o",
+                    take,
+                ],
+            );
+            assert!(ok, "{out}");
+            let (ok, out) = piano(&db, &["grade", &id.to_string(), take, "--json"]);
+            assert!(ok, "{out}");
+            let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+            let r = &v["result"];
+            assert_eq!(
+                r["outcome"]["rating"], "good",
+                "{score} {bars}: {}",
+                r["outcome"]
+            );
+            assert_eq!(
+                r["findings"].as_array().unwrap().len(),
+                0,
+                "{score} {bars}: {}",
+                r["findings"]
+            );
+        }
+    }
+    assert_eq!(id, 62);
+    let (ok, out) = piano(&db, &["repertoire", "add", "bach-anh114"]);
+    assert!(
+        ok && out.contains("segment   23  1-4"),
+        "adding again reuses the segments: {out}"
+    );
+}

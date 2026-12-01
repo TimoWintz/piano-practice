@@ -1,0 +1,22 @@
+{
+  "description": "one added pause of a beat before bar 2 beat 3; the written rest in bar 3 passes",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/hesitation.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [
+      {
+        "kind": "hesitation",
+        "bar": "2",
+        "beat": 3
+      }
+    ],
+    "playing_bpm": [
+      98,
+      102
+    ]
+  }
+}

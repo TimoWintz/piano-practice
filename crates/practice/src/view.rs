@@ -1,0 +1,249 @@
+//! What a window needs to show a segment on its score: the MusicXML to
+//! engrave, the bars to highlight, the cue, and a table of written notes so
+//! the evaluator's note IDs can be found on the engraved page.
+
+use crate::cue::{cue, Cue};
+use crate::pipeline::load_segment;
+use crate::repertoire;
+use anyhow::Result;
+use score::{q_to_f64, Hand, Score};
+use serde::Serialize;
+use store::Store;
+
+/// One written note head with a pitch, keyed the way an engraver sees it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NoteEntry {
+    /// The evaluator's `NoteId`.
+    pub id: u32,
+    /// Written measure index: the engraving's measures in document order.
+    pub measure: usize,
+    /// Written bar label (`measure@n` in the engraving).
+    pub bar: String,
+    /// Staff number across all parts, from 1 (`staff@n` in the engraving).
+    pub staff: u32,
+    /// Offset from the start of the bar, in quarter notes.
+    pub onset_q: f64,
+    /// 1-based beat in the bar's time signature.
+    pub beat: f64,
+    pub pitch: u8,
+    pub hand: Hand,
+    /// Continues a tie: drawn, but not a new attack.
+    pub tied: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct BarInfo {
+    pub label: String,
+    pub beats: u32,
+    pub beat_type: u32,
+    /// Written length in quarter notes.
+    pub length_q: f64,
+}
+
+/// A written bar of the segment and the passes over it the segment plays.
+#[derive(Clone, Debug, Serialize)]
+pub struct SegmentBar {
+    pub bar: String,
+    /// Written measure index.
+    pub measure: usize,
+    pub passes: Vec<u32>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SegmentView {
+    pub segment_id: i64,
+    pub name: String,
+    pub title: String,
+    /// `bars 5–8, first time`
+    pub description: String,
+    pub spec: String,
+    pub target_bpm: f64,
+    pub xml: String,
+    /// Written bars of the segment in playing order, each once.
+    pub bars: Vec<SegmentBar>,
+    pub cue: Cue,
+    pub notes: Vec<NoteEntry>,
+    /// Every written bar of the score, in document order.
+    pub score_bars: Vec<BarInfo>,
+    /// Written measure index of each unfolded measure (a finding's
+    /// `unfolded_measure` indexes this).
+    pub unfolded: Vec<usize>,
+    pub pdf_url: Option<String>,
+    pub credit: Option<String>,
+}
+
+pub fn note_table(score: &Score) -> Vec<NoteEntry> {
+    let parts = score
+        .notes
+        .iter()
+        .map(|n| n.part)
+        .max()
+        .map_or(0, |p| p + 1);
+    // Staves before each part, so staff numbers run across parts.
+    let mut offset = vec![0u32; parts + 1];
+    for p in 0..parts {
+        let staves = score
+            .notes
+            .iter()
+            .filter(|n| n.part == p)
+            .map(|n| n.staff)
+            .max()
+            .unwrap_or(1);
+        offset[p + 1] = offset[p] + staves;
+    }
+    score
+        .notes
+        .iter()
+        .filter_map(|n| {
+            let pitch = n.pitch?;
+            let m = &score.measures[n.measure];
+            Some(NoteEntry {
+                id: n.id.0,
+                measure: n.measure,
+                bar: m.number.clone(),
+                staff: offset[n.part] + n.staff,
+                onset_q: q_to_f64(n.offset),
+                beat: q_to_f64(n.offset / m.time.beat_len()) + 1.0,
+                pitch,
+                hand: n.hand,
+                tied: n.tied_from.is_some(),
+            })
+        })
+        .collect()
+}
+
+pub fn segment_view(st: &Store, id: i64) -> Result<SegmentView> {
+    let l = load_segment(st, id)?;
+    let score = &l.score;
+    let mut bars: Vec<SegmentBar> = Vec::new();
+    for u in l.segment.start..=l.segment.end {
+        let um = score.unfolded[u];
+        let label = score.measure_label(um.measure);
+        match bars.iter_mut().find(|b| b.measure == um.measure) {
+            Some(b) => b.passes.push(um.pass),
+            None => bars.push(SegmentBar {
+                bar: label.to_string(),
+                measure: um.measure,
+                passes: vec![um.pass],
+            }),
+        }
+    }
+    let piece = repertoire::find(&l.row.score_revision)?;
+    Ok(SegmentView {
+        segment_id: l.row.id,
+        name: l.row.name.clone(),
+        title: score.title.clone(),
+        description: l.segment.describe(score),
+        spec: l.row.spec.clone(),
+        target_bpm: l.row.target_bpm,
+        xml: st.score_xml(&l.row.score_revision)?,
+        bars,
+        cue: cue(&l, l.row.target_bpm, 1),
+        notes: note_table(&l.score),
+        score_bars: score
+            .measures
+            .iter()
+            .map(|m| BarInfo {
+                label: m.number.clone(),
+                beats: m.time.beats,
+                beat_type: m.time.beat_type,
+                length_q: q_to_f64(m.duration),
+            })
+            .collect(),
+        unfolded: score.unfolded.iter().map(|u| u.measure).collect(),
+        pdf_url: piece.as_ref().and_then(|p| p.pdf_url.clone()),
+        credit: piece.map(|p| format!("{} {}", p.licence, p.credit)),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view_lists_the_segment_bars_once_with_their_passes() {
+        let st = Store::open_in_memory().unwrap();
+        let p = repertoire::pick(&["bach-anh114".into()], false).unwrap();
+        let segs = repertoire::add_piece(&st, &p[0]).unwrap();
+        let five_to_eight = segs.iter().find(|s| s.bars == "5-8").unwrap();
+        let v = segment_view(&st, five_to_eight.id).unwrap();
+        let bars: Vec<&str> = v.bars.iter().map(|b| b.bar.as_str()).collect();
+        assert_eq!(bars, ["5", "6", "7", "8"]);
+        assert!(v.bars.iter().all(|b| b.passes == [1]));
+        assert_eq!(v.description, "bars 5–8, first time");
+        assert!(v.pdf_url.unwrap().contains("anna-magdalena-04-a4.pdf"));
+        assert!(v.cue.lines()[2].starts_with("First notes at bar 5 beat 1"));
+
+        // The whole piece: 32 written bars, the repeated ones with two passes.
+        let all = segs.iter().find(|s| s.bars == "all").unwrap();
+        let v = segment_view(&st, all.id).unwrap();
+        assert_eq!(v.bars.len(), 32);
+        assert!(v.bars.iter().all(|b| b.passes == [1, 2]));
+        assert_eq!(v.score_bars.len(), 32);
+    }
+
+    #[test]
+    fn note_table_numbers_staves_and_beats() {
+        let xml = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../repertoire/scores/bach-anh114.musicxml"
+        ))
+        .unwrap();
+        let t = note_table(&score::parse_musicxml(&xml).unwrap());
+        assert!(t.iter().any(|n| n.staff == 1) && t.iter().any(|n| n.staff == 2));
+        assert!(t.iter().all(|n| n.staff <= 2));
+        let first_rh = t.iter().find(|n| n.staff == 1).unwrap();
+        assert_eq!((first_rh.bar.as_str(), first_rh.beat), ("1", 1.0));
+        assert_eq!(first_rh.hand, Hand::Right);
+    }
+
+    /// The desktop app's note-mapping test reads these tables; this keeps
+    /// them in step with the score reader. Run with `--ignored` to rewrite.
+    fn note_table_fixtures() -> Vec<(std::path::PathBuf, String)> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let out = root.join("apps/desktop/test/notetables");
+        let mut files = Vec::new();
+        for dir in ["repertoire/scores", "corpus/scores"] {
+            let mut paths: Vec<_> = std::fs::read_dir(root.join(dir))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| p.extension().is_some_and(|x| x == "musicxml"))
+                .collect();
+            paths.sort();
+            for p in paths {
+                let xml = std::fs::read_to_string(&p).unwrap();
+                let table = note_table(&score::parse_musicxml(&xml).unwrap());
+                let name = p.file_stem().unwrap().to_string_lossy().to_string();
+                let json = serde_json::to_string_pretty(&serde_json::json!({
+                    "score": format!("{dir}/{name}.musicxml"),
+                    "notes": table,
+                }))
+                .unwrap()
+                    + "\n";
+                files.push((out.join(format!("{name}.json")), json));
+            }
+        }
+        files
+    }
+
+    #[test]
+    fn note_table_fixtures_are_current() {
+        for (path, json) in note_table_fixtures() {
+            let have = std::fs::read_to_string(&path).unwrap_or_default();
+            assert!(
+                have == json,
+                "{} is stale; run `cargo test -p practice -- --ignored write_note_table_fixtures`",
+                path.display()
+            );
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn write_note_table_fixtures() {
+        for (path, json) in note_table_fixtures() {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, json).unwrap();
+        }
+    }
+}

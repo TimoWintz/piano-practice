@@ -1,0 +1,144 @@
+// End-to-end check of the window in a browser, against the mock backend:
+// `npm run dev` in one terminal, then `node test/e2e.mjs [screenshot-dir]`.
+// It records a take, labels it by clicking the score, and checks the report
+// colours the right notes.
+
+import { mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+
+// Playwright is not a dependency of the app; use the one installed globally.
+const { chromium } = createRequire(import.meta.url)("playwright");
+
+const url = process.env.URL ?? "http://localhost:1420/";
+const shots = process.argv[2];
+if (shots) mkdirSync(shots, { recursive: true });
+
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: shots ? 2 : 1 });
+const errors = [];
+page.on("pageerror", (e) => errors.push(String(e)));
+page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+const check = (ok, what) => {
+  if (!ok) throw new Error(`failed: ${what}`);
+  console.log(`ok   ${what}`);
+};
+const shot = async (name) => shots && (await page.screenshot({ path: `${shots}/${name}.png` }));
+
+// Log every sound the window starts: [time, frequency].
+await page.addInitScript(() => {
+  window.sounds = [];
+  const start = OscillatorNode.prototype.start;
+  OscillatorNode.prototype.start = function (...args) {
+    window.sounds.push([performance.now(), this.frequency.value]);
+    return start.apply(this, args);
+  };
+});
+await page.goto(url);
+await page.getByRole("button", { name: /Bars 5–8/ }).click();
+await page.waitForSelector("#score g.measure");
+check((await page.locator("#score .band").count()) === 4, "bars 5–8 are shaded");
+check(await page.getByText("RH C5 · LH A3").isVisible(), "the cue names the first notes");
+await shot("1-ready");
+
+// Record: count-in, then the take ends by itself.
+await page.keyboard.press("Space");
+await page.waitForSelector(".count .beat.now");
+await shot("2-count-in");
+await page.waitForSelector(".count .play");
+await page.waitForSelector("text=How did that go?", { timeout: 15000 });
+check(!(await page.locator("#score g.note.n-wrong").count()), "no results are shown before the label");
+
+// Label: Hard, a wrong note clicked on bar 6, a hesitation on bar 8.
+await page.getByRole("radio", { name: /Hard/ }).click();
+await page.getByRole("button", { name: "Wrong note" }).click();
+const bar6 = page.locator("#score g.measure").nth(5);
+const head = await bar6.locator("g.staff").first().locator("g.note").first().boundingBox();
+await page.mouse.click(head.x + head.width / 2, head.y + head.height * 0.8);
+check(await page.getByText("Wrong note, bar 6 beat 1").isVisible(), "a clicked note becomes a slip at its bar and beat");
+await page.getByRole("button", { name: "Hesitation" }).click();
+const bar8 = page.locator("#score g.measure").nth(7);
+const box = await bar8.boundingBox();
+await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.9);
+check(await page.getByText(/Hesitation, bar 8/).isVisible(), "a click in a bar places a slip there");
+const bar12 = await page.locator("#score g.measure").nth(11).boundingBox();
+await page.mouse.click(bar12.x + bar12.width / 2, bar12.y + bar12.height / 2);
+check(await page.getByText("Bar 12 is not part of this segment.").isVisible(), "bars outside the segment are refused");
+await shot("3-label");
+await page.getByRole("button", { name: "Save and see the report" }).click();
+
+// Report.
+await page.waitForSelector(".verdict");
+check((await page.locator(".verdict-grade").textContent()) === "Again", "the evaluator's grade is shown");
+check((await page.locator("#score g.note.n-wrong").count()) === 1, "one note is coloured wrong");
+check((await page.locator("#score g.note.n-missed").count()) === 1, "one note is coloured missed");
+check((await page.locator("#score .marker-extra").count()) === 1, "the extra note has a marker");
+check((await page.locator("#score .marker-hesitation").count()) === 1, "the hesitation has a marker");
+const wrongBar = await page.locator("#score g.note.n-wrong").evaluate((n) => n.closest("g.measure").getAttribute("data-n"));
+check(wrongBar === "6", "the wrong note is in bar 6");
+check(await page.getByText("You said Hard.").isVisible(), "the player's label is recalled");
+await page.locator(".finding-hesitation").click();
+await shot("4-report");
+
+// A repeat: the error on the second pass is coloured and says which pass.
+await page.getByRole("button", { name: "Whole piece" }).last().click();
+await page.waitForSelector("#score .band");
+await page.getByLabel("Cold attempt").uncheck();
+await page.getByRole("button", { name: "Record" }).click();
+await page.waitForSelector("text=How did that go?", { timeout: 15000 });
+await page.getByRole("button", { name: "Skip" }).click();
+await page.waitForSelector(".verdict");
+const title = await page.locator("#score g.note.n-wrong title").textContent();
+check(title === "pass 2: played G4 instead of F4", `the second-pass error names its pass (${title})`);
+await shot("5-repeat");
+
+// The computer keyboard: a piano at the bottom that sounds at any time, and
+// whose notes are recorded only during a take.
+const lastSound = () => page.evaluate(() => window.sounds[window.sounds.length - 1]?.[1]);
+const hz = (p) => 440 * 2 ** ((p - 69) / 12);
+await page.getByRole("button", { name: /Bars 5–8/ }).click();
+await page.getByText("Piano and clicks").click();
+check(!(await page.locator("#keyboard").isVisible()), "no piano at the bottom before keyboard mode");
+await page.getByLabel("Computer keyboard instead of the piano").check();
+check(await page.locator("#keyboard").isVisible(), "keyboard mode shows a piano at the bottom");
+check((await page.locator("#keyboard .pkey").count()) === 88, "it has 88 keys");
+check((await page.locator("#keyboard .pkey.reach").count()) === 29, "29 of them are on the computer keyboard");
+const range = await page.locator("#keyboard-range").textContent();
+const zKey = page.locator("#keyboard .pkey.reach").first();
+const zPitch = Number(await zKey.getAttribute("data-pitch"));
+check((await zKey.textContent()).startsWith("Z"), `the lowest one is labelled with its letter (${await zKey.textContent()})`);
+await page.locator("body").click({ position: { x: 600, y: 400 } });
+await page.evaluate(() => (window.sounds = []));
+await page.keyboard.down("z");
+check(await zKey.evaluate((k) => k.classList.contains("down")), "a pressed key lights up");
+check(Math.abs((await lastSound()) - hz(zPitch)) < 0.01, "and sounds outside a take");
+await page.keyboard.up("z");
+check(!(await zKey.evaluate((k) => k.classList.contains("down"))), "and goes dark on release");
+await page.keyboard.press("ArrowRight");
+check((await page.locator("#keyboard-range").textContent()) !== range, `the arrows move the letters (${range})`);
+await page.keyboard.press("ArrowLeft");
+await page.locator('#keyboard .pkey[data-pitch="69"]').click();
+check(Math.abs((await lastSound()) - 440) < 0.01, "the mouse plays a key");
+check((await page.evaluate(() => window.playedKeys ?? [])).length === 0, "nothing is recorded outside a take");
+
+check(await page.getByText("You will play on the computer keyboard").isVisible(), "the keyboard setting is visible before recording");
+await page.evaluate(() => (window.sounds = []));
+await page.getByRole("button", { name: "Record" }).click();
+await page.waitForSelector(".count .play");
+const clicks = await page.evaluate(() => window.sounds.map((x) => x[1]));
+check(clicks.length >= 4 && clicks.every((f) => f === 2000 || f === 1500), `the count-in clicks sound in the window (${clicks})`);
+check((await page.locator("#keyboard-range").textContent()).includes("recording"), "the piano says it is recording");
+await page.keyboard.down("z");
+await page.keyboard.up("z");
+await shot("6-keyboard");
+const played = await page.evaluate(() => window.playedKeys);
+check(played.length === 2 && played[0][0] === 0x90 && played[1][0] === 0x80 && played[0][1] === zPitch && played[1][1] === zPitch, `during a take a key is recorded on and off (${JSON.stringify(played)})`);
+check(Math.abs((await lastSound()) - hz(zPitch)) < 0.01, "and heard");
+// The preview has no take left for these bars, so stopping ends in an error.
+await page.getByRole("button", { name: "Stop" }).click();
+await page.waitForFunction(() => !document.querySelector("#keyboard-range").textContent.includes("recording"));
+await page.keyboard.down("z");
+await page.keyboard.up("z");
+check((await page.evaluate(() => window.playedKeys.length)) === 2, "after the take keys are heard but not recorded");
+
+check(errors.length === 0, `no errors in the page ${errors.join("; ")}`);
+await browser.close();

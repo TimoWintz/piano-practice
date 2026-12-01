@@ -1,0 +1,22 @@
+{
+  "description": "wrong note on the second pass of bar 2 only",
+  "score": "../scores/repeat_endings.musicxml",
+  "segment": "all",
+  "target_bpm": 90,
+  "take": "../takes/repeat_second_pass.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [
+      {
+        "kind": "wrong_note",
+        "bar": "2",
+        "beat": 2,
+        "pass": 2,
+        "hand": "right",
+        "written": "F4",
+        "played": "G4"
+      }
+    ]
+  }
+}

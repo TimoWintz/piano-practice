@@ -1,0 +1,18 @@
+{
+  "description": "stops for 4.6 s at bar 3 beat 2, then continues",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/stop_midway.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "again",
+    "findings": [
+      {
+        "kind": "stop",
+        "bar": "3",
+        "beat": 2
+      }
+    ]
+  }
+}

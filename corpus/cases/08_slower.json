@@ -1,0 +1,16 @@
+{
+  "description": "uniformly slower (75 bpm for a 100 bpm target): lower tempo, no hesitation",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/slower.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [],
+    "playing_bpm": [
+      73,
+      77
+    ]
+  }
+}

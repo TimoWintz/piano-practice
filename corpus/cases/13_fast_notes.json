@@ -1,0 +1,12 @@
+{
+  "description": "repeated sixteenths at 140 bpm (107 ms apart): separate attacks",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "4-4",
+  "target_bpm": 140,
+  "take": "../takes/fast_notes.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "good",
+    "findings": []
+  }
+}

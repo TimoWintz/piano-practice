@@ -1,0 +1,12 @@
+{
+  "description": "slightly spread block chords (35 ms and 30 ms between notes): one chord each",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/spread_chord.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "good",
+    "findings": []
+  }
+}

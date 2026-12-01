@@ -1,0 +1,18 @@
+[package]
+name = "midi_io"
+description = "Timestamped MIDI takes: live capture with midir, take files, note extraction"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["live"]
+# Live capture from a MIDI input port. Needs ALSA headers on Linux.
+live = ["dep:midir"]
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+score.workspace = true
+midir = { workspace = true, optional = true }

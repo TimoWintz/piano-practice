@@ -1,0 +1,13 @@
+{
+  "description": "input disconnects at 4.5 s: ungraded, passage reached is kept",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/disconnect_five.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "ungraded",
+    "findings": [],
+    "reached_to": "2"
+  }
+}
