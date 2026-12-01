@@ -4,9 +4,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod titlebar;
 
 use anyhow::{Context, Result};
 use std::path::PathBuf;
+use tauri::{Manager, WindowEvent};
 
 /// The same event log as the `piano` CLI: `$PIANO_DB`, else the platform
 /// data directory.
@@ -24,6 +26,18 @@ fn main() -> Result<()> {
     let state = commands::AppState::new(st, path.display().to_string())?;
     tauri::Builder::default()
         .manage(state)
+        .setup(|app| {
+            for w in app.webview_windows().values() {
+                let window = w.as_ref().window();
+                titlebar::apply(&window, window.theme().unwrap_or(tauri::Theme::Light));
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::ThemeChanged(theme) = event {
+                titlebar::apply(window, *theme);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::library,
             commands::add_piece,
