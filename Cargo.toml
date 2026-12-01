@@ -23,6 +23,7 @@ num-traits = "0.2"
 sha2 = "0.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
 clap = { version = "4", features = ["derive"] }
+crossterm = "0.29"
 midir = "0.10"
 chrono = "0.4"
 dirs = "5"

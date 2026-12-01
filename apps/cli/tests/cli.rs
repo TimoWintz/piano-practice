@@ -228,6 +228,31 @@ fn record_without_a_terminal_needs_another_way_to_stop() {
     assert!(out.contains("stdin is not a terminal"), "{out}");
 }
 
+#[test]
+fn keyboard_record_needs_a_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(
+        &db,
+        &[
+            "segment",
+            "add",
+            "corpus/scores/five_finger_c.musicxml",
+            "1-2",
+        ],
+    );
+    assert!(ok, "{out}");
+    let (ok, out) = piano(&db, &["record", "1", "--keyboard", "--layout", "qwerty"]);
+    assert!(!ok);
+    assert!(
+        out.contains("--keyboard reads the keys from a terminal"),
+        "{out}"
+    );
+    let (ok, out) = piano(&db, &["record", "1", "--keyboard", "--port", "0"]);
+    assert!(!ok);
+    assert!(out.contains("cannot be used with"), "{out}");
+}
+
 fn piano_with_input(db: &Path, args: &[&str], input: &str) -> (bool, String) {
     use std::io::Write;
     use std::process::Stdio;

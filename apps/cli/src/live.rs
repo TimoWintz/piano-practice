@@ -8,7 +8,9 @@
 
 use crate::pipeline::Loaded;
 use score::{pitch_name, Hand, Q};
-use std::time::Duration;
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClickSound {
@@ -22,7 +24,6 @@ pub enum ClickSound {
 
 impl ClickSound {
     /// (channel, accented note, other note)
-    #[cfg_attr(not(feature = "live"), allow(dead_code))]
     pub fn notes(self) -> Option<(u8, u8, u8)> {
         match self {
             ClickSound::Piano => Some((0, 108, 103)),
@@ -37,6 +38,12 @@ pub struct RecordArgs {
     /// MIDI input: port index or part of its name
     #[arg(long)]
     pub port: Option<String>,
+    /// Play on the computer keyboard instead of the piano, to try things out
+    #[arg(long, conflicts_with = "port")]
+    pub keyboard: bool,
+    /// Keyboard layout for --keyboard
+    #[arg(long, value_enum, default_value = "azerty", requires = "keyboard")]
+    pub layout: crate::keyboard::Layout,
     /// Stop after this many seconds
     #[arg(long)]
     pub seconds: Option<f64>,
@@ -52,19 +59,21 @@ pub struct RecordArgs {
     /// Click sound sent to the piano
     #[arg(long, value_enum, default_value = "piano")]
     pub click: ClickSound,
-    /// MIDI output for the clicks (default: the one named like the input)
+    /// MIDI output for the clicks (default: the one named like the input),
+    /// and with --keyboard for your notes too
     #[arg(long)]
     pub click_port: Option<String>,
 }
 
 /// What to tell the player before a take, and the count-in's rhythm.
-#[cfg_attr(not(feature = "live"), allow(dead_code))]
 pub struct Cue {
     pub lines: Vec<String>,
     pub beat: Duration,
     pub beats_per_bar: u32,
     /// Clicks before the first beat of the segment.
     pub count_in_clicks: u32,
+    /// Lowest and highest pitch of the segment.
+    pub range: Option<(u8, u8)>,
 }
 
 pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
@@ -130,12 +139,104 @@ pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
         ));
     }
     lines.push(format!("See the score with `piano score {}`.", l.row.id));
+    let pitches = expected.iter().map(|n| n.pitch);
     Cue {
         lines,
         beat,
         beats_per_bar: time.beats.max(1),
         count_in_clicks,
+        range: pitches.clone().min().zip(pitches.max()),
     }
+}
+
+/// Where clicks (and, for the computer keyboard, played notes) are sent.
+/// Returns whether the message went out.
+pub type Sink = Box<dyn FnMut(&[u8]) -> bool + Send>;
+
+/// The count-in's rhythm and sound.
+pub struct CountIn {
+    pub beat: Duration,
+    pub per_bar: u32,
+    /// Clicks before the first beat of the segment.
+    pub count: u32,
+    /// Keep clicking after the count-in.
+    pub metronome: bool,
+    pub sound: ClickSound,
+}
+
+impl CountIn {
+    pub fn of(cue: &Cue, args: &RecordArgs) -> Self {
+        CountIn {
+            beat: cue.beat,
+            per_bar: cue.beats_per_bar,
+            count: cue.count_in_clicks,
+            metronome: args.metronome,
+            sound: args.click,
+        }
+    }
+}
+
+/// Sleep until `target`, unless asked to stop. Spins for the last
+/// couple of milliseconds, since sleeps are coarse on some systems.
+fn wait_until(target: Instant, stop: &AtomicBool, done: &AtomicBool) -> bool {
+    loop {
+        if stop.load(Ordering::SeqCst) || done.load(Ordering::SeqCst) {
+            return false;
+        }
+        let now = Instant::now();
+        if now >= target {
+            return true;
+        }
+        let left = target - now;
+        if left > Duration::from_millis(3) {
+            std::thread::sleep((left - Duration::from_millis(2)).min(Duration::from_millis(50)));
+        } else {
+            std::hint::spin_loop();
+        }
+    }
+}
+
+/// Count in on screen, with clicks sent to `out`, until the count-in ends
+/// (or, with the metronome, until the take ends). `eol` ends the line: a
+/// terminal in raw mode needs "\r\n". Returns the clicks sent, as
+/// (time on the take's clock, channel, note).
+pub fn count_in(
+    c: &CountIn,
+    mut out: Option<Sink>,
+    start: Instant,
+    stop: &AtomicBool,
+    done: &AtomicBool,
+    eol: &str,
+) -> Vec<(u64, u8, u8)> {
+    let mut log = Vec::new();
+    let notes = c.sound.notes();
+    let t0 = Instant::now() + Duration::from_millis(400);
+    eprint!("  ");
+    for i in 0u32.. {
+        if !wait_until(t0 + c.beat * i, stop, done) {
+            break;
+        }
+        if i == c.count {
+            eprint!(" play!{eol}");
+            if !c.metronome {
+                break;
+            }
+        } else if i < c.count {
+            eprint!("{} ", i % c.per_bar + 1);
+            let _ = std::io::stderr().flush();
+        }
+        if let (Some(o), Some((ch, accent, other))) = (out.as_mut(), notes) {
+            let note = if i % c.per_bar == 0 { accent } else { other };
+            let vel = if i % c.per_bar == 0 { 100 } else { 70 };
+            let at = Instant::now().saturating_duration_since(start).as_micros() as u64;
+            if o(&[0x90 | ch, note, vel]) {
+                log.push((at, ch, note));
+                std::thread::sleep(Duration::from_millis(40));
+                o(&[0x80 | ch, note, 0]);
+            }
+        }
+    }
+    log
 }
 
 #[cfg(feature = "live")]
@@ -148,32 +249,9 @@ mod capture {
     use anyhow::{bail, Result};
     use midi_io::live::{open_output, CaptureOptions};
     use midi_io::RawTake;
-    use std::io::Write;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc};
     use std::time::{Duration, Instant};
-
-    /// Sleep until `target`, unless asked to stop. Spins for the last
-    /// couple of milliseconds, since sleeps are coarse on some systems.
-    fn wait_until(target: Instant, stop: &AtomicBool, done: &AtomicBool) -> bool {
-        loop {
-            if stop.load(Ordering::SeqCst) || done.load(Ordering::SeqCst) {
-                return false;
-            }
-            let now = Instant::now();
-            if now >= target {
-                return true;
-            }
-            let left = target - now;
-            if left > Duration::from_millis(3) {
-                std::thread::sleep(
-                    (left - Duration::from_millis(2)).min(Duration::from_millis(50)),
-                );
-            } else {
-                std::hint::spin_loop();
-            }
-        }
-    }
 
     pub fn record(cue: &Cue, args: &RecordArgs) -> Result<RawTake> {
         let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
@@ -218,22 +296,22 @@ mod capture {
         let (tx, rx) = mpsc::channel::<(Instant, String)>();
         let clicker = {
             let (stop, done) = (stop.clone(), done.clone());
-            let (beat, per_bar, count) = (cue.beat, cue.beats_per_bar, cue.count_in_clicks);
-            let (metronome, sound, port) = (args.metronome, args.click, args.click_port.clone());
+            let c = super::CountIn::of(cue, args);
+            let port = args.click_port.clone();
             std::thread::spawn(move || -> Vec<(u64, u8, u8)> {
-                let mut log = Vec::new();
                 let Ok((start, input_name)) = rx.recv() else {
-                    return log;
+                    return Vec::new();
                 };
-                if count == 0 && !metronome {
+                if c.count == 0 && !c.metronome {
                     eprintln!("Play when ready.");
-                    return log;
+                    return Vec::new();
                 }
-                let notes = sound.notes();
-                let mut out = match notes {
+                let out = match c.sound.notes() {
                     None => None,
                     Some(_) => match open_output(port.as_deref(), Some(&input_name)) {
-                        Ok(Some(o)) => Some(o),
+                        Ok(Some(mut o)) => {
+                            Some(Box::new(move |b: &[u8]| o.send(b).is_ok()) as super::Sink)
+                        }
                         Ok(None) => {
                             eprintln!("(No MIDI output to the piano found: counting on screen only. See `piano ports`.)");
                             None
@@ -244,33 +322,7 @@ mod capture {
                         }
                     },
                 };
-                let t0 = Instant::now() + Duration::from_millis(400);
-                eprint!("  ");
-                for i in 0u32.. {
-                    if !wait_until(t0 + beat * i, &stop, &done) {
-                        break;
-                    }
-                    if i == count {
-                        eprintln!(" play!");
-                        if !metronome {
-                            break;
-                        }
-                    } else if i < count {
-                        eprint!("{} ", i % per_bar + 1);
-                        let _ = std::io::stderr().flush();
-                    }
-                    if let (Some(o), Some((ch, accent, other))) = (out.as_mut(), notes) {
-                        let note = if i % per_bar == 0 { accent } else { other };
-                        let vel = if i % per_bar == 0 { 100 } else { 70 };
-                        let at = Instant::now().saturating_duration_since(start).as_micros() as u64;
-                        if o.send(&[0x90 | ch, note, vel]).is_ok() {
-                            log.push((at, ch, note));
-                            std::thread::sleep(Duration::from_millis(40));
-                            let _ = o.send(&[0x80 | ch, note, 0]);
-                        }
-                    }
-                }
-                log
+                super::count_in(&c, out, start, &stop, &done, "\n")
             })
         };
 

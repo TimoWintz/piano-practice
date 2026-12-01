@@ -6,6 +6,7 @@
 
 mod corpus;
 mod input;
+mod keyboard;
 mod labels;
 mod live;
 mod pipeline;
@@ -243,9 +244,13 @@ fn run(cli: Cli) -> Result<()> {
             // Check the tempo before playing, not after.
             let target = pipeline::valid_tempo(opts.tempo.unwrap_or(l.row.target_bpm))?;
             let cue = live::cue(&l, target, rec.count_in);
-            let raw = record(&cue, rec)?;
+            let (raw, source) = if rec.keyboard {
+                (keyboard::record(&cue, rec)?, "keyboard")
+            } else {
+                (record(&cue, rec)?, "live")
+            };
             let guidance = if rec.metronome { "metronome" } else { "none" };
-            pipeline::save_and_report(&mut st, segment, raw, "live", guidance, opts)
+            pipeline::save_and_report(&mut st, segment, raw, source, guidance, opts)
         }
         Command::Grade {
             segment,
@@ -324,7 +329,7 @@ fn ports() -> Result<()> {
 
 #[cfg(not(feature = "live"))]
 fn ports() -> Result<()> {
-    anyhow::bail!("this build has no live MIDI support (built without the `live` feature)")
+    anyhow::bail!("this build has no live MIDI support (built without the `live` feature); `--keyboard` still works")
 }
 
 #[cfg(feature = "live")]
@@ -334,5 +339,5 @@ fn record(cue: &live::Cue, args: &live::RecordArgs) -> Result<midi_io::RawTake> 
 
 #[cfg(not(feature = "live"))]
 fn record(_: &live::Cue, _: &live::RecordArgs) -> Result<midi_io::RawTake> {
-    anyhow::bail!("this build has no live MIDI support (built without the `live` feature)")
+    anyhow::bail!("this build has no live MIDI support (built without the `live` feature); `--keyboard` still works")
 }

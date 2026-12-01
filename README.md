@@ -102,6 +102,35 @@ count; if you start early, the notes are still recorded.
   take is not a cold review.
 - If the piano echoes the clicks back, they are left out of the take.
 
+### Without a piano: the computer keyboard
+
+`piano record 1 --keyboard` turns the computer keyboard into a small piano,
+to try the whole loop without MIDI. It works in builds without the `live`
+feature too.
+
+```
+Computer keyboard (AZERTY):
+     s d   g h j   l m
+    w x c v b n , ; : !  C3–E4
+     é "   ( - è   ç à
+    a z e r t y u i o p  C4–E5
+←/→ change the octave and the space bar is the sustain pedal.
+```
+
+- The keys start at the C at or below the segment's lowest note; ←/→ (or
+  ↓/↑) move them by an octave.
+- `--layout azerty` (the default), `qwerty` or `qwertz`.
+- Enter or Esc ends the take, as does the silence timeout; Ctrl+C cancels it.
+- Every note has velocity 80. With a MIDI output (`--click-port`, or the
+  only one there is, such as Microsoft GS Wavetable Synth on Windows), you
+  hear your notes and the count-in.
+- Note lengths need key releases. Windows reports them; elsewhere only
+  terminals with the kitty keyboard protocol do (kitty, WezTerm, foot,
+  Ghostty, Alacritty, recent iTerm2). In other terminals every note lasts
+  250 ms and the pedal toggles.
+- Takes are saved with source `keyboard`. To keep them out of your real
+  log, pass `--db scratch.sqlite3`.
+
 ## Seeing the score
 
 `piano score SEGMENT` writes a page next to the event log and opens it in
