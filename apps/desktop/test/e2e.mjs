@@ -91,34 +91,54 @@ const title = await page.locator("#score g.note.n-wrong title").textContent();
 check(title === "pass 2: played G4 instead of F4", `the second-pass error names its pass (${title})`);
 await shot("5-repeat");
 
-// The computer keyboard: its keys are shown while recording and send notes.
+// The computer keyboard: a piano at the bottom that sounds at any time, and
+// whose notes are recorded only during a take.
+const lastSound = () => page.evaluate(() => window.sounds[window.sounds.length - 1]?.[1]);
+const hz = (p) => 440 * 2 ** ((p - 69) / 12);
 await page.getByRole("button", { name: /Bars 5–8/ }).click();
 await page.getByText("Piano and clicks").click();
+check(!(await page.locator("#keyboard").isVisible()), "no piano at the bottom before keyboard mode");
 await page.getByLabel("Computer keyboard instead of the piano").check();
+check(await page.locator("#keyboard").isVisible(), "keyboard mode shows a piano at the bottom");
+check((await page.locator("#keyboard .pkey").count()) === 88, "it has 88 keys");
+check((await page.locator("#keyboard .pkey.reach").count()) === 29, "29 of them are on the computer keyboard");
+const range = await page.locator("#keyboard-range").textContent();
+const zKey = page.locator("#keyboard .pkey.reach").first();
+const zPitch = Number(await zKey.getAttribute("data-pitch"));
+check((await zKey.textContent()).startsWith("Z"), `the lowest one is labelled with its letter (${await zKey.textContent()})`);
+await page.locator("body").click({ position: { x: 600, y: 400 } });
+await page.evaluate(() => (window.sounds = []));
+await page.keyboard.down("z");
+check(await zKey.evaluate((k) => k.classList.contains("down")), "a pressed key lights up");
+check(Math.abs((await lastSound()) - hz(zPitch)) < 0.01, "and sounds outside a take");
+await page.keyboard.up("z");
+check(!(await zKey.evaluate((k) => k.classList.contains("down"))), "and goes dark on release");
+await page.keyboard.press("ArrowRight");
+check((await page.locator("#keyboard-range").textContent()) !== range, `the arrows move the letters (${range})`);
+await page.keyboard.press("ArrowLeft");
+await page.locator('#keyboard .pkey[data-pitch="69"]').click();
+check(Math.abs((await lastSound()) - 440) < 0.01, "the mouse plays a key");
+check((await page.evaluate(() => window.playedKeys ?? [])).length === 0, "nothing is recorded outside a take");
+
 check(await page.getByText("You will play on the computer keyboard").isVisible(), "the keyboard setting is visible before recording");
 await page.evaluate(() => (window.sounds = []));
 await page.getByRole("button", { name: "Record" }).click();
-await page.waitForSelector(".card.keys");
 await page.waitForSelector(".count .play");
 const clicks = await page.evaluate(() => window.sounds.map((x) => x[1]));
 check(clicks.length >= 4 && clicks.every((f) => f === 2000 || f === 1500), `the count-in clicks sound in the window (${clicks})`);
-const before = await page.locator(".card.keys .label").textContent();
-const pressed = await page.evaluate(() => performance.now());
+check((await page.locator("#keyboard-range").textContent()).includes("recording"), "the piano says it is recording");
 await page.keyboard.down("z");
 await page.keyboard.up("z");
-const note = await page.evaluate(() => window.sounds[window.sounds.length - 1]);
-check(note[0] >= pressed, "a key starts a sound in the window");
-await page.keyboard.press("ArrowRight");
-check((await page.locator(".card.keys .label").textContent()) !== before, `the arrows move the keys (${before})`);
 await shot("6-keyboard");
 const played = await page.evaluate(() => window.playedKeys);
-check(Math.abs(note[1] - 440 * 2 ** ((played[0][1] - 69) / 12)) < 0.01, `the sound is the note played (${note[1].toFixed(1)} Hz)`);
-check(played.length === 2 && played[0][0] === 0x90 && played[1][0] === 0x80 && played[0][1] === played[1][1], `a key sends a note on and off (${JSON.stringify(played)})`);
+check(played.length === 2 && played[0][0] === 0x90 && played[1][0] === 0x80 && played[0][1] === zPitch && played[1][1] === zPitch, `during a take a key is recorded on and off (${JSON.stringify(played)})`);
+check(Math.abs((await lastSound()) - hz(zPitch)) < 0.01, "and heard");
 // The preview has no take left for these bars, so stopping ends in an error.
 await page.getByRole("button", { name: "Stop" }).click();
-await page.waitForSelector(".card.keys", { state: "detached" });
+await page.waitForFunction(() => !document.querySelector("#keyboard-range").textContent.includes("recording"));
 await page.keyboard.down("z");
-check((await page.evaluate(() => window.playedKeys.length)) === 2, "keys play nothing once the take is over");
+await page.keyboard.up("z");
+check((await page.evaluate(() => window.playedKeys.length)) === 2, "after the take keys are heard but not recorded");
 
 check(errors.length === 0, `no errors in the page ${errors.join("; ")}`);
 await browser.close();

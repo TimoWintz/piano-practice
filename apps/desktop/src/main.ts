@@ -6,8 +6,9 @@ import "./style.css";
 import { backend, type Backend } from "./api";
 import { ScoreView } from "./score";
 import { RATINGS, SLIP_KINDS, addSlip, describeSlip, hasRepeats, slipAt, type ScoreSpot } from "./label";
-import { VirtualPiano, diagram, keyLabels, keyOffset } from "./keys";
-import { Synth } from "./synth";
+import { VirtualPiano, baseFor, codesAt, keyLabels, keyOffset, pitchName, SPAN } from "./keys";
+import { PianoView } from "./pianoview";
+import { Synth, parseNote } from "./synth";
 import { findingHand, findingTarget, findingText, fmtPosition, resultsOnScore, summaryLine, timingLines } from "./report";
 import type {
   CaptureEvent,
@@ -104,24 +105,21 @@ const state = {
   settings: loadSettings(),
   phase: { kind: "empty" } as Phase,
   error: null as string | null,
-  /** The virtual piano of a take played on the computer keyboard. */
+  /** The computer keyboard as a piano, while keyboard mode is on. */
   piano: null as VirtualPiano | null,
   keyLabel: ((c: string) => c) as (code: string) => string,
-  /** The window sounds the keys and clicks itself (no MIDI output chosen). */
-  builtInSound: false,
+  /** A take from the computer keyboard is running: notes go to the recorder. */
+  keyTake: false,
 };
 
 let score: ScoreView;
+let pianoView: PianoView;
 const synth = new Synth();
 let ticker = 0;
 
 function setPhase(p: Phase) {
   state.phase = p;
-  if (p.kind !== "starting" && p.kind !== "recording") {
-    state.piano = null;
-    state.builtInSound = false;
-    synth.allOff();
-  }
+  if (p.kind !== "starting" && p.kind !== "recording") state.keyTake = false;
   score.picking = p.kind === "label";
   clearInterval(ticker);
   if (p.kind === "recording") ticker = window.setInterval(renderPanel, 250);
@@ -214,6 +212,11 @@ async function selectSegment(id: number) {
     state.error = null;
     state.view = await state.api.segment(id);
     state.tempo = null;
+    if (state.piano) {
+      // Put the letters where this segment's notes are.
+      releaseKeys();
+      state.piano.base = baseFor(state.view.cue.range);
+    }
     await refreshTakes();
     renderLibrary();
     renderHeading();
@@ -279,6 +282,7 @@ function renderPanel() {
       el.append(...reportPanel(p));
       break;
   }
+  syncKeyboard();
 }
 
 function readyPanel(): Node[] {
@@ -397,7 +401,7 @@ function settingsDetails(set: (p: Partial<Settings>) => void): HTMLElement {
       "label",
       { class: "toggle" },
       h("input", { type: "checkbox", checked: s.keyboard, onchange: (e: Event) => set({ keyboard: (e.target as HTMLInputElement).checked }) }),
-      h("span", {}, "Computer keyboard instead of the piano", h("small", {}, "To try things out without MIDI. The keys are shown while recording. Notes and clicks sound in this window, or on the MIDI output chosen under Clicks to.")),
+      h("span", {}, "Computer keyboard instead of the piano", h("small", {}, "To try things out without MIDI: a piano appears at the bottom, played with the letters on its keys or the mouse. Notes sound in this window; during a take, they and the clicks go to the MIDI output chosen under Clicks to, if any.")),
     ),
     h("label", { class: "field" }, h("span", {}, "MIDI input"), select(inputs, s.port ?? "", (v) => set({ port: v || null }))),
     h(
@@ -467,20 +471,7 @@ function recordingPanel(p: Extract<Phase, { kind: "recording" }>): Node[] {
     h("button", { class: "stop", onclick: () => void state.api.stopTake(), title: "Space" }, "Stop"),
     h("p", { class: "muted small center" }, "Or stop playing for 4 s."),
   );
-  if (state.piano) out.push(keysCard(state.piano));
   return out;
-}
-
-function keysCard(piano: VirtualPiano): HTMLElement {
-  const [blackLow, whiteLow, blackHigh, whiteHigh] = diagram(state.keyLabel);
-  const from = piano.base;
-  return h(
-    "div",
-    { class: "card keys" },
-    h("div", { class: "label" }, `Computer keyboard · ${piano.range()}`),
-    h("pre", {}, [blackHigh, whiteHigh, blackLow, whiteLow].join("\n")),
-    h("p", { class: "muted small" }, `The lower row starts on C${Math.floor(from / 12) - 1}, the upper one an octave higher. ←/→ move by an octave.`),
-  );
 }
 
 async function startTake() {
@@ -490,10 +481,11 @@ async function startTake() {
   score.setResults([], []);
   setPhase({ kind: "starting" });
   if (s.keyboard) {
-    state.piano = new VirtualPiano(v.cue.range);
-    state.builtInSound = !s.clickPort;
-    // Record (a click or Space) is the gesture that lets audio start.
-    if (state.builtInSound) synth.start();
+    // Notes held from before the take are not part of it.
+    releaseKeys();
+    state.keyTake = true;
+    // Record (a click or Space) is a gesture, which lets audio start.
+    synth.start();
   }
   try {
     await state.api.startTake({
@@ -521,7 +513,7 @@ function onCaptureEvent(e: CaptureEvent) {
     setPhase(p);
   }
   if (p.kind !== "recording") return;
-  if (state.builtInSound && state.settings.click !== "off") {
+  if (state.keyTake && windowSound() && state.settings.click !== "off") {
     if (e.event === "count" || e.event === "tick") synth.click(e.n === 1);
     // The beat after the count-in: a bar's first beat if the count filled whole bars.
     else if (e.event === "play") synth.click((p.count?.of ?? 0) % state.view!.cue.beats_per_bar === 0);
@@ -763,29 +755,55 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
 
 // ------------------------------------------------------------------- start
 
-/** Keys of the virtual piano during a keyboard take; true if one was used. */
+/** The keys of the computer keyboard in keyboard mode; true if one was used. */
 function onPianoKey(e: KeyboardEvent, down: boolean): boolean {
   const piano = state.piano;
   if (!piano || e.ctrlKey || e.metaKey || e.altKey) return false;
+  if ((e.target as HTMLElement).closest?.("input, select, textarea")) return false;
   if (down && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
     e.preventDefault();
-    if (piano.shift(e.code === "ArrowRight" ? 1 : -1)) renderPanel();
+    if (piano.shift(e.code === "ArrowRight" ? 1 : -1)) syncKeyboard();
     return true;
   }
   if (keyOffset(e.code) === null) return false;
   e.preventDefault();
+  // The first key pressed is the gesture that lets the window make sound.
+  if (down) synth.start();
   const msg = down ? (e.repeat ? null : piano.down(e.code)) : piano.up(e.code);
-  if (msg) playKey(msg);
+  if (msg) playNote(msg);
   return true;
 }
 
-function playKey(msg: number[]) {
-  if (state.builtInSound) synth.midi(msg);
-  void state.api.playKey(msg);
+/** The window sounds the notes, unless a take sends them to a MIDI output. */
+function windowSound(): boolean {
+  return !(state.keyTake && state.settings.clickPort);
+}
+
+/** A note from the computer keyboard or the mouse: heard, shown, and recorded during a take. */
+function playNote(msg: number[]) {
+  const n = parseNote(msg);
+  if (n) pianoView.setDown(n.pitch, n.on);
+  if (windowSound()) synth.midi(msg);
+  if (state.keyTake) void state.api.playKey(msg);
 }
 
 function releaseKeys() {
-  for (const m of state.piano?.releaseAll() ?? []) playKey(m);
+  for (const m of state.piano?.releaseAll() ?? []) playNote(m);
+}
+
+/** Show or hide the piano at the bottom, with the letters on the keys they play. */
+function syncKeyboard() {
+  if (!pianoView) return;
+  const on = state.settings.keyboard;
+  $("keyboard").hidden = !on;
+  if (!on) {
+    releaseKeys();
+    state.piano = null;
+    return;
+  }
+  const piano = (state.piano ??= new VirtualPiano(state.view?.cue.range));
+  pianoView.setLabels((p) => codesAt(p - piano.base).map(state.keyLabel));
+  $("keyboard-range").textContent = `Computer keyboard: ${pitchName(piano.base)} to ${pitchName(piano.base + SPAN)}${state.keyTake ? " · recording" : ""}`;
 }
 
 function onKey(e: KeyboardEvent) {
@@ -823,10 +841,20 @@ async function main() {
       fail(m);
     },
   });
+  pianoView = new PianoView($("keyboard"), {
+    down: (p) => {
+      synth.start();
+      playNote([0x90, p, 80]);
+    },
+    up: (p) => playNote([0x80, p, 0]),
+  });
   document.addEventListener("keydown", onKey);
   document.addEventListener("keyup", (e) => void onPianoKey(e, false));
   window.addEventListener("blur", releaseKeys);
-  void keyLabels().then((l) => (state.keyLabel = l));
+  void keyLabels().then((l) => {
+    state.keyLabel = l;
+    syncKeyboard();
+  });
   renderLibrary();
   renderPanel();
   void loadPorts();

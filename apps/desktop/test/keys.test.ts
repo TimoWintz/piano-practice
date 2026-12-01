@@ -52,3 +52,27 @@ describe("virtual piano", () => {
     expect(d[3]).toBe("Q W E R T Y U I O P");
   });
 });
+
+describe("piano at the bottom", async () => {
+  const { keyBox, isBlack, LOWEST, HIGHEST } = await import("../src/pianoview");
+  const { codesAt } = await import("../src/keys");
+
+  it("lays 52 white keys edge to edge with black keys between", () => {
+    const whites = [];
+    for (let p = LOWEST; p <= HIGHEST; p++) if (!isBlack(p)) whites.push(keyBox(p));
+    expect(whites.length).toBe(52);
+    expect(whites[0].left).toBe(0);
+    expect(whites[51].left + whites[51].width).toBeCloseTo(100);
+    const cs = keyBox(61); // C#4 straddles C4 and D4
+    const c = keyBox(60);
+    expect(cs.left).toBeLessThan(c.left + c.width);
+    expect(cs.left + cs.width).toBeGreaterThan(c.left + c.width);
+  });
+
+  it("names both letters where the rows overlap", () => {
+    expect(codesAt(0)).toEqual(["KeyZ"]);
+    expect(codesAt(12).sort()).toEqual(["Comma", "KeyQ"]);
+    expect(codesAt(28)).toEqual(["KeyP"]);
+    expect(codesAt(29)).toEqual([]);
+  });
+});

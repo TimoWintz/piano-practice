@@ -19,6 +19,11 @@ export function keyOffset(code: string): number | null {
   return OFFSET.get(code) ?? null;
 }
 
+/** The key places that play `offset` semitones above the lowest key. */
+export function codesAt(offset: number): string[] {
+  return [...OFFSET].filter(([, o]) => o === offset).map(([c]) => c);
+}
+
 const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
 export function pitchName(p: number): string {

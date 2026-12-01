@@ -69,6 +69,7 @@ input {
 #app {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr) 360px;
+  grid-template-rows: minmax(0, 1fr) auto;
   height: 100vh;
 }
 
@@ -769,14 +770,87 @@ button:disabled {
   overflow-x: auto;
 }
 
-.card.keys {
-  margin-top: 14px;
+
+/* ------------------------------------------------------- virtual piano */
+
+#keyboard {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  padding: 4px 8px 8px;
+  user-select: none;
 }
 
-.card.keys pre {
-  margin: 6px 0;
-  font-family: ui-monospace, "Cascadia Mono", Menlo, monospace;
-  font-size: 13px;
-  line-height: 1.35;
-  overflow-x: auto;
+#keyboard[hidden] {
+  display: none;
+}
+
+.keyboard-bar {
+  display: flex;
+  gap: 16px;
+  font-size: 12px;
+  padding: 0 2px 4px;
+}
+
+.piano-keys {
+  position: relative;
+  height: 96px;
+  touch-action: none;
+}
+
+.pkey {
+  position: absolute;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  overflow: hidden;
+  font-size: 10px;
+  line-height: 1.1;
+  white-space: pre;
+  text-align: center;
+  cursor: pointer;
+}
+
+.pkey.white {
+  height: 100%;
+  background: #fff;
+  color: #555;
+  border: 1px solid #b8b2a6;
+  border-radius: 0 0 3px 3px;
+  z-index: 1;
+}
+
+.pkey.black {
+  height: 60%;
+  background: #222;
+  color: #eee;
+  border-radius: 0 0 2px 2px;
+  z-index: 2;
+}
+
+.pkey.white.reach {
+  background: #fff3d1;
+}
+
+.pkey.black.reach {
+  background: #5a4511;
+}
+
+.pkey.down,
+.pkey.white.down,
+.pkey.black.down {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.pkey .letter {
+  font-weight: 600;
+  padding-bottom: 2px;
+}
+
+.pkey .octave {
+  color: #999;
+  padding-bottom: 3px;
 }

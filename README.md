@@ -56,15 +56,17 @@ shaded and the first notes named. Then:
    the panel.
 
 **Without a piano**, tick *Computer keyboard instead of the piano* under
-*Piano and clicks*. While recording, the panel shows which keys play which
-notes, by their place on the keyboard whatever its layout: the bottom
-letter row is the white keys from C (Z/W, X, C…) with the row above as
-black keys, and the top letter row continues an octave higher with the
-number row as black keys. ←/→ move the keys by an octave. The notes and
-the count-in clicks sound in the window itself, without the delay of a
-MIDI software synth; choose an output under *Clicks to* to hear them on a
-MIDI device (such as the piano) instead. Such takes are saved with source
-`keyboard`.
+*Piano and clicks*. A full piano appears along the bottom of the window,
+playable at any time with the mouse or the computer keyboard. The keys
+the computer keyboard reaches are tinted and carry their letter, by place
+on the keyboard whatever its layout: the bottom letter row is the white
+keys from C (Z/W, X, C…) with the row above as black keys, and the top
+letter row continues an octave higher with the number row as black keys.
+They start on the segment's lowest C; ←/→ move them by an octave. Notes
+sound in the window itself, without the delay of a MIDI software synth.
+During a take they are also recorded, and the count-in clicks sound too;
+choose an output under *Clicks to* to hear a take on a MIDI device (such
+as the piano) instead. Such takes are saved with source `keyboard`.
 
 The app uses the same event log as the CLI (`PIANO_DB` overrides it), so
 segments defined with `piano segment add` appear in the app.
