@@ -340,6 +340,7 @@ input[type="radio"] {
 #panel {
   overflow-y: auto;
   border-left: 1px solid var(--line);
+  border-top: 1px solid var(--line);
   padding: 16px 16px 24px;
   background: var(--surface);
 }
