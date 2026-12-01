@@ -38,6 +38,18 @@ npm install
 npm run tauri dev       # or `npm run tauri build` for an installer
 ```
 
+Or with cargo alone, after `npm install` in `apps/desktop` (it runs `npm ci`
+itself if `node_modules` is missing):
+
+```bash
+cargo run -p piano-desktop --features tauri/custom-protocol
+```
+
+That feature embeds the window in the binary, and the crate's build script
+builds it with Vite first whenever its sources changed. Without the feature
+the binary loads the window from the Vite dev server, so run `npm run dev`
+in `apps/desktop` alongside.
+
 On first start every piece in the repertoire is listed. **Add this piece**
 defines its segments; pick one to see it on the score, with its bars
 shaded and the first notes named. Then:
