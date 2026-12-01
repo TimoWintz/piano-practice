@@ -468,11 +468,22 @@ mod tests {
             let stop = stop.clone();
             move || record_virtual(&cue, &args, "keys", rx, stop, sink)
         });
+        let wait_for = |e: CaptureEvent| {
+            let until = Instant::now() + Duration::from_secs(10);
+            while !events.lock().unwrap().contains(&e) {
+                assert!(Instant::now() < until, "no {e:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        // Messages are stamped on the take's clock, which starts with Opened.
+        wait_for(CaptureEvent::Opened {
+            input: "keys".into(),
+        });
         let t0 = Instant::now();
         tx.send((t0, vec![0x90, 60, 80])).unwrap();
         tx.send((t0 + Duration::from_millis(100), vec![0x80, 60, 0]))
             .unwrap();
-        std::thread::sleep(Duration::from_millis(900));
+        wait_for(CaptureEvent::Play);
         stop.store(true, Ordering::SeqCst);
         let raw = t.join().unwrap().unwrap();
         assert_eq!(raw.device.as_deref(), Some("keys"));
@@ -488,7 +499,6 @@ mod tests {
             }
         );
         assert!(events.contains(&CaptureEvent::Note { count: 1 }));
-        assert!(events.contains(&CaptureEvent::Play), "{events:?}");
     }
 
     #[test]
