@@ -24,6 +24,9 @@ pub fn list_inputs() -> Result<Vec<String>> {
     Ok(names)
 }
 
+/// Called from the MIDI thread with every message as it arrives.
+pub type OnMessage = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
 pub struct CaptureOptions {
     /// Port index or a case-insensitive part of its name; `None` picks the
     /// only port, or fails if there are several.
@@ -36,6 +39,8 @@ pub struct CaptureOptions {
     /// Told the take's start and the input port's name once the port is
     /// open, so a count-in can begin while notes are already recorded.
     pub started: Option<std::sync::mpsc::Sender<(Instant, String)>>,
+    /// Told of every message as it arrives, for a live display.
+    pub on_message: Option<OnMessage>,
 }
 
 struct Shared {
@@ -79,6 +84,7 @@ pub fn capture(opts: &CaptureOptions) -> Result<RawTake> {
         last_input: None,
     }));
     let cb_shared = shared.clone();
+    let on_message = opts.on_message.clone();
     let conn = input
         .connect(
             &ports[idx],
@@ -94,6 +100,10 @@ pub fn capture(opts: &CaptureOptions) -> Result<RawTake> {
                     bytes: message.to_vec(),
                 });
                 s.last_input = Some(now);
+                drop(s);
+                if let Some(f) = &on_message {
+                    f(message);
+                }
             },
             (),
         )

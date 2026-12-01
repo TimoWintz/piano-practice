@@ -12,13 +12,15 @@
 //! Alacritty, recent iTerm2). In other terminals every note lasts
 //! [`TAP_US`], and a held key repeats.
 
-use crate::live::{count_in, CountIn, Cue, RecordArgs, Sink};
+use crate::live::RecordArgs;
 use anyhow::{bail, Result};
-use midi_io::{RawTake, TimedMessage};
+use midi_io::RawTake;
+use practice::capture::{CaptureEvent, Sink};
+use practice::cue::Cue;
 use score::pitch_name;
 use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,7 +88,10 @@ pub enum Action {
     Release,
 }
 
-/// Turns key presses into MIDI messages on the take's clock.
+/// A MIDI message at a time in microseconds.
+pub type Timed = (u64, [u8; 3]);
+
+/// Turns key presses into MIDI messages.
 pub struct Player {
     layout: Layout,
     /// Pitch of the lowest key (always a C).
@@ -97,7 +102,6 @@ pub struct Player {
     /// Sounding notes: (key offset, pitch, end time without releases).
     held: Vec<(u8, u8, u64)>,
     pedal: bool,
-    pub messages: Vec<TimedMessage>,
 }
 
 impl Player {
@@ -108,20 +112,11 @@ impl Player {
             releases,
             held: Vec::new(),
             pedal: false,
-            messages: Vec::new(),
         }
     }
 
-    fn emit(&mut self, t_us: u64, bytes: [u8; 3], out: &mut Vec<[u8; 3]>) {
-        self.messages.push(TimedMessage {
-            t_us,
-            bytes: bytes.to_vec(),
-        });
-        out.push(bytes);
-    }
-
     /// A key event. Returns the messages to sound, and the pitch started.
-    pub fn key(&mut self, c: char, action: Action, t_us: u64) -> (Vec<[u8; 3]>, Option<u8>) {
+    pub fn key(&mut self, c: char, action: Action, t_us: u64) -> (Vec<Timed>, Option<u8>) {
         let mut out = Vec::new();
         let Some(off) = self.layout.offset(c) else {
             return (out, None);
@@ -133,16 +128,16 @@ impl Player {
             (Action::Press, held) => {
                 if let Some(i) = held {
                     let (_, p, _) = self.held.remove(i);
-                    self.emit(t_us, [0x80 | CHANNEL, p, 0], &mut out);
+                    out.push((t_us, [0x80 | CHANNEL, p, 0]));
                 }
                 let p = self.base + off;
-                self.emit(t_us, [0x90 | CHANNEL, p, VELOCITY], &mut out);
+                out.push((t_us, [0x90 | CHANNEL, p, VELOCITY]));
                 self.held.push((off, p, t_us + TAP_US));
                 (out, Some(p))
             }
             (Action::Release, Some(i)) => {
                 let (_, p, _) = self.held.remove(i);
-                self.emit(t_us, [0x80 | CHANNEL, p, 0], &mut out);
+                out.push((t_us, [0x80 | CHANNEL, p, 0]));
                 (out, None)
             }
             (Action::Release, None) => (out, None),
@@ -150,7 +145,7 @@ impl Player {
     }
 
     /// The sustain pedal: held with releases, toggled without.
-    pub fn pedal(&mut self, action: Action, t_us: u64) -> Vec<[u8; 3]> {
+    pub fn pedal(&mut self, action: Action, t_us: u64) -> Vec<Timed> {
         let down = match (action, self.releases) {
             (Action::Press, true) => true,
             (Action::Release, true) => false,
@@ -161,20 +156,20 @@ impl Player {
         if down != self.pedal {
             self.pedal = down;
             let v = if down { 127 } else { 0 };
-            self.emit(t_us, [0xB0 | CHANNEL, 64, v], &mut out);
+            out.push((t_us, [0xB0 | CHANNEL, 64, v]));
         }
         out
     }
 
     /// Without releases, end the notes whose time is up.
-    pub fn tick(&mut self, t_us: u64) -> Vec<[u8; 3]> {
+    pub fn tick(&mut self, t_us: u64) -> Vec<Timed> {
         let mut out = Vec::new();
         if self.releases {
             return out;
         }
         while let Some(i) = self.held.iter().position(|h| h.2 <= t_us) {
             let (_, p, end) = self.held.remove(i);
-            self.emit(end, [0x80 | CHANNEL, p, 0], &mut out);
+            out.push((end, [0x80 | CHANNEL, p, 0]));
         }
         out
     }
@@ -187,15 +182,6 @@ impl Player {
         }
         self.base = base as u8;
         true
-    }
-
-    /// Messages that silence an output, without recording them.
-    fn silence(&self) -> Vec<[u8; 3]> {
-        let mut v: Vec<[u8; 3]> = self.held.iter().map(|h| [0x80 | CHANNEL, h.1, 0]).collect();
-        if self.pedal {
-            v.push([0xB0 | CHANNEL, 64, 0]);
-        }
-        v
     }
 
     fn range(&self) -> String {
@@ -259,27 +245,23 @@ impl Drop for RawMode {
     }
 }
 
-#[cfg(feature = "live")]
-fn sound_output(port: Option<&str>) -> Option<Sink> {
-    match midi_io::live::open_output(port, None) {
-        Ok(Some(mut o)) => {
-            eprintln!("Sound: MIDI output {:?}.", o.name);
-            Some(Box::new(move |b: &[u8]| o.send(b).is_ok()))
+/// What happens during the take, printed for a terminal in raw mode.
+fn print(e: CaptureEvent) {
+    match e {
+        CaptureEvent::Opened { .. }
+        | CaptureEvent::Tick { .. }
+        | CaptureEvent::Note { .. }
+        | CaptureEvent::EchoesRemoved { .. }
+        | CaptureEvent::CaptureFailed { .. } => {}
+        CaptureEvent::ClickOutput { output } => eprint!("(Sound: {output}.)\r\n"),
+        CaptureEvent::NoClickOutput { reason } => {
+            eprint!("({reason}. Choose an output with --click-port, see `piano ports`.)\r\n")
         }
-        Ok(None) => {
-            eprintln!("(No MIDI output picked, so no sound: choose one with --click-port, see `piano ports`.)");
-            None
-        }
-        Err(e) => {
-            eprintln!("({e:#}: no sound.)");
-            None
-        }
+        CaptureEvent::Ready => eprint!("Play when ready.\r\n"),
+        CaptureEvent::Count { n, i, .. } => eprint!("{}{n} ", if i == 0 { "  " } else { "" }),
+        CaptureEvent::Play => eprint!(" play!\r\n"),
     }
-}
-
-#[cfg(not(feature = "live"))]
-fn sound_output(_: Option<&str>) -> Option<Sink> {
-    None
+    let _ = std::io::stderr().flush();
 }
 
 pub fn record(cue: &Cue, args: &RecordArgs) -> Result<RawTake> {
@@ -288,9 +270,6 @@ pub fn record(cue: &Cue, args: &RecordArgs) -> Result<RawTake> {
     if !std::io::stdin().is_terminal() {
         bail!("--keyboard reads the keys from a terminal, and stdin is not one");
     }
-    let sink: Arc<Mutex<Option<Sink>>> =
-        Arc::new(Mutex::new(sound_output(args.click_port.as_deref())));
-
     crossterm::terminal::enable_raw_mode()?;
     let mut raw_mode = RawMode { enhanced: false };
     let releases = if cfg!(windows) {
@@ -315,7 +294,7 @@ pub fn record(cue: &Cue, args: &RecordArgs) -> Result<RawTake> {
     let mut player = Player::new(args.layout, cue.range, releases);
 
     // Raw mode: every line ends with "\r\n".
-    let mut text = cue.lines.clone();
+    let mut text = cue.lines();
     text.push(format!("Computer keyboard ({}):", args.layout.name()));
     text.extend(player.diagram());
     text.push(String::from(
@@ -339,50 +318,34 @@ pub fn record(cue: &Cue, args: &RecordArgs) -> Result<RawTake> {
         eprint!("{l}\r\n");
     }
 
-    let start = Instant::now();
+    let device = format!("computer keyboard ({})", args.layout.name());
     let stop = Arc::new(AtomicBool::new(false));
-    let done = Arc::new(AtomicBool::new(false));
-    let clicker = {
-        let (stop, done) = (stop.clone(), done.clone());
-        let c = CountIn::of(cue, args);
-        let has_sound = sink.lock().unwrap().is_some();
-        let out = (has_sound && c.sound.notes().is_some()).then(|| {
-            let sink = sink.clone();
-            Box::new(move |b: &[u8]| sink.lock().unwrap().as_mut().is_some_and(|s| s(b))) as Sink
-        });
+    let (tx, rx) = mpsc::channel();
+    let recorder = {
+        let (cue, settings, stop) = (cue.clone(), args.settings(), stop.clone());
         std::thread::spawn(move || {
-            if c.count == 0 && !c.metronome {
-                eprint!("Play when ready.\r\n");
-            } else {
-                count_in(&c, out, start, &stop, &done, "\r\n");
-            }
+            practice::capture::record_virtual(
+                &cue,
+                &settings,
+                &device,
+                rx,
+                stop,
+                Arc::new(print) as Sink,
+            )
         })
     };
 
-    let send = |msgs: Vec<[u8; 3]>| {
-        if let Some(s) = sink.lock().unwrap().as_mut() {
-            for m in msgs {
-                s(&m);
-            }
+    let clock = Instant::now();
+    let us = |at: Instant| at.saturating_duration_since(clock).as_micros() as u64;
+    let send = |msgs: Vec<Timed>| {
+        for (t, m) in msgs {
+            let _ = tx.send((clock + Duration::from_micros(t), m.to_vec()));
         }
     };
-    let us = |at: Instant| at.saturating_duration_since(start).as_micros() as u64;
-    let mut last_input: Option<Instant> = None;
     let mut cancelled = false;
-    loop {
-        let now = Instant::now();
-        send(player.tick(us(now)));
-        if args
-            .seconds
-            .is_some_and(|s| now.duration_since(start).as_secs_f64() >= s)
-        {
-            break;
-        }
-        if args.silence > 0.0
-            && last_input.is_some_and(|l| now.duration_since(l).as_secs_f64() >= args.silence)
-        {
-            break;
-        }
+    // The recorder ends the take on the silence timeout or the time limit.
+    while !recorder.is_finished() {
+        send(player.tick(us(Instant::now())));
         if !event::poll(Duration::from_millis(5))? {
             continue;
         }
@@ -411,17 +374,13 @@ pub fn record(cue: &Cue, args: &RecordArgs) -> Result<RawTake> {
             }
             KeyCode::Char(' ') => {
                 let msgs = player.pedal(action, t);
-                if let Some(m) = msgs.first() {
+                if let Some((_, m)) = msgs.first() {
                     eprint!("{} ", if m[2] > 0 { "Ped." } else { "*" });
                 }
                 send(msgs);
-                last_input = Some(Instant::now());
             }
             KeyCode::Char(c) => {
                 let (msgs, started) = player.key(c, action, t);
-                if !msgs.is_empty() {
-                    last_input = Some(Instant::now());
-                }
                 if let Some(p) = started {
                     eprint!("{} ", pitch_name(p));
                 }
@@ -431,25 +390,17 @@ pub fn record(cue: &Cue, args: &RecordArgs) -> Result<RawTake> {
         }
         let _ = std::io::stderr().flush();
     }
-    let end_us = us(Instant::now());
-    done.store(true, Ordering::SeqCst);
     stop.store(true, Ordering::SeqCst);
-    let _ = clicker.join();
-    send(player.silence());
+    let raw = recorder.join();
     drop(raw_mode);
     eprintln!();
     if cancelled {
         bail!("take cancelled");
     }
-    let mut messages = player.messages;
-    messages.sort_by_key(|m| m.t_us);
-    let last = messages.last().map_or(0, |m| m.t_us);
-    Ok(RawTake {
-        device: Some(format!("computer keyboard ({})", args.layout.name())),
-        messages,
-        end_us: end_us.max(last),
-        capture_failure: None,
-    })
+    match raw {
+        Ok(raw) => raw,
+        Err(_) => bail!("the recorder stopped unexpectedly"),
+    }
 }
 
 #[cfg(test)]
@@ -488,16 +439,26 @@ mod tests {
     fn presses_and_releases_make_a_take() {
         let mut p = Player::new(Layout::Qwerty, Some((60, 72)), true);
         let (m, started) = p.key('z', Action::Press, 1000);
-        assert_eq!((m, started), (vec![[0x90, 60, VELOCITY]], Some(60)));
+        assert_eq!(
+            (m.clone(), started),
+            (vec![(1000, [0x90, 60, VELOCITY])], Some(60))
+        );
+        let mut all = m;
         // The terminal repeating a held key adds nothing.
         assert!(p.key('z', Action::Press, 1500).0.is_empty());
-        p.key('e', Action::Press, 2000); // E5, upper row
-        p.key('Z', Action::Release, 3000);
-        p.key('e', Action::Release, 4000);
-        p.pedal(Action::Press, 4500);
-        p.pedal(Action::Release, 5000);
+        all.extend(p.key('e', Action::Press, 2000).0); // E5, upper row
+        all.extend(p.key('Z', Action::Release, 3000).0);
+        all.extend(p.key('e', Action::Release, 4000).0);
+        all.extend(p.pedal(Action::Press, 4500));
+        all.extend(p.pedal(Action::Release, 5000));
         let take = RawTake {
-            messages: p.messages.clone(),
+            messages: all
+                .iter()
+                .map(|(t, b)| midi_io::TimedMessage {
+                    t_us: *t,
+                    bytes: b.to_vec(),
+                })
+                .collect(),
             end_us: 6000,
             ..RawTake::default()
         };
@@ -512,15 +473,21 @@ mod tests {
         let mut p = Player::new(Layout::Azerty, Some((60, 72)), false);
         p.key('w', Action::Press, 0);
         assert!(p.tick(TAP_US - 1).is_empty());
-        assert_eq!(p.tick(TAP_US + 7000), vec![[0x80, 60, 0]]);
-        assert_eq!(p.messages.last().unwrap().t_us, TAP_US);
+        // The note ends on time, even when noticed late.
+        assert_eq!(p.tick(TAP_US + 7000), vec![(TAP_US, [0x80, 60, 0])]);
         // A repeat while it sounds restarts it.
         p.key('w', Action::Press, 1_000_000);
         let (m, _) = p.key('w', Action::Press, 1_100_000);
-        assert_eq!(m, vec![[0x80, 60, 0], [0x90, 60, VELOCITY]]);
+        assert_eq!(
+            m,
+            vec![
+                (1_100_000, [0x80, 60, 0]),
+                (1_100_000, [0x90, 60, VELOCITY])
+            ]
+        );
         // The pedal toggles.
-        assert_eq!(p.pedal(Action::Press, 0), vec![[0xB0, 64, 127]]);
-        assert_eq!(p.pedal(Action::Press, 0), vec![[0xB0, 64, 0]]);
+        assert_eq!(p.pedal(Action::Press, 0), vec![(0, [0xB0, 64, 127])]);
+        assert_eq!(p.pedal(Action::Press, 0), vec![(0, [0xB0, 64, 0])]);
     }
 
     #[test]

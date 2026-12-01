@@ -7,12 +7,9 @@
 mod corpus;
 mod input;
 mod keyboard;
-mod labels;
 mod live;
 mod pipeline;
 mod repertoire;
-mod report;
-mod score_page;
 mod synth;
 mod validate;
 
@@ -49,16 +46,6 @@ enum Command {
     /// Pieces that come with the app, with segments already defined
     #[command(subcommand)]
     Repertoire(RepertoireCmd),
-    /// Show the score with a segment's bars highlighted, in the browser
-    Score {
-        segment: i64,
-        /// Write the page here instead of next to the event log
-        #[arg(long)]
-        out: Option<PathBuf>,
-        /// Only write the page, do not open it
-        #[arg(long)]
-        no_open: bool,
-    },
     /// List MIDI input and output ports
     Ports,
     /// Capture a take from the piano after a count-in, save it and print the report
@@ -221,18 +208,6 @@ fn run(cli: Cli) -> Result<()> {
         Command::Repertoire(RepertoireCmd::Add { ref ids, all }) => {
             repertoire::add(&open()?, ids, all)
         }
-        Command::Score {
-            segment,
-            ref out,
-            no_open,
-        } => {
-            let db = db_path(&cli.db)?;
-            let dir = db
-                .parent()
-                .map(|d| d.join("pages"))
-                .unwrap_or_else(|| PathBuf::from("pages"));
-            score_page::show(&open()?, segment, &dir, out.as_deref(), !no_open).map(|_| ())
-        }
         Command::Ports => ports(),
         Command::Record {
             segment,
@@ -243,7 +218,7 @@ fn run(cli: Cli) -> Result<()> {
             let l = pipeline::load_segment(&st, segment)?;
             // Check the tempo before playing, not after.
             let target = pipeline::valid_tempo(opts.tempo.unwrap_or(l.row.target_bpm))?;
-            let cue = live::cue(&l, target, rec.count_in);
+            let cue = practice::cue::cue(&l, target, rec.count_in);
             let (raw, source) = if rec.keyboard {
                 (keyboard::record(&cue, rec)?, "keyboard")
             } else {
@@ -329,15 +304,15 @@ fn ports() -> Result<()> {
 
 #[cfg(not(feature = "live"))]
 fn ports() -> Result<()> {
-    anyhow::bail!("this build has no live MIDI support (built without the `live` feature); `--keyboard` still works")
+    anyhow::bail!("this build has no live MIDI support (built without the `live` feature)")
 }
 
 #[cfg(feature = "live")]
-fn record(cue: &live::Cue, args: &live::RecordArgs) -> Result<midi_io::RawTake> {
+fn record(cue: &practice::cue::Cue, args: &live::RecordArgs) -> Result<midi_io::RawTake> {
     live::record(cue, args)
 }
 
 #[cfg(not(feature = "live"))]
-fn record(_: &live::Cue, _: &live::RecordArgs) -> Result<midi_io::RawTake> {
+fn record(_: &practice::cue::Cue, _: &live::RecordArgs) -> Result<midi_io::RawTake> {
     anyhow::bail!("this build has no live MIDI support (built without the `live` feature); `--keyboard` still works")
 }

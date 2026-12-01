@@ -1,0 +1,320 @@
+// The score pane: Verovio engraves the whole piece with every bar numbered,
+// the segment's bars are shaded, and a take's results are drawn on the
+// notes. Clicking a note or a bar reports where, for labelling.
+
+import createVerovioModule from "verovio/wasm";
+import { VerovioToolkit } from "verovio/esm";
+import { engravedNotes, mapNotes, verovioQuery, type NoteMap } from "./notemap";
+import type { NoteEntry, SegmentView } from "./types";
+import type { ScoreSpot } from "./label";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+let toolkit: Promise<VerovioToolkit> | null = null;
+function getToolkit(): Promise<VerovioToolkit> {
+  toolkit ??= createVerovioModule().then((m) => new VerovioToolkit(m));
+  return toolkit;
+}
+
+export type NoteMarkStatus = "wrong" | "missed" | "unplayed";
+
+/** A written note coloured by a take's result. */
+export interface NoteMark {
+  noteId: number;
+  status: NoteMarkStatus;
+  title: string;
+}
+
+/** A finding that has no written note: drawn above the bar at its beat. */
+export interface Marker {
+  key: string;
+  kind: "extra" | "hesitation" | "stop" | "restart";
+  /** Index of the written measure. */
+  measure: number;
+  beat: number;
+  text: string;
+  title: string;
+}
+
+export class ScoreView {
+  private view: SegmentView | null = null;
+  private xml = "";
+  private map: NoteMap | null = null;
+  private notesById = new Map<number, NoteEntry>();
+  private width = 0;
+  private marks: NoteMark[] = [];
+  private markers: Marker[] = [];
+  private resizeTimer = 0;
+  /** Called with the bar (and beat, for a note) the player clicked. */
+  onSpot: ((spot: ScoreSpot) => void) | null = null;
+
+  constructor(private el: HTMLElement) {
+    new ResizeObserver(() => {
+      clearTimeout(this.resizeTimer);
+      this.resizeTimer = window.setTimeout(() => {
+        if (this.view && Math.abs(this.el.clientWidth - this.width) >= 24) void this.render();
+      }, 200);
+    }).observe(el);
+    el.addEventListener("click", (e) => this.click(e));
+  }
+
+  /** Whether clicks on the score place slips (changes the cursor). */
+  set picking(on: boolean) {
+    this.el.classList.toggle("picking", on);
+  }
+
+  private status(text: string) {
+    this.el.innerHTML = "";
+    const d = document.createElement("div");
+    d.className = "status";
+    d.textContent = text;
+    this.el.append(d);
+  }
+
+  async show(view: SegmentView): Promise<void> {
+    const newScore = view.xml !== this.xml;
+    this.view = view;
+    this.marks = [];
+    this.markers = [];
+    if (newScore) this.status("Engraving the score…");
+    try {
+      await this.render();
+    } catch (e) {
+      this.status(`Could not engrave the score: ${e}`);
+      return;
+    }
+    this.scrollToSegment();
+  }
+
+  private async render(): Promise<void> {
+    const view = this.view;
+    if (!view) return;
+    const tk = await getToolkit();
+    const width = Math.max(this.el.clientWidth, 320);
+    this.width = width;
+    const scale = width < 640 ? 30 : 38;
+    tk.setOptions({
+      scale,
+      pageWidth: Math.round((width * 100) / scale),
+      pageHeight: 60000,
+      adjustPageHeight: true,
+      breaks: "auto",
+      header: "none",
+      footer: "none",
+      mnumInterval: 1,
+      svgAdditionalAttribute: ["measure@n", "staff@n"],
+      pageMarginLeft: 40,
+      pageMarginRight: 40,
+      pageMarginTop: 60,
+      pageMarginBottom: 40,
+    });
+    const fresh = view.xml !== this.xml;
+    if (fresh) {
+      if (!tk.loadData(view.xml)) throw new Error("Verovio could not read this score");
+      this.xml = view.xml;
+    } else {
+      tk.redoLayout();
+    }
+    let svg = "";
+    for (let p = 1; p <= tk.getPageCount(); p++) svg += tk.renderToSVG(p);
+    this.el.innerHTML = svg;
+    if (fresh || !this.map) {
+      tk.renderToTimemap();
+      this.map = mapNotes(view.notes, engravedNotes(this.el, verovioQuery(tk)));
+      if (this.map.unmatchedNotes.length || this.map.unmatchedEngraved.length) {
+        console.warn("notes not found on the engraving", this.map.unmatchedNotes, this.map.unmatchedEngraved);
+      }
+    }
+    this.notesById = new Map(view.notes.map((n) => [n.id, n]));
+    this.shade();
+    this.drawMarks();
+  }
+
+  private measures(): SVGGElement[] {
+    return [...this.el.querySelectorAll<SVGGElement>("g.measure")];
+  }
+
+  private shade() {
+    const view = this.view!;
+    const ms = this.measures();
+    for (const b of view.bars) {
+      const m = ms[b.measure];
+      if (!m) continue;
+      const box = staffBox(m);
+      const pad = box.height * 0.12;
+      const r = document.createElementNS(SVG_NS, "rect");
+      r.setAttribute("x", String(box.x));
+      r.setAttribute("y", String(box.y - pad));
+      r.setAttribute("width", String(box.width));
+      r.setAttribute("height", String(box.height + 2 * pad));
+      r.setAttribute("class", "band");
+      m.insertBefore(r, m.firstChild);
+    }
+  }
+
+  private scrollToSegment() {
+    const first = this.view && this.measures()[this.view.bars[0]?.measure ?? -1];
+    first?.scrollIntoView({ block: "center" });
+  }
+
+  private noteEl(noteId: number): SVGGElement | null {
+    const id = this.map?.toSvg.get(noteId);
+    return id ? this.el.querySelector<SVGGElement>(`#${CSS.escape(id)}`) : null;
+  }
+
+  /** Show a take's results; an empty list clears them. */
+  setResults(marks: NoteMark[], markers: Marker[]) {
+    this.marks = marks;
+    this.markers = markers;
+    this.drawMarks();
+  }
+
+  private drawMarks() {
+    this.el.querySelectorAll(".mk").forEach((m) => m.remove());
+    this.el.querySelectorAll("g.note[class*='n-']").forEach((n) => {
+      n.classList.remove("n-wrong", "n-missed", "n-unplayed");
+    });
+    for (const mark of this.marks) {
+      const n = this.noteEl(mark.noteId);
+      if (!n) continue;
+      n.classList.add(`n-${mark.status}`);
+      const t = document.createElementNS(SVG_NS, "title");
+      t.setAttribute("class", "mk");
+      t.textContent = mark.title;
+      n.prepend(t);
+    }
+    const ms = this.measures();
+    for (const mk of this.markers) {
+      const m = ms[mk.measure];
+      if (!m) continue;
+      const box = m.getBBox();
+      const h = Math.max(box.height, 600);
+      const x = this.xForBeat(mk.measure, mk.beat, box);
+      const g = document.createElementNS(SVG_NS, "g");
+      g.setAttribute("class", `mk marker marker-${mk.kind}`);
+      g.dataset.key = mk.key;
+      const line = document.createElementNS(SVG_NS, "line");
+      line.setAttribute("x1", String(x));
+      line.setAttribute("x2", String(x));
+      line.setAttribute("y1", String(box.y - h * 0.06));
+      line.setAttribute("y2", String(box.y + box.height));
+      const text = document.createElementNS(SVG_NS, "text");
+      text.setAttribute("x", String(x));
+      text.setAttribute("y", String(box.y - h * 0.09));
+      text.setAttribute("font-size", String(Math.round(h * 0.1)));
+      text.textContent = mk.text;
+      const title = document.createElementNS(SVG_NS, "title");
+      title.textContent = mk.title;
+      g.append(title, line, text);
+      m.append(g);
+    }
+  }
+
+  /** Horizontal place of a beat in a bar, from the notes engraved there. */
+  private xForBeat(measure: number, beat: number, box: DOMRect): number {
+    const points: [number, number][] = [];
+    for (const n of this.view!.notes) {
+      if (n.measure !== measure) continue;
+      const el = this.noteEl(n.id);
+      const head = el?.querySelector<SVGGElement>(".notehead") ?? el;
+      if (!head) continue;
+      const b = head.getBBox();
+      points.push([n.beat, b.x + b.width / 2]);
+    }
+    const info = this.view!.score_bars[measure];
+    const beats = info ? (info.length_q * info.beat_type) / 4 : 4;
+    if (points.length === 0) return box.x + ((beat - 1) / beats) * box.width;
+    points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    // One x per beat: the leftmost head (chords and both hands).
+    const uniq: [number, number][] = [];
+    for (const p of points) {
+      const last = uniq[uniq.length - 1];
+      if (last && Math.abs(last[0] - p[0]) < 1e-6) last[1] = Math.min(last[1], p[1]);
+      else uniq.push([...p]);
+    }
+    uniq.push([beats + 1, box.x + box.width]);
+    if (beat <= uniq[0][0]) {
+      const [b0, x0] = uniq[0];
+      const [b1, x1] = uniq[1];
+      return x0 - ((b0 - beat) * (x1 - x0)) / Math.max(b1 - b0, 1e-6);
+    }
+    for (let i = 1; i < uniq.length; i++) {
+      const [b0, x0] = uniq[i - 1];
+      const [b1, x1] = uniq[i];
+      if (beat <= b1) return x0 + ((beat - b0) / (b1 - b0)) * (x1 - x0);
+    }
+    return box.x + box.width;
+  }
+
+  /** Bring a note or marker into view and make it blink. */
+  flash(target: { noteId?: number; markerKey?: string }) {
+    const el =
+      target.noteId !== undefined
+        ? this.noteEl(target.noteId)
+        : this.el.querySelector<SVGGElement>(`.marker[data-key="${CSS.escape(target.markerKey ?? "")}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.remove("flash");
+    // Restart the animation.
+    void (el as unknown as HTMLElement).getBoundingClientRect();
+    el.classList.add("flash");
+  }
+
+  private click(e: MouseEvent) {
+    if (!this.onSpot || !this.view) return;
+    const target = e.target as Element;
+    // Blank paper between the staff lines belongs to the bar around it.
+    const m =
+      target.closest("g.measure") ??
+      this.measures().find((g) => {
+        const r = g.getBoundingClientRect();
+        return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+      }) ??
+      null;
+    // A click on a note, or close enough to one in the same bar.
+    let note = target.closest("g.note");
+    if (!note && m) note = nearest(m.querySelectorAll("g.note"), e.clientX, e.clientY, 14);
+    const noteId = note ? this.map?.toNote.get(note.id) : undefined;
+    const n = noteId !== undefined ? this.notesById.get(noteId) : undefined;
+    if (n) {
+      this.onSpot({ bar: n.bar, beat: n.beat });
+      return;
+    }
+    if (!m) return;
+    const index = this.measures().indexOf(m as SVGGElement);
+    const info = this.view.score_bars[index];
+    if (info) this.onSpot({ bar: info.label });
+  }
+}
+
+/** The box of a bar's staff lines, leaving out what sticks out of them. */
+function staffBox(m: SVGGElement): DOMRect {
+  const lines = [...m.querySelectorAll<SVGGraphicsElement>("g.staff > path")];
+  if (!lines.length) return m.getBBox();
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const l of lines) {
+    const b = l.getBBox();
+    x0 = Math.min(x0, b.x);
+    y0 = Math.min(y0, b.y);
+    x1 = Math.max(x1, b.x + b.width);
+    y1 = Math.max(y1, b.y + b.height);
+  }
+  return new DOMRect(x0, y0, x1 - x0, y1 - y0);
+}
+
+/** The element whose box is nearest to a point, within `max` pixels. */
+function nearest(els: NodeListOf<Element>, x: number, y: number, max: number): Element | null {
+  let best: Element | null = null;
+  let dist = max;
+  els.forEach((el) => {
+    const r = el.getBoundingClientRect();
+    const dx = Math.max(r.left - x, 0, x - r.right);
+    const dy = Math.max(r.top - y, 0, y - r.bottom);
+    const d = Math.hypot(dx, dy);
+    if (d <= dist) {
+      dist = d;
+      best = el;
+    }
+  });
+  return best;
+}

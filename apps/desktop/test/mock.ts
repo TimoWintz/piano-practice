@@ -1,0 +1,126 @@
+// A stand-in for the Rust side in a plain browser (`npm run dev`), built
+// from real segment views and saved takes (test/fixtures.json, written by
+// `cargo test -p practice --test ui_fixtures -- --ignored`).
+//
+// Record plays the count-in at the segment's tempo, "receives" a few notes,
+// and saves the next fixture take recorded on that segment.
+
+import fixtures from "./fixtures.json";
+import type { Backend, TakeHandlers } from "../src/api";
+import type { Label, Library, Saved, SegmentView, TakeResult, TakeSummary } from "../src/types";
+
+interface FixtureTake {
+  segment: number;
+  saved: Saved;
+  result: TakeResult;
+}
+
+export function mockBackend(): Backend {
+  const segments = fixtures.segments as unknown as SegmentView[];
+  const pool = fixtures.takes as unknown as FixtureTake[];
+  const recorded: FixtureTake[] = [];
+  const labels = new Map<number, Label>();
+  let handlers: TakeHandlers | null = null;
+  let stop: (() => void) | null = null;
+  let added = new Set<string>(["Minuet in G major, BWV Anh. 114"]);
+
+  const summary = (t: FixtureTake): TakeSummary => ({ ...t.result.take, labelled: labels.has(t.saved.take_id) });
+
+  return {
+    async library(): Promise<Library> {
+      const titles = [...new Set(segments.map((s) => s.title))];
+      return {
+        db_path: "(browser preview: nothing is saved)",
+        pieces: [
+          ...titles.map((title) => ({
+            id: title.startsWith("Minuet") ? "bach-anh114" : null,
+            title,
+            composer: title.startsWith("Minuet") ? "J. S. Bach (attr.)" : null,
+            level: title.startsWith("Minuet") ? 2 : null,
+            licence: null,
+            added: added.has(title) || !title.startsWith("Minuet"),
+            segments: segments
+              .filter((s) => s.title === title)
+              .map((s) => {
+                const mine = recorded.filter((t) => t.segment === s.segment_id);
+                return {
+                  id: s.segment_id,
+                  name: s.name,
+                  spec: s.spec,
+                  target_bpm: s.target_bpm,
+                  takes: mine.length,
+                  last: mine.length ? mine[mine.length - 1].result.take.grade : null,
+                };
+              }),
+          })),
+          { id: "schumann-op68-1", title: "Melodie, op. 68 no. 1", composer: "Robert Schumann", level: 2, licence: null, added: false, segments: [] },
+        ],
+      };
+    },
+    async addPiece() {
+      added = new Set([...added]);
+    },
+    async segment(id) {
+      const s = segments.find((x) => x.segment_id === id);
+      if (!s) throw new Error(`no segment ${id}`);
+      return s;
+    },
+    async ports() {
+      return { inputs: ["Digital Piano MIDI 1"], outputs: ["Digital Piano MIDI 1", "Midi Through Port-0"] };
+    },
+    async startTake(req) {
+      const s = await this.segment(req.segment);
+      const take = pool.find((t) => t.segment === req.segment && !recorded.includes(t));
+      const beat = (s.cue.beat * s.target_bpm) / (req.tempo ?? s.target_bpm) * 1000;
+      const timers: number[] = [];
+      const at = (ms: number, f: () => void) => timers.push(window.setTimeout(f, ms));
+      const h = handlers!;
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        timers.forEach(clearTimeout);
+        if (!take) {
+          h.error("The browser preview has no more recorded takes for this segment.");
+          return;
+        }
+        recorded.push(take);
+        h.saved({ ...take.saved, cold_review: req.cold && take.saved.cold_review, cold_note: req.cold ? take.saved.cold_note : null });
+      };
+      stop = finish;
+      at(50, () => h.event({ event: "opened", input: "Digital Piano MIDI 1" }));
+      at(60, () => h.event({ event: "click_output", output: "Digital Piano MIDI 1" }));
+      const n = req.count_in === 0 ? 0 : s.cue.count_in_clicks;
+      for (let i = 0; i < n; i++) {
+        at(400 + i * beat, () => h.event({ event: "count", n: (i % s.cue.beats_per_bar) + 1, i, of: n }));
+      }
+      at(400 + n * beat, () => h.event({ event: n ? "play" : "ready" }));
+      for (let k = 1; k <= 12; k++) at(400 + n * beat + k * beat * 0.5, () => h.event({ event: "note", count: k }));
+      at(400 + n * beat + 12 * beat * 0.5 + 1500, finish);
+    },
+    async stopTake() {
+      stop?.();
+    },
+    async playKey(bytes) {
+      // The preview saves its recorded takes; the keys are only logged, for
+      // the end-to-end test.
+      ((window as unknown as { playedKeys?: number[][] }).playedKeys ??= []).push(bytes);
+    },
+    async takes(segment) {
+      return recorded.filter((t) => t.segment === segment).map(summary).reverse();
+    },
+    async takeResult(takeId) {
+      const t = recorded.find((x) => x.saved.take_id === takeId);
+      if (!t) throw new Error(`no take ${takeId}`);
+      return { ...t.result, take: summary(t), label: labels.get(takeId) ?? null };
+    },
+    async saveLabel(takeId, rating, events) {
+      const held = labels.size % 4 === 3;
+      labels.set(takeId, { rating, events, held_out: held });
+      return held;
+    },
+    async onTake(h) {
+      handlers = h;
+    },
+  };
+}

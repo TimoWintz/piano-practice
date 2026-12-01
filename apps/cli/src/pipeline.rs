@@ -1,83 +1,15 @@
-//! The shared pipeline behind the commands: live capture, file takes and
-//! replay all go through [`evaluate_take`].
+//! The commands behind the CLI. The shared pipeline (evaluation, saving,
+//! replay) lives in the `practice` crate; this module prints.
 
-use crate::report::{self, ReportContext};
+pub use practice::pipeline::*;
+
 use crate::TakeOpts;
-use anyhow::{anyhow, bail, Context, Result};
-use eval::{Evaluation, Finding, Metrics, Outcome, Passage, Thresholds};
+use anyhow::{anyhow, bail, Result};
 use midi_io::RawTake;
-use score::{load_file, parse_musicxml, Score, Segment};
-use std::collections::BTreeSet;
+use practice::report::{self, ReportContext};
+use score::{load_file, Score, Segment};
 use std::path::Path;
-use store::{EvaluationRecord, NewSegment, NewTake, Store};
-
-pub const DEFAULT_BPM: f64 = 80.0;
-
-pub fn now() -> String {
-    chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
-}
-
-/// The practice day; like Anki, it rolls over at 4 a.m.
-pub fn practice_day() -> String {
-    (chrono::Local::now() - chrono::Duration::hours(4))
-        .date_naive()
-        .to_string()
-}
-
-/// A target tempo must be a positive number of quarter notes per minute.
-pub fn valid_tempo(bpm: f64) -> Result<f64> {
-    if bpm.is_finite() && bpm > 0.0 {
-        Ok(bpm)
-    } else {
-        bail!("tempo must be a positive number of quarter notes per minute, not {bpm}")
-    }
-}
-
-pub fn load_thresholds(path: Option<&Path>) -> Result<Thresholds> {
-    match path {
-        None => Ok(Thresholds::default()),
-        Some(p) => {
-            let text =
-                std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?;
-            serde_json::from_str(&text)
-                .with_context(|| format!("parsing thresholds {}", p.display()))
-        }
-    }
-}
-
-/// A MusicXML path (imported on the way) or a stored revision prefix.
-pub fn resolve_score(st: &Store, arg: &str) -> Result<Score> {
-    let p = Path::new(arg);
-    if p.exists() {
-        let (score, xml) = load_file(p)?;
-        let name = p.file_name().map(|n| n.to_string_lossy().to_string());
-        st.put_score(&score.revision, &score.title, name.as_deref(), &xml, &now())?;
-        return Ok(score);
-    }
-    let found = st.find_scores(arg)?;
-    match found.len() {
-        0 => bail!("{arg:?} is neither a file nor a stored score revision"),
-        1 => stored_score(st, &found[0].0),
-        _ => bail!(
-            "revision prefix {arg:?} is ambiguous: {}",
-            found
-                .iter()
-                .map(|(r, t)| format!("{} ({t})", &r[..12]))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
-}
-
-/// Re-read a score from the copy kept in the log.
-pub fn stored_score(st: &Store, revision: &str) -> Result<Score> {
-    let xml = st.score_xml(revision)?;
-    let score = parse_musicxml(&xml)?;
-    if score.revision != revision {
-        bail!("stored score {revision} does not hash to its revision");
-    }
-    Ok(score)
-}
+use store::{NewSegment, Store};
 
 pub fn import(st: &Store, file: &Path) -> Result<()> {
     let (score, xml) = load_file(file)?;
@@ -236,113 +168,6 @@ pub fn segment_list(st: &Store) -> Result<()> {
     Ok(())
 }
 
-pub fn to_record(
-    e: &Evaluation,
-    cold_review: bool,
-    replaces: Option<i64>,
-) -> Result<EvaluationRecord> {
-    let (rating, reasons, ungraded) = match &e.outcome {
-        Outcome::Graded { rating, reasons } => (
-            Some(rating.to_string().to_lowercase()),
-            reasons.clone(),
-            None,
-        ),
-        Outcome::Ungraded { reason } => (None, vec![], Some(reason.clone())),
-    };
-    Ok(EvaluationRecord {
-        replaces,
-        created_at: now(),
-        evaluator_version: e.evaluator_version.clone(),
-        thresholds: serde_json::to_string(&e.thresholds)?,
-        alignment: serde_json::to_string(&e.alignment)?,
-        findings: serde_json::to_string(&e.findings)?,
-        metrics: serde_json::to_string(&e.metrics)?,
-        passages: serde_json::to_string(&e.passages)?,
-        rating,
-        rating_reasons: serde_json::to_string(&reasons)?,
-        ungraded_reason: ungraded,
-        cold_review,
-        indirect_credit: "[]".into(),
-    })
-}
-
-pub fn from_record(r: &EvaluationRecord) -> Result<Evaluation> {
-    let outcome = match (&r.rating, &r.ungraded_reason) {
-        (Some(rating), _) => Outcome::Graded {
-            rating: rating.parse().map_err(|e: String| anyhow!(e))?,
-            reasons: serde_json::from_str(&r.rating_reasons)?,
-        },
-        (None, Some(reason)) => Outcome::Ungraded {
-            reason: reason.clone(),
-        },
-        (None, None) => bail!("evaluation has neither a rating nor a reason it is ungraded"),
-    };
-    Ok(Evaluation {
-        evaluator_version: r.evaluator_version.clone(),
-        thresholds: serde_json::from_str(&r.thresholds)?,
-        alignment: serde_json::from_str(&r.alignment)?,
-        findings: serde_json::from_str::<Vec<Finding>>(&r.findings)?,
-        metrics: serde_json::from_str::<Metrics>(&r.metrics)?,
-        passages: serde_json::from_str::<Vec<Passage>>(&r.passages)?,
-        outcome,
-    })
-}
-
-/// Everything needed to evaluate takes of a stored segment.
-pub struct Loaded {
-    pub score: Score,
-    pub segment: Segment,
-    pub row: store::SegmentRow,
-}
-
-pub fn load_segment(st: &Store, id: i64) -> Result<Loaded> {
-    let row = st.segment(id)?;
-    let score = stored_score(st, &row.score_revision)?;
-    if row.unfolded_end >= score.unfolded.len() {
-        bail!("segment {id} lies outside its score");
-    }
-    let segment = Segment {
-        spec: row.spec.clone(),
-        start: row.unfolded_start,
-        end: row.unfolded_end,
-    };
-    Ok(Loaded {
-        score,
-        segment,
-        row,
-    })
-}
-
-pub fn evaluate_take(l: &Loaded, raw: &RawTake, target_bpm: f64, th: &Thresholds) -> Evaluation {
-    let expected = l.segment.expected_notes(&l.score);
-    eval::evaluate(&expected, raw, target_bpm, th)
-}
-
-/// Whether a take is the first contact with its material today.
-fn first_contact_today(
-    st: &Store,
-    score_revision: &str,
-    day: &str,
-    before_take: i64,
-    passages: &[Passage],
-) -> Result<bool> {
-    let mine: BTreeSet<usize> = passages
-        .iter()
-        .flat_map(|p| p.written_measures.iter().copied())
-        .collect();
-    for (_, json) in st.earlier_passages(score_revision, day, before_take)? {
-        let earlier: Vec<Passage> = serde_json::from_str(&json)?;
-        if earlier
-            .iter()
-            .flat_map(|p| p.written_measures.iter())
-            .any(|m| mine.contains(m))
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 pub fn save_and_report(
     st: &mut Store,
     segment_id: i64,
@@ -351,68 +176,38 @@ pub fn save_and_report(
     guidance: &str,
     opts: &TakeOpts,
 ) -> Result<()> {
-    let l = load_segment(st, segment_id)?;
-    let target = valid_tempo(opts.tempo.unwrap_or(l.row.target_bpm))?;
-    let th = load_thresholds(opts.thresholds.as_deref())?;
-    let e = evaluate_take(&l, &raw, target, &th);
-    let day = practice_day();
-    let recorded_at = now();
-    // Every take already in the log was recorded before this one.
-    let first_contact =
-        first_contact_today(st, &l.row.score_revision, &day, i64::MAX, &e.passages)?;
-    // A cold review is unguided, graded, and the first contact of the day.
-    let cold_review =
-        opts.cold && guidance == "none" && e.outcome.rating().is_some() && first_contact;
-    let (take_id, eval_id) = st.insert_take_with_evaluation(
-        &NewTake {
-            segment: &l.row,
-            recorded_at: &recorded_at,
-            practice_day: &day,
-            mode: if opts.cold { "cold" } else { "practice" },
-            guidance,
-            target_bpm: target,
-            source,
+    let saved = save_take(
+        st,
+        segment_id,
+        raw,
+        &TakeSettings {
+            cold: opts.cold,
+            tempo: opts.tempo,
+            thresholds: load_thresholds(opts.thresholds.as_deref())?,
+            guidance: guidance.to_string(),
+            source: source.to_string(),
         },
-        &raw,
-        &to_record(&e, cold_review, None)?,
     )?;
+    let e = &saved.evaluation;
     if opts.label {
-        crate::validate::ask_label(st, take_id, &e)?;
+        crate::validate::ask_label(st, saved.take_id, e)?;
     }
     if opts.json {
         println!(
             "{}",
             serde_json::to_string_pretty(
-                &serde_json::json!({ "take": take_id, "evaluation": eval_id, "cold_review": cold_review, "result": e })
+                &serde_json::json!({ "take": saved.take_id, "evaluation": saved.eval_id, "cold_review": saved.cold_review, "result": e })
             )?
         );
         return Ok(());
     }
+    let l = load_segment(st, segment_id)?;
     let ctx = ReportContext {
         title: l.score.title.clone(),
-        segment: format!(
-            "segment {} \"{}\", {}",
-            l.row.id,
-            l.row.name,
-            l.segment.describe(&l.score)
-        ),
-        take: Some(format!(
-            "Take {take_id} · {day} · {}{}",
-            if opts.cold {
-                "cold attempt"
-            } else {
-                "practice"
-            },
-            match (opts.cold, cold_review, e.outcome.rating().is_some()) {
-                (false, _, _) => "",
-                (true, true, _) => " (counts as today's cold review)",
-                (true, false, false) => " (not a cold review: the take is ungraded)",
-                _ if guidance != "none" => " (not a cold review: played with a metronome)",
-                (true, false, true) => " (not a cold review: these bars were already played today)",
-            }
-        )),
+        segment: l.label(),
+        take: Some(saved.headline()),
     };
-    print!("{}", report::render(&ctx, &e));
+    print!("{}", report::render(&ctx, e));
     Ok(())
 }
 
@@ -445,74 +240,6 @@ pub fn check(
         print!("{}", report::render(&ctx, &e));
     }
     Ok(())
-}
-
-/// Fields of two stored evaluations that a replay must reproduce.
-pub fn differences(a: &EvaluationRecord, b: &EvaluationRecord) -> Vec<&'static str> {
-    let mut d = Vec::new();
-    if a.evaluator_version != b.evaluator_version {
-        d.push("evaluator version");
-    }
-    if a.alignment != b.alignment {
-        d.push("alignment");
-    }
-    if a.findings != b.findings {
-        d.push("findings");
-    }
-    if a.metrics != b.metrics {
-        d.push("metrics");
-    }
-    if a.passages != b.passages {
-        d.push("passages");
-    }
-    if a.rating != b.rating
-        || a.rating_reasons != b.rating_reasons
-        || a.ungraded_reason != b.ungraded_reason
-    {
-        d.push("grade");
-    }
-    d
-}
-
-/// Re-evaluate a stored take with its original inputs. Returns whether the
-/// result matches the latest stored evaluation.
-/// A stored take re-evaluated with its original inputs.
-pub struct Reproduced {
-    pub row: store::TakeRow,
-    pub loaded: Loaded,
-    pub stored: store::EvaluationRow,
-    pub evaluation: Evaluation,
-    pub record: EvaluationRecord,
-    /// Fields that differ from the latest stored evaluation.
-    pub diff: Vec<&'static str>,
-}
-
-pub fn reproduce(st: &Store, take_id: i64) -> Result<Reproduced> {
-    let (row, raw) = st.take(take_id)?;
-    let stored = st
-        .evaluations(take_id)?
-        .pop()
-        .ok_or_else(|| anyhow!("take {take_id} has no evaluation"))?;
-    let loaded = load_segment(st, row.segment_id)?;
-    if loaded.row.revision != row.segment_revision {
-        bail!(
-            "take {take_id} was recorded against segment revision {}, not {}",
-            row.segment_revision,
-            loaded.row.revision
-        );
-    }
-    let th: Thresholds = serde_json::from_str(&stored.record.thresholds)?;
-    let evaluation = evaluate_take(&loaded, &raw, row.target_bpm, &th);
-    let record = to_record(&evaluation, stored.record.cold_review, Some(stored.id))?;
-    let diff = differences(&stored.record, &record);
-    Ok(Reproduced {
-        row,
-        loaded,
-        stored,
-        evaluation,
-        record,
-        diff,
-    })
 }
 
 pub fn replay(st: &Store, take_id: i64, append: bool, json: bool) -> Result<bool> {
@@ -553,12 +280,7 @@ pub fn replay(st: &Store, take_id: i64, append: bool, json: bool) -> Result<bool
     if !json {
         let ctx = ReportContext {
             title: l.score.title.clone(),
-            segment: format!(
-                "segment {} \"{}\", {}",
-                l.row.id,
-                l.row.name,
-                l.segment.describe(&l.score)
-            ),
+            segment: l.label(),
             take: Some(format!(
                 "Take {take_id} · {} · {} (replayed)",
                 row.practice_day, row.mode
@@ -583,12 +305,7 @@ pub fn show(st: &Store, take_id: i64, json: bool) -> Result<()> {
     let l = load_segment(st, row.segment_id)?;
     let ctx = ReportContext {
         title: l.score.title.clone(),
-        segment: format!(
-            "segment {} \"{}\", {}",
-            l.row.id,
-            l.row.name,
-            l.segment.describe(&l.score)
-        ),
+        segment: l.label(),
         take: Some(format!(
             "Take {take_id} · {} · {}{} · evaluation {}",
             row.practice_day,

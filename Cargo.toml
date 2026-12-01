@@ -1,6 +1,24 @@
 [workspace]
 resolver = "2"
-members = ["crates/score", "crates/midi_io", "crates/eval", "crates/store", "apps/cli"]
+members = [
+    "crates/score",
+    "crates/midi_io",
+    "crates/eval",
+    "crates/store",
+    "crates/practice",
+    "apps/cli",
+    "apps/desktop/src-tauri",
+]
+# The desktop app needs WebKitGTK headers on Linux; build it with
+# `cargo build -p piano-desktop` or `npm run tauri build` in apps/desktop.
+default-members = [
+    "crates/score",
+    "crates/midi_io",
+    "crates/eval",
+    "crates/store",
+    "crates/practice",
+    "apps/cli",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +30,7 @@ score = { path = "crates/score" }
 midi_io = { path = "crates/midi_io", default-features = false }
 eval = { path = "crates/eval" }
 store = { path = "crates/store" }
+practice = { path = "crates/practice" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
