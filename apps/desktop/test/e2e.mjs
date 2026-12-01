@@ -24,6 +24,15 @@ const check = (ok, what) => {
 };
 const shot = async (name) => shots && (await page.screenshot({ path: `${shots}/${name}.png` }));
 
+// Log every sound the window starts: [time, frequency].
+await page.addInitScript(() => {
+  window.sounds = [];
+  const start = OscillatorNode.prototype.start;
+  OscillatorNode.prototype.start = function (...args) {
+    window.sounds.push([performance.now(), this.frequency.value]);
+    return start.apply(this, args);
+  };
+});
 await page.goto(url);
 await page.getByRole("button", { name: /Bars 5–8/ }).click();
 await page.waitForSelector("#score g.measure");
@@ -87,15 +96,23 @@ await page.getByRole("button", { name: /Bars 5–8/ }).click();
 await page.getByText("Piano and clicks").click();
 await page.getByLabel("Computer keyboard instead of the piano").check();
 check(await page.getByText("You will play on the computer keyboard").isVisible(), "the keyboard setting is visible before recording");
+await page.evaluate(() => (window.sounds = []));
 await page.getByRole("button", { name: "Record" }).click();
 await page.waitForSelector(".card.keys");
+await page.waitForSelector(".count .play");
+const clicks = await page.evaluate(() => window.sounds.map((x) => x[1]));
+check(clicks.length >= 4 && clicks.every((f) => f === 2000 || f === 1500), `the count-in clicks sound in the window (${clicks})`);
 const before = await page.locator(".card.keys .label").textContent();
+const pressed = await page.evaluate(() => performance.now());
 await page.keyboard.down("z");
 await page.keyboard.up("z");
+const note = await page.evaluate(() => window.sounds[window.sounds.length - 1]);
+check(note[0] >= pressed, "a key starts a sound in the window");
 await page.keyboard.press("ArrowRight");
 check((await page.locator(".card.keys .label").textContent()) !== before, `the arrows move the keys (${before})`);
 await shot("6-keyboard");
 const played = await page.evaluate(() => window.playedKeys);
+check(Math.abs(note[1] - 440 * 2 ** ((played[0][1] - 69) / 12)) < 0.01, `the sound is the note played (${note[1].toFixed(1)} Hz)`);
 check(played.length === 2 && played[0][0] === 0x90 && played[1][0] === 0x80 && played[0][1] === played[1][1], `a key sends a note on and off (${JSON.stringify(played)})`);
 // The preview has no take left for these bars, so stopping ends in an error.
 await page.getByRole("button", { name: "Stop" }).click();

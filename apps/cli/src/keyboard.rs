@@ -328,6 +328,7 @@ pub fn record(cue: &Cue, args: &RecordArgs) -> Result<RawTake> {
                 &cue,
                 &settings,
                 &device,
+                true,
                 rx,
                 stop,
                 Arc::new(print) as Sink,

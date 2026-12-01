@@ -338,13 +338,16 @@ pub type Keys = mpsc::Receiver<(Instant, Vec<u8>)>;
 
 /// Record a take from a virtual piano instead of a MIDI input, to try the
 /// loop without a piano. Same count-in, stop flag, silence timeout and time
-/// limit as [`record`]. The played notes and the clicks go to a MIDI output
-/// when there is one (`click_port`, else the only one), so they are heard.
+/// limit as [`record`]. The played notes and the clicks go to the MIDI
+/// output `click_port` names, so they are heard. Without one, `pick_output`
+/// takes the only MIDI output there is; a caller that plays the notes itself
+/// (the desktop window) passes false, and then no output is used.
 /// The take ends early if the sender is dropped.
 pub fn record_virtual(
     cue: &Cue,
     args: &CaptureSettings,
     device: &str,
+    pick_output: bool,
     keys: Keys,
     stop: Arc<AtomicBool>,
     sink: Sink,
@@ -353,12 +356,17 @@ pub fn record_virtual(
     sink(CaptureEvent::Opened {
         input: device.into(),
     });
-    let out = Arc::new(Mutex::new(open_told(
-        args.click_port.as_deref(),
-        None,
-        "no MIDI output picked, so nothing is heard",
-        &sink,
-    )));
+    let out = if args.click_port.is_some() || pick_output {
+        open_told(
+            args.click_port.as_deref(),
+            None,
+            "no MIDI output picked, so nothing is heard",
+            &sink,
+        )
+    } else {
+        None
+    };
+    let out = Arc::new(Mutex::new(out));
     let done = Arc::new(AtomicBool::new(false));
     let clicker = {
         let (cue, args) = (cue.clone(), args.clone());
@@ -466,7 +474,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let t = std::thread::spawn({
             let stop = stop.clone();
-            move || record_virtual(&cue, &args, "keys", rx, stop, sink)
+            move || record_virtual(&cue, &args, "keys", false, rx, stop, sink)
         });
         let wait_for = |e: CaptureEvent| {
             let until = Instant::now() + Duration::from_secs(10);
@@ -499,6 +507,11 @@ mod tests {
             }
         );
         assert!(events.contains(&CaptureEvent::Note { count: 1 }));
+        // Without pick_output nor click_port, no MIDI output is looked for.
+        assert!(!events.iter().any(|e| matches!(
+            e,
+            CaptureEvent::ClickOutput { .. } | CaptureEvent::NoClickOutput { .. }
+        )));
     }
 
     #[test]

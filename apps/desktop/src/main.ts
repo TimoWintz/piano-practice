@@ -7,6 +7,7 @@ import { backend, type Backend } from "./api";
 import { ScoreView } from "./score";
 import { RATINGS, SLIP_KINDS, addSlip, describeSlip, hasRepeats, slipAt, type ScoreSpot } from "./label";
 import { VirtualPiano, diagram, keyLabels, keyOffset } from "./keys";
+import { Synth } from "./synth";
 import { findingHand, findingTarget, findingText, fmtPosition, resultsOnScore, summaryLine, timingLines } from "./report";
 import type {
   CaptureEvent,
@@ -106,14 +107,21 @@ const state = {
   /** The virtual piano of a take played on the computer keyboard. */
   piano: null as VirtualPiano | null,
   keyLabel: ((c: string) => c) as (code: string) => string,
+  /** The window sounds the keys and clicks itself (no MIDI output chosen). */
+  builtInSound: false,
 };
 
 let score: ScoreView;
+const synth = new Synth();
 let ticker = 0;
 
 function setPhase(p: Phase) {
   state.phase = p;
-  if (p.kind !== "starting" && p.kind !== "recording") state.piano = null;
+  if (p.kind !== "starting" && p.kind !== "recording") {
+    state.piano = null;
+    state.builtInSound = false;
+    synth.allOff();
+  }
   score.picking = p.kind === "label";
   clearInterval(ticker);
   if (p.kind === "recording") ticker = window.setInterval(renderPanel, 250);
@@ -381,7 +389,7 @@ function settingsDetails(set: (p: Partial<Settings>) => void): HTMLElement {
   if (state.portsError) d.append(h("p", { class: "notice" }, state.portsError));
   const inputs: [string, string][] = [["", ports?.inputs.length === 1 ? ports.inputs[0] : "The only input"]];
   for (const n of ports?.inputs ?? []) inputs.push([n, n]);
-  const outputs: [string, string][] = [["", "Named like the input"]];
+  const outputs: [string, string][] = [["", s.keyboard ? "This window (no MIDI)" : "Named like the input"]];
   for (const n of ports?.outputs ?? []) outputs.push([n, n]);
   d.open = !!state.portsError || (ports !== null && ports.inputs.length > 1 && !s.port);
   d.append(
@@ -389,7 +397,7 @@ function settingsDetails(set: (p: Partial<Settings>) => void): HTMLElement {
       "label",
       { class: "toggle" },
       h("input", { type: "checkbox", checked: s.keyboard, onchange: (e: Event) => set({ keyboard: (e.target as HTMLInputElement).checked }) }),
-      h("span", {}, "Computer keyboard instead of the piano", h("small", {}, "To try things out without MIDI. The keys are shown while recording; the notes are heard on the click output.")),
+      h("span", {}, "Computer keyboard instead of the piano", h("small", {}, "To try things out without MIDI. The keys are shown while recording. Notes and clicks sound in this window, or on the MIDI output chosen under Clicks to.")),
     ),
     h("label", { class: "field" }, h("span", {}, "MIDI input"), select(inputs, s.port ?? "", (v) => set({ port: v || null }))),
     h(
@@ -481,7 +489,12 @@ async function startTake() {
   const s = state.settings;
   score.setResults([], []);
   setPhase({ kind: "starting" });
-  if (s.keyboard) state.piano = new VirtualPiano(v.cue.range);
+  if (s.keyboard) {
+    state.piano = new VirtualPiano(v.cue.range);
+    state.builtInSound = !s.clickPort;
+    // Record (a click or Space) is the gesture that lets audio start.
+    if (state.builtInSound) synth.start();
+  }
   try {
     await state.api.startTake({
       segment: v.segment_id,
@@ -508,6 +521,11 @@ function onCaptureEvent(e: CaptureEvent) {
     setPhase(p);
   }
   if (p.kind !== "recording") return;
+  if (state.builtInSound && state.settings.click !== "off") {
+    if (e.event === "count" || e.event === "tick") synth.click(e.n === 1);
+    // The beat after the count-in: a bar's first beat if the count filled whole bars.
+    else if (e.event === "play") synth.click((p.count?.of ?? 0) % state.view!.cue.beats_per_bar === 0);
+  }
   switch (e.event) {
     case "count":
       p.count = { n: e.n, i: e.i, of: e.of };
@@ -757,12 +775,17 @@ function onPianoKey(e: KeyboardEvent, down: boolean): boolean {
   if (keyOffset(e.code) === null) return false;
   e.preventDefault();
   const msg = down ? (e.repeat ? null : piano.down(e.code)) : piano.up(e.code);
-  if (msg) void state.api.playKey(msg);
+  if (msg) playKey(msg);
   return true;
 }
 
+function playKey(msg: number[]) {
+  if (state.builtInSound) synth.midi(msg);
+  void state.api.playKey(msg);
+}
+
 function releaseKeys() {
-  for (const m of state.piano?.releaseAll() ?? []) void state.api.playKey(m);
+  for (const m of state.piano?.releaseAll() ?? []) playKey(m);
 }
 
 function onKey(e: KeyboardEvent) {

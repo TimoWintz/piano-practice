@@ -60,9 +60,11 @@ shaded and the first notes named. Then:
 notes, by their place on the keyboard whatever its layout: the bottom
 letter row is the white keys from C (Z/W, X, C…) with the row above as
 black keys, and the top letter row continues an octave higher with the
-number row as black keys. ←/→ move the keys by an octave. The notes are
-heard on the click output, if there is one. Such takes are saved with
-source `keyboard`.
+number row as black keys. ←/→ move the keys by an octave. The notes and
+the count-in clicks sound in the window itself, without the delay of a
+MIDI software synth; choose an output under *Clicks to* to hear them on a
+MIDI device (such as the piano) instead. Such takes are saved with source
+`keyboard`.
 
 The app uses the same event log as the CLI (`PIANO_DB` overrides it), so
 segments defined with `piano segment add` appear in the app.

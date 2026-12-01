@@ -305,6 +305,9 @@ fn record_and_save(
                 cue,
                 &req.capture,
                 "computer keyboard",
+                // The window plays the notes and clicks itself unless a
+                // MIDI output is chosen.
+                false,
                 keys,
                 stop,
                 sink,
