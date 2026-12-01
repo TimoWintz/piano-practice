@@ -65,7 +65,7 @@ body {
   height: 100%;
   background: var(--bg);
   color: var(--ink);
-  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 15px/1.45 "Nunito Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 button,
@@ -152,7 +152,7 @@ input[type="radio"] {
 }
 
 .piece-title {
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.25;
 }
 
@@ -182,7 +182,7 @@ input[type="radio"] {
 
 .segment.selected {
   background: var(--band);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .seg-meta {
@@ -225,7 +225,7 @@ input[type="radio"] {
 
 .seg-line {
   color: var(--accent);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .key {
@@ -295,7 +295,7 @@ input[type="radio"] {
 #score .marker text {
   text-anchor: middle;
   font-family: system-ui, sans-serif;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 #score .marker-extra line {
@@ -376,7 +376,7 @@ input[type="radio"] {
 }
 
 .first-notes {
-  font-weight: 600;
+  font-weight: 700;
   font-size: 1.1rem;
 }
 
@@ -454,7 +454,7 @@ button:disabled {
   padding: 8px 14px;
   background: var(--accent);
   color: var(--accent-ink);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .record,
@@ -468,7 +468,7 @@ button:disabled {
   border: 0;
   border-radius: 10px;
   font-size: 1.1rem;
-  font-weight: 700;
+  font-weight: 800;
 }
 
 .record {
@@ -590,7 +590,7 @@ button:disabled {
   padding: 0 7px;
   border-radius: 999px;
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 700;
   color: #fff;
   background: var(--muted);
 }
@@ -631,7 +631,7 @@ button:disabled {
 
 .verdict-grade {
   font-size: 1.6rem;
-  font-weight: 800;
+  font-weight: 900;
   line-height: 1.1;
 }
 
@@ -641,7 +641,7 @@ button:disabled {
 
 .big-status {
   font-size: 1.4rem;
-  font-weight: 700;
+  font-weight: 800;
   text-align: center;
   padding: 40px 0;
 }
@@ -657,7 +657,7 @@ button:disabled {
 
 .count .beat {
   font-size: 3rem;
-  font-weight: 800;
+  font-weight: 900;
   color: var(--line);
   width: 1.2em;
   text-align: center;
@@ -674,13 +674,13 @@ button:disabled {
 
 .count .play {
   font-size: 3rem;
-  font-weight: 800;
+  font-weight: 900;
   color: var(--rec);
 }
 
 .count .wait {
   font-size: 1.6rem;
-  font-weight: 700;
+  font-weight: 800;
   color: var(--muted);
 }
 
@@ -897,7 +897,7 @@ button:disabled {
 }
 
 .pkey .letter {
-  font-weight: 600;
+  font-weight: 700;
   padding-bottom: 2px;
 }
 
