@@ -17,6 +17,7 @@
   --reach-white: #dcf0f2;
   --reach-black: #1f5f69;
   --rec: #c62828;
+  --now: rgba(198, 40, 40, 0.16);
   --again: #b3261e;
   --hard: #b26a00;
   --good: #2e7d32;
@@ -46,6 +47,7 @@
     --reach-white: #c9e9ed;
     --reach-black: #2b7e8a;
     --rec: #ef5350;
+    --now: rgba(239, 83, 80, 0.24);
     --again: #ef5350;
     --hard: #ffb74d;
     --good: #66bb6a;
@@ -323,6 +325,17 @@ input[type="radio"] {
 
 #score .band {
   fill: var(--band);
+}
+
+#score .now-bar {
+  fill: var(--now);
+  animation: now-in 0.15s ease-out;
+}
+
+@keyframes now-in {
+  from {
+    opacity: 0;
+  }
 }
 
 #score.picking g.measure,
@@ -750,6 +763,50 @@ button:disabled {
   font-size: 3rem;
   font-weight: 900;
   color: var(--rec);
+}
+
+.bar-now {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.bar-label {
+  font-size: 2.6rem;
+  font-weight: 900;
+  line-height: 1;
+  color: var(--rec);
+}
+
+.bar-of {
+  font-size: 0.9rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-track {
+  display: flex;
+  align-self: stretch;
+  justify-content: center;
+  gap: 3px;
+  margin-top: 4px;
+}
+
+.bar-track span {
+  flex: 0 1 18px;
+  min-width: 2px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.bar-track span.past {
+  background: var(--muted);
+}
+
+.bar-track span.now {
+  background: var(--rec);
 }
 
 .count .wait {

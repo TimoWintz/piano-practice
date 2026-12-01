@@ -44,8 +44,16 @@ await shot("1-ready");
 await page.keyboard.press("Space");
 await page.waitForSelector(".count .beat.now");
 await shot("2-count-in");
-await page.waitForSelector(".count .play");
+// The bar being played is marked on the score and named in the panel.
+const nowBar = () => page.locator("#score .now-bar").evaluate((r) => r.closest("g.measure").getAttribute("data-n"));
+await page.waitForSelector("#score .now-bar");
+check((await nowBar()) === "5" && (await page.locator(".bar-label").textContent()) === "Bar 5", "bar 5 is marked when the segment starts");
+await shot("2b-bar-5");
+await page.waitForFunction(() => document.querySelector(".bar-label")?.textContent === "Bar 6");
+check((await nowBar()) === "6" && (await page.locator("#score .now-bar").count()) === 1, "the mark moves on to bar 6");
+// Nobody presses Stop: the take ends after bar 8.
 await page.waitForSelector("text=How did that go?", { timeout: 15000 });
+check(!(await page.locator("#score .now-bar").count()), "the mark is gone once the take ends");
 check(!(await page.locator("#score g.note.n-wrong").count()), "no results are shown before the label");
 
 // Label: Hard, a wrong note clicked on bar 6, a hesitation on bar 8.
@@ -84,6 +92,9 @@ await page.getByRole("button", { name: "Whole piece" }).last().click();
 await page.waitForSelector("#score .band");
 await page.getByLabel("Cold attempt").uncheck();
 await page.getByRole("button", { name: "Record" }).click();
+// The whole piece would take a minute: stop it once it is under way.
+await page.waitForSelector(".bar-now");
+await page.getByRole("button", { name: "Stop" }).click();
 await page.waitForSelector("text=How did that go?", { timeout: 15000 });
 await page.getByRole("button", { name: "Skip" }).click();
 await page.waitForSelector(".verdict");
@@ -123,7 +134,7 @@ check((await page.evaluate(() => window.playedKeys ?? [])).length === 0, "nothin
 check(await page.getByText("You will play on the computer keyboard").isVisible(), "the keyboard setting is visible before recording");
 await page.evaluate(() => (window.sounds = []));
 await page.getByRole("button", { name: "Record" }).click();
-await page.waitForSelector(".count .play");
+await page.waitForSelector(".bar-now");
 const clicks = await page.evaluate(() => window.sounds.map((x) => x[1]));
 check(clicks.length >= 4 && clicks.every((f) => f === 2000 || f === 1500), `the count-in clicks sound in the window (${clicks})`);
 check((await page.locator("#keyboard-range").textContent()).includes("recording"), "the piano says it is recording");

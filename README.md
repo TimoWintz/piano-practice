@@ -60,8 +60,10 @@ and does not expect it (see *Hand and tempo variants* in
 [docs/DESIGN.md](docs/DESIGN.md)). Then:
 
 1. **Record** (or Space) counts in one bar, on screen and with clicks sent
-   to the piano, and records until you press Stop (or Space) or stop
-   playing for 4 s. *Cold attempt*, the tempo, the count-in, the MIDI ports,
+   to the piano, and records while you play. The bar you should be at, by
+   the tempo, is marked on the score and named in the panel. The take ends
+   by itself one beat after the segment's last bar, or sooner when you press
+   Stop (or Space) or stop playing for 4 s. *Cold attempt*, the tempo, the count-in, the MIDI ports,
    the click sound and a metronome are set in the panel.
 2. **How did that go?** Before seeing anything, choose your grade, then add
    the slips you noticed: pick what happened and click the note (or the bar)
@@ -123,7 +125,7 @@ piano import piece.musicxml              # also .mxl; prints bars, tempo, unsupp
 piano bars piece.musicxml                # unfolded bar order with repeat passes
 piano segment add piece.musicxml 5-8 --name "B section" --tempo 92
 piano ports                              # list MIDI inputs and outputs
-piano record 1 --cold                    # count-in, play, then press Enter (or stop for 4 s)
+piano record 1 --cold                    # count-in, play; ends after the last bar (or Enter)
 piano grade 1 take.json --cold           # same pipeline, from a take file
 piano replay 7                           # re-evaluate take 7 and compare with what was stored
 piano show 7                             # print the stored report
@@ -163,8 +165,9 @@ come first:
 Segment 2: Minuet in G major, BWV Anh. 114, bars 5–8, first time
 3/4 at 104 quarter notes per minute; count-in: one bar (3 beats)
 First notes at bar 5 beat 1 (pass 1): RH C5 · LH A3
-Recording starts now. Press Enter when you have finished, or stop playing for 4 s.
+Recording starts now. It ends one beat after the last bar; press Enter to end it sooner, or stop playing for 4 s.
   1 2 3  play!
+End of the segment.
 ```
 
 Once the MIDI input is open, it counts in one bar at the target tempo, on
@@ -180,6 +183,10 @@ count; if you start early, the notes are still recorded.
 - `--metronome` keeps clicking while you play. That is guidance, so the
   take is not a cold review.
 - If the piano echoes the clicks back, they are left out of the take.
+- The take ends one beat after the segment's last bar at the target tempo,
+  timed from the beat after the count-in (with no count-in, from your first
+  note). `--keep-recording` records past it, until Enter, `--seconds` or
+  the silence timeout.
 
 ### Without a piano: the computer keyboard
 
@@ -199,7 +206,8 @@ Computer keyboard (AZERTY):
 - The keys start at the C at or below the segment's lowest note; ←/→ (or
   ↓/↑) move them by an octave.
 - `--layout azerty` (the default), `qwerty` or `qwertz`.
-- Enter or Esc ends the take, as does the silence timeout; Ctrl+C cancels it.
+- Enter or Esc ends the take, as do the end of the segment and the silence
+  timeout; Ctrl+C cancels it.
 - Every note has velocity 80. With a MIDI output (`--click-port`, or the
   only one there is, such as Microsoft GS Wavetable Synth on Windows), you
   hear your notes and the count-in.

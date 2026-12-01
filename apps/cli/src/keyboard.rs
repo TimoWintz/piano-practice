@@ -250,6 +250,7 @@ fn print(e: CaptureEvent) {
     match e {
         CaptureEvent::Opened { .. }
         | CaptureEvent::Tick { .. }
+        | CaptureEvent::Bar { .. }
         | CaptureEvent::Note { .. }
         | CaptureEvent::EchoesRemoved { .. }
         | CaptureEvent::CaptureFailed { .. } => {}
@@ -260,6 +261,7 @@ fn print(e: CaptureEvent) {
         CaptureEvent::Ready => eprint!("Play when ready.\r\n"),
         CaptureEvent::Count { n, i, .. } => eprint!("{}{n} ", if i == 0 { "  " } else { "" }),
         CaptureEvent::Play => eprint!(" play!\r\n"),
+        CaptureEvent::End => eprint!("End of the segment.\r\n"),
     }
     let _ = std::io::stderr().flush();
 }
@@ -306,14 +308,7 @@ pub fn record(cue: &Cue, args: &RecordArgs) -> Result<RawTake> {
             TAP_US / 1000
         ));
     }
-    text.push(format!(
-        "Recording starts now. Press Enter or Esc when you have finished{}.",
-        if args.silence > 0.0 {
-            format!(", or stop playing for {} s", args.silence)
-        } else {
-            String::new()
-        }
-    ));
+    text.push(args.starts_now("Enter or Esc"));
     for l in &text {
         eprint!("{l}\r\n");
     }
@@ -344,7 +339,8 @@ pub fn record(cue: &Cue, args: &RecordArgs) -> Result<RawTake> {
         }
     };
     let mut cancelled = false;
-    // The recorder ends the take on the silence timeout or the time limit.
+    // The recorder ends the take at the end of the segment, on the silence
+    // timeout or the time limit.
     while !recorder.is_finished() {
         send(player.tick(us(Instant::now())));
         if !event::poll(Duration::from_millis(5))? {

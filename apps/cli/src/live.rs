@@ -30,6 +30,10 @@ pub struct RecordArgs {
     /// Stop after this many seconds without input, once playing started
     #[arg(long, default_value_t = 4.0)]
     pub silence: f64,
+    /// Keep recording after the segment's last bar, until Enter, --seconds
+    /// or the silence timeout
+    #[arg(long)]
+    pub keep_recording: bool,
     /// Bars of count-in before you play (0 for none)
     #[arg(long, default_value_t = 1)]
     pub count_in: u32,
@@ -51,6 +55,7 @@ impl RecordArgs {
             port: self.port.clone(),
             seconds: self.seconds,
             silence: self.silence,
+            stop_at_end: !self.keep_recording,
             metronome: self.metronome,
             click: match self.click {
                 Click::Piano => ClickSound::Piano,
@@ -58,6 +63,23 @@ impl RecordArgs {
                 Click::Off => ClickSound::Off,
             },
             click_port: self.click_port.clone(),
+        }
+    }
+
+    /// `Recording starts now. …`, with the ways the take ends; `keys` names
+    /// the keys that end it.
+    pub fn starts_now(&self, keys: &str) -> String {
+        let silence = if self.silence > 0.0 {
+            format!(", or stop playing for {} s", self.silence)
+        } else {
+            String::new()
+        };
+        if self.keep_recording {
+            format!("Recording starts now. Press {keys} when you have finished{silence}.")
+        } else {
+            format!(
+                "Recording starts now. It ends one beat after the last bar; press {keys} to end it sooner{silence}."
+            )
         }
     }
 }
@@ -83,7 +105,9 @@ mod capture {
             CaptureEvent::Opened { .. }
             | CaptureEvent::ClickOutput { .. }
             | CaptureEvent::Tick { .. }
+            | CaptureEvent::Bar { .. }
             | CaptureEvent::Note { .. } => {}
+            CaptureEvent::End => eprintln!("End of the segment."),
             CaptureEvent::NoClickOutput { reason } => {
                 eprintln!("({reason}: counting on screen only. See `piano ports`.)")
             }
@@ -108,14 +132,7 @@ mod capture {
         for l in cue.lines() {
             eprintln!("{l}");
         }
-        eprintln!(
-            "Recording starts now. Press Enter when you have finished{}.",
-            if args.silence > 0.0 {
-                format!(", or stop playing for {} s", args.silence)
-            } else {
-                String::new()
-            }
-        );
+        eprintln!("{}", args.starts_now("Enter"));
 
         let stop = Arc::new(AtomicBool::new(false));
         let done = Arc::new(AtomicBool::new(false));
