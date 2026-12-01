@@ -1,6 +1,6 @@
 // The score pane: Verovio engraves the whole piece with every bar numbered,
-// the segment's bars are shaded, and a take's results are drawn on the
-// notes. Clicking a note or a bar reports where, for labelling.
+// the segment's bars are shaded, the hand a one-hand segment leaves out is
+// greyed, and a take's results are drawn on the notes. Clicking a note or a bar reports where, for labelling.
 
 import createVerovioModule from "verovio/wasm";
 import { VerovioToolkit } from "verovio/esm";
@@ -127,6 +127,7 @@ export class ScoreView {
     }
     this.notesById = new Map(view.notes.map((n) => [n.id, n]));
     this.shade();
+    this.dimOtherHand();
     this.drawMarks();
   }
 
@@ -149,6 +150,21 @@ export class ScoreView {
       r.setAttribute("height", String(box.height + 2 * pad));
       r.setAttribute("class", "band");
       m.insertBefore(r, m.firstChild);
+    }
+  }
+
+  /** Grey the notes a one-hand segment does not ask for, with the stems,
+   * beams and chords that hold only those notes. */
+  private dimOtherHand() {
+    const view = this.view!;
+    const hands = view.hands ?? "both";
+    if (hands === "both") return;
+    for (const n of view.notes) {
+      if (n.hand !== hands) this.noteEl(n.id)?.classList.add("other-hand");
+    }
+    for (const g of this.el.querySelectorAll<SVGGElement>("g.chord, g.beam, g.tuplet")) {
+      const notes = [...g.querySelectorAll("g.note")];
+      if (notes.length && notes.every((n) => n.classList.contains("other-hand"))) g.classList.add("other-hand");
     }
   }
 

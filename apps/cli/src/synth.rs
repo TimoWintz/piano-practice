@@ -6,7 +6,7 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use midi_io::{CaptureFailure, RawTake, TimedMessage};
-use score::{load_file, parse_pitch, ExpectedNote, Hand, Segment};
+use score::{load_file, parse_pitch, ExpectedNote, Hand, Hands, Segment};
 use std::path::PathBuf;
 
 #[derive(clap::Args)]
@@ -17,6 +17,9 @@ pub struct SynthArgs {
     /// Tempo in quarter notes per minute
     #[arg(long)]
     tempo: f64,
+    /// Play one hand only: `right` or `left`
+    #[arg(long, default_value = "both")]
+    hands: Hands,
     #[arg(short, long)]
     out: PathBuf,
     /// Uniform random onset jitter, ± milliseconds
@@ -120,7 +123,10 @@ const LEAD_MS: f64 = 500.0;
 
 pub fn run(a: &SynthArgs) -> Result<()> {
     let (score, _) = load_file(&a.score)?;
-    let seg = Segment::resolve(&score, &a.bars)?;
+    let seg = Segment {
+        hands: a.hands,
+        ..Segment::resolve(&score, &a.bars)?
+    };
     let expected = seg.expected_notes(&score);
     let q_ms = 60000.0 / crate::pipeline::valid_tempo(a.tempo)?;
     let mut rng = Lcg(a.seed);

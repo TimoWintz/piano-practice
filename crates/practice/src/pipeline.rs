@@ -159,6 +159,7 @@ pub fn load_segment(st: &Store, id: i64) -> Result<Loaded> {
         spec: row.spec.clone(),
         start: row.unfolded_start,
         end: row.unfolded_end,
+        hands: row.hands,
     };
     Ok(Loaded {
         score,

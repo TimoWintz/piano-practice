@@ -69,7 +69,18 @@ pub struct SegmentSummary {
     name: String,
     spec: String,
     target_bpm: f64,
+    /// `both`, `right` or `left`.
+    hands: score::Hands,
+    /// Tempo as a share of the base segment's, in percent.
+    tempo_percent: u32,
+    /// The segment's place in the unfolded score: variants of one segment
+    /// share it.
+    unfolded_start: usize,
+    unfolded_end: usize,
     takes: usize,
+    /// Id of the latest take: ids grow, so the highest across a segment's
+    /// variants is the one practised last.
+    last_take: Option<i64>,
     /// Grade of the latest take (`ungraded` if it was not graded).
     last: Option<String>,
 }
@@ -103,7 +114,8 @@ fn summaries(st: &Store, rows: Vec<store::SegmentRow>) -> anyhow::Result<Vec<Seg
     rows.into_iter()
         .map(|r| {
             let takes = st.takes(Some(r.id))?;
-            let last = match takes.iter().max_by_key(|t| t.id) {
+            let latest = takes.iter().max_by_key(|t| t.id);
+            let last = match latest {
                 Some(t) => latest_grade(st, t.id)?,
                 None => None,
             };
@@ -112,7 +124,12 @@ fn summaries(st: &Store, rows: Vec<store::SegmentRow>) -> anyhow::Result<Vec<Seg
                 name: r.name,
                 spec: r.spec,
                 target_bpm: r.target_bpm,
+                hands: r.hands,
+                tempo_percent: r.tempo_percent,
+                unfolded_start: r.unfolded_start,
+                unfolded_end: r.unfolded_end,
                 takes: takes.len(),
+                last_take: latest.map(|t| t.id),
                 last,
             })
         })

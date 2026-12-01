@@ -52,7 +52,12 @@ in `apps/desktop` alongside.
 
 On first start every piece in the repertoire is listed. **Add this piece**
 defines its segments; pick one to see it on the score, with its bars
-shaded and the first notes named. Then:
+shaded and the first notes named. The open segment shows a small grid of
+its **hand and tempo variants**: both hands, right hand or left hand, at
+60 %, 80 % or 100 % of the target tempo. Each variant is practised and
+tracked on its own; a one-hand variant greys the other hand on the score
+and does not expect it (see *Hand and tempo variants* in
+[docs/DESIGN.md](docs/DESIGN.md)). Then:
 
 1. **Record** (or Space) counts in one bar, on screen and with clicks sent
    to the piano, and records until you press Stop (or Space) or stop
@@ -101,6 +106,12 @@ piano repertoire list
 piano repertoire add bach-anh114
 piano record 1 --cold --label         # count-in, play, then answer two questions
 ```
+
+Each segment also gets its hand and tempo variants, numbered after all the
+segments; `piano segment list` shows them with their hands and tempo, and
+`piano record` takes their ids like any other segment's. `piano segment add`
+defines them too, and logs made before variants existed get them when the
+desktop app starts.
 
 See [repertoire/README.md](repertoire/README.md) for the sources, licences
 and what the practice editions leave out.

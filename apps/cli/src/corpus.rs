@@ -113,6 +113,8 @@ fn round_trip(l: &Loaded, c: &Case, e: &Evaluation) -> Result<Vec<&'static str>>
                 unfolded_start: l.segment.start,
                 unfolded_end: l.segment.end,
                 target_bpm: c.target_bpm,
+                hands: l.segment.hands,
+                tempo_percent: 100,
             },
             "corpus",
         )?;

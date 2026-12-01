@@ -6,7 +6,7 @@ use crate::cue::{cue, Cue};
 use crate::pipeline::load_segment;
 use crate::repertoire;
 use anyhow::Result;
-use score::{q_to_f64, Hand, Score};
+use score::{q_to_f64, Hand, Hands, Score};
 use serde::Serialize;
 use store::Store;
 
@@ -58,6 +58,14 @@ pub struct SegmentView {
     pub description: String,
     pub spec: String,
     pub target_bpm: f64,
+    /// The hands the segment asks for; the other hand's notes are not
+    /// expected.
+    pub hands: Hands,
+    /// Tempo as a share of the base segment's target, in percent.
+    pub tempo_percent: u32,
+    /// First and last unfolded measure: a segment's variants share them.
+    pub unfolded_start: usize,
+    pub unfolded_end: usize,
     pub xml: String,
     /// Written bars of the segment in playing order, each once.
     pub bars: Vec<SegmentBar>,
@@ -136,6 +144,10 @@ pub fn segment_view(st: &Store, id: i64) -> Result<SegmentView> {
         description: l.segment.describe(score),
         spec: l.row.spec.clone(),
         target_bpm: l.row.target_bpm,
+        hands: l.row.hands,
+        tempo_percent: l.row.tempo_percent,
+        unfolded_start: l.row.unfolded_start,
+        unfolded_end: l.row.unfolded_end,
         xml: st.score_xml(&l.row.score_revision)?,
         bars,
         cue: cue(&l, l.row.target_bpm, 1),

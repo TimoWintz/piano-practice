@@ -8,10 +8,11 @@
 use anyhow::{anyhow, Context, Result};
 use midi_io::{CaptureFailure, RawTake, TimedMessage};
 use rusqlite::{params, Connection, OptionalExtension};
+pub use score::Hands;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -28,7 +29,8 @@ CREATE TABLE IF NOT EXISTS scores (
     imported_at TEXT NOT NULL
 );
 
--- A versioned segment definition: boundaries in the unfolded score.
+-- A versioned segment definition: boundaries in the unfolded score, the
+-- hands it asks for and its tempo as a share of the piece's target.
 CREATE TABLE IF NOT EXISTS segments (
     id             INTEGER PRIMARY KEY,
     revision       TEXT NOT NULL UNIQUE,
@@ -38,7 +40,9 @@ CREATE TABLE IF NOT EXISTS segments (
     unfolded_start INTEGER NOT NULL,
     unfolded_end   INTEGER NOT NULL,
     target_bpm     REAL NOT NULL,
-    created_at     TEXT NOT NULL
+    created_at     TEXT NOT NULL,
+    hands          TEXT NOT NULL DEFAULT 'both',  -- both, right or left
+    tempo_percent  INTEGER NOT NULL DEFAULT 100   -- share of the base tempo
 );
 
 CREATE TABLE IF NOT EXISTS takes (
@@ -140,6 +144,16 @@ pub struct SegmentRow {
     pub unfolded_end: usize,
     pub target_bpm: f64,
     pub created_at: String,
+    pub hands: Hands,
+    /// Tempo as a percentage of the base segment's (100 for the base).
+    pub tempo_percent: u32,
+}
+
+impl SegmentRow {
+    /// Both hands at full tempo: the segment its variants are made from.
+    pub fn is_base(&self) -> bool {
+        self.hands == Hands::Both && self.tempo_percent == 100
+    }
 }
 
 pub struct NewSegment<'a> {
@@ -149,6 +163,8 @@ pub struct NewSegment<'a> {
     pub unfolded_start: usize,
     pub unfolded_end: usize,
     pub target_bpm: f64,
+    pub hands: Hands,
+    pub tempo_percent: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -200,10 +216,22 @@ pub struct EvaluationRow {
     pub record: EvaluationRecord,
 }
 
-/// Content hash of a segment's boundaries within a score revision.
-pub fn segment_revision(score_revision: &str, start: usize, end: usize) -> String {
+/// Content hash of a segment's boundaries within a score revision, with its
+/// hands and tempo share. Both hands at 100 % hash as they did before
+/// variants existed, so those segments keep their revision.
+pub fn segment_revision(
+    score_revision: &str,
+    start: usize,
+    end: usize,
+    hands: Hands,
+    tempo_percent: u32,
+) -> String {
+    let mut key = format!("{score_revision}:{start}:{end}");
+    if hands != Hands::Both || tempo_percent != 100 {
+        key.push_str(&format!(":{hands}:{tempo_percent}"));
+    }
     let mut h = Sha256::new();
-    h.update(format!("{score_revision}:{start}:{end}").as_bytes());
+    h.update(key.as_bytes());
     h.finalize()
         .iter()
         .take(8)
@@ -253,8 +281,8 @@ impl Store {
                 )?;
             }
             Some(v) if v == SCHEMA_VERSION.to_string() => {}
-            // Version 2 only added tables, created above.
-            Some(v) if v == "1" => {
+            // Version 2 added tables, made above; version 3 columns, below.
+            Some(v) if v == "1" || v == "2" => {
                 conn.execute(
                     "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
                     [SCHEMA_VERSION.to_string()],
@@ -265,6 +293,18 @@ impl Store {
                     "database schema version {v} is not supported (expected {SCHEMA_VERSION})"
                 ))
             }
+        }
+        // Version 3 added the segments' hands and tempo share.
+        let has_hands: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('segments') WHERE name = 'hands'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_hands {
+            conn.execute_batch(
+                "ALTER TABLE segments ADD COLUMN hands TEXT NOT NULL DEFAULT 'both';
+                 ALTER TABLE segments ADD COLUMN tempo_percent INTEGER NOT NULL DEFAULT 100;",
+            )?;
         }
         Ok(Store { conn })
     }
@@ -307,14 +347,20 @@ impl Store {
     }
 
     pub fn put_segment(&self, s: &NewSegment, now: &str) -> Result<(SegmentRow, bool)> {
-        let revision = segment_revision(s.score_revision, s.unfolded_start, s.unfolded_end);
+        let revision = segment_revision(
+            s.score_revision,
+            s.unfolded_start,
+            s.unfolded_end,
+            s.hands,
+            s.tempo_percent,
+        );
         if let Some(existing) = self.segment_by_revision(&revision)? {
             return Ok((existing, false));
         }
         self.conn.execute(
-            "INSERT INTO segments (revision, score_revision, name, spec, unfolded_start, unfolded_end, target_bpm, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![revision, s.score_revision, s.name, s.spec, s.unfolded_start as i64, s.unfolded_end as i64, s.target_bpm, now],
+            "INSERT INTO segments (revision, score_revision, name, spec, unfolded_start, unfolded_end, target_bpm, created_at, hands, tempo_percent)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![revision, s.score_revision, s.name, s.spec, s.unfolded_start as i64, s.unfolded_end as i64, s.target_bpm, now, s.hands.as_str(), s.tempo_percent],
         )?;
         Ok((self.segment(self.conn.last_insert_rowid())?, true))
     }
@@ -330,11 +376,15 @@ impl Store {
             unfolded_end: r.get::<_, i64>(6)? as usize,
             target_bpm: r.get(7)?,
             created_at: r.get(8)?,
+            hands: r.get::<_, String>(9)?.parse().map_err(|e: String| {
+                rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, e.into())
+            })?,
+            tempo_percent: r.get(10)?,
         })
     }
 
     const SEGMENT_COLS: &'static str =
-        "id, revision, score_revision, name, spec, unfolded_start, unfolded_end, target_bpm, created_at";
+        "id, revision, score_revision, name, spec, unfolded_start, unfolded_end, target_bpm, created_at, hands, tempo_percent";
 
     fn segment_by_revision(&self, revision: &str) -> Result<Option<SegmentRow>> {
         Ok(self
@@ -753,6 +803,8 @@ mod tests {
                         unfolded_start: 0,
                         unfolded_end: 1,
                         target_bpm: 90.0,
+                        hands: Hands::Both,
+                        tempo_percent: 100,
                     },
                     "now",
                 )
@@ -767,6 +819,8 @@ mod tests {
                         unfolded_start: 0,
                         unfolded_end: 1,
                         target_bpm: 80.0,
+                        hands: Hands::Both,
+                        tempo_percent: 100,
                     },
                     "now",
                 )
@@ -842,7 +896,63 @@ mod migration {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(v, "2");
+        assert_eq!(v, "3");
+    }
+
+    #[test]
+    fn version_2_segments_read_as_both_hands_at_full_tempo() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v2.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO meta VALUES ('schema_version', '2');
+                 CREATE TABLE scores (revision TEXT PRIMARY KEY, title TEXT NOT NULL, source_name TEXT,
+                     musicxml TEXT NOT NULL, imported_at TEXT NOT NULL);
+                 CREATE TABLE segments (id INTEGER PRIMARY KEY, revision TEXT NOT NULL UNIQUE,
+                     score_revision TEXT NOT NULL REFERENCES scores(revision), name TEXT NOT NULL,
+                     spec TEXT NOT NULL, unfolded_start INTEGER NOT NULL, unfolded_end INTEGER NOT NULL,
+                     target_bpm REAL NOT NULL, created_at TEXT NOT NULL);
+                 INSERT INTO scores VALUES ('abc', 'T', NULL, '<x/>', 'then');",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO segments VALUES (1, ?1, 'abc', 'A', '1-2', 0, 1, 90.0, 'then')",
+                [segment_revision("abc", 0, 1, Hands::Both, 100)],
+            )
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let old = s.segment(1).unwrap();
+        assert_eq!((old.hands, old.tempo_percent), (Hands::Both, 100));
+        assert!(old.is_base());
+        let new = |hands, tempo_percent| NewSegment {
+            score_revision: "abc",
+            name: "A",
+            spec: "1-2",
+            unfolded_start: 0,
+            unfolded_end: 1,
+            target_bpm: 54.0,
+            hands,
+            tempo_percent,
+        };
+        // The same bars, both hands at full tempo: the old row.
+        let (same, made) = s.put_segment(&new(Hands::Both, 100), "now").unwrap();
+        assert!(!made);
+        assert_eq!(same.id, 1);
+        // Variants are new rows with their own revisions.
+        let (rh, made) = s.put_segment(&new(Hands::Right, 60), "now").unwrap();
+        assert!(made);
+        assert_eq!(
+            (rh.hands, rh.tempo_percent, rh.target_bpm),
+            (Hands::Right, 60, 54.0)
+        );
+        let (slow, made) = s.put_segment(&new(Hands::Both, 60), "now").unwrap();
+        assert!(made);
+        assert_ne!(rh.revision, slow.revision);
+        assert_ne!(slow.revision, old.revision);
+        assert_eq!(s.segments().unwrap().len(), 3);
     }
 
     #[test]
@@ -858,6 +968,8 @@ mod migration {
                     unfolded_start: 0,
                     unfolded_end: 0,
                     target_bpm: 90.0,
+                    hands: Hands::Both,
+                    tempo_percent: 100,
                 },
                 "now",
             )
