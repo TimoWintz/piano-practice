@@ -2,6 +2,7 @@
 // and the practice panel on the right, which walks through one take:
 // ready → count-in → recording → your label → the report.
 
+import "@fontsource-variable/nunito";
 import "./style.css";
 import { backend, type Backend } from "./api";
 import { ScoreView } from "./score";
