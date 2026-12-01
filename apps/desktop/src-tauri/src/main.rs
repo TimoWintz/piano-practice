@@ -23,6 +23,8 @@ fn db_path() -> Result<PathBuf> {
 fn main() -> Result<()> {
     let path = db_path()?;
     let st = store::Store::open(&path)?;
+    // Logs made before hand and tempo variants existed get them now.
+    practice::variants::ensure_variants(&st)?;
     let state = commands::AppState::new(st, path.display().to_string())?;
     tauri::Builder::default()
         .manage(state)

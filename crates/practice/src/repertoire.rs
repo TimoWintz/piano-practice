@@ -3,12 +3,13 @@
 //! the binary; `repertoire/build.py` makes them from Mutopia sources.
 
 use crate::pipeline::now;
+use crate::variants;
 use anyhow::{anyhow, bail, Result};
 use score::{parse_musicxml, Score, Segment};
 use serde::Deserialize;
 use serde::Serialize;
 
-use store::{NewSegment, Store};
+use store::{NewSegment, SegmentRow, Store};
 
 const LIBRARY: &str = include_str!("../../../repertoire/library.json");
 
@@ -117,6 +118,8 @@ pub struct AddedSegment {
     pub id: i64,
     pub bars: String,
     pub notes: usize,
+    /// Its hand and tempo variants (see [`crate::variants`]).
+    pub variants: Vec<i64>,
 }
 
 /// Pieces by id, refusing unknown ids.
@@ -136,9 +139,36 @@ pub fn pick(ids: &[String], all: bool) -> Result<Vec<Piece>> {
         .collect())
 }
 
-/// Store a piece's score and define its segments. Adding a piece again
-/// reuses what is there.
+/// Store a piece's score and define its segments, then their hand and tempo
+/// variants. Adding a piece again reuses what is there.
 pub fn add_piece(st: &Store, p: &Piece) -> Result<Vec<AddedSegment>> {
+    Ok(add_pieces(st, std::slice::from_ref(p))?.remove(0))
+}
+
+/// [`add_piece`] for several pieces. Every piece's segments come before any
+/// variants, so in a fresh log the segments are numbered from 1 in library
+/// order.
+pub fn add_pieces(st: &Store, pieces: &[Piece]) -> Result<Vec<Vec<AddedSegment>>> {
+    let mut out = Vec::new();
+    let mut made = Vec::new();
+    for p in pieces {
+        let (score, bases, added) = add_segments(st, p)?;
+        out.push(added);
+        made.push((score, bases));
+    }
+    for (added, (score, bases)) in out.iter_mut().zip(&made) {
+        for (a, base) in added.iter_mut().zip(bases) {
+            a.variants = variants::define_variants(st, score, base)?
+                .iter()
+                .map(|r| r.id)
+                .collect();
+        }
+    }
+    Ok(out)
+}
+
+/// Store a piece's score and its segments, without variants.
+fn add_segments(st: &Store, p: &Piece) -> Result<(Score, Vec<SegmentRow>, Vec<AddedSegment>)> {
     let (score, xml) = score_of(p)?;
     st.put_score(
         &score.revision,
@@ -148,6 +178,7 @@ pub fn add_piece(st: &Store, p: &Piece) -> Result<Vec<AddedSegment>> {
         &now(),
     )?;
     let mut out = Vec::new();
+    let mut bases = Vec::new();
     for def in &p.segments {
         let seg = Segment::resolve(&score, &def.bars)?;
         if !seg.unsupported(&score).is_empty() {
@@ -166,6 +197,8 @@ pub fn add_piece(st: &Store, p: &Piece) -> Result<Vec<AddedSegment>> {
                 unfolded_start: seg.start,
                 unfolded_end: seg.end,
                 target_bpm: p.tempo,
+                hands: score::Hands::Both,
+                tempo_percent: 100,
             },
             &now(),
         )?;
@@ -173,9 +206,11 @@ pub fn add_piece(st: &Store, p: &Piece) -> Result<Vec<AddedSegment>> {
             id: row.id,
             bars: def.bars.clone(),
             notes: seg.expected_notes(&score).len(),
+            variants: Vec::new(),
         });
+        bases.push(row);
     }
-    Ok(out)
+    Ok((score, bases, out))
 }
 
 #[cfg(test)]
@@ -204,6 +239,18 @@ mod tests {
                     p.id,
                     def.bars
                 );
+                for hands in score::Hands::ALL {
+                    let one = Segment {
+                        hands,
+                        ..seg.clone()
+                    };
+                    assert!(
+                        !one.expected_notes(&score).is_empty(),
+                        "{} {} {hands}: no notes",
+                        p.id,
+                        def.bars
+                    );
+                }
                 if def.bars != "all" {
                     // Phrases are played once, even inside repeats.
                     let bars = seg.end - seg.start + 1;
@@ -216,5 +263,57 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod add_tests {
+    use super::*;
+    use score::Hands;
+
+    #[test]
+    fn add_piece_numbers_segments_first_then_variants() {
+        let st = Store::open_in_memory().unwrap();
+        let p = &pick(&["bach-anh114".into()], false).unwrap()[0];
+        let added = add_piece(&st, p).unwrap();
+        let n = p.segments.len() as i64;
+        assert_eq!(
+            added.iter().map(|a| a.id).collect::<Vec<_>>(),
+            (1..=n).collect::<Vec<_>>()
+        );
+        assert!(added.iter().all(|a| a.variants.len() == 8));
+        assert!(added.iter().flat_map(|a| &a.variants).all(|&v| v > n));
+        let rows = st.segments().unwrap();
+        assert_eq!(rows.len() as i64, n * 9);
+        for a in &added {
+            let base = st.segment(a.id).unwrap();
+            assert!(base.is_base());
+            for &v in &a.variants {
+                let r = st.segment(v).unwrap();
+                assert_eq!(
+                    (r.unfolded_start, r.unfolded_end),
+                    (base.unfolded_start, base.unfolded_end)
+                );
+                assert_eq!(
+                    r.target_bpm,
+                    (p.tempo * r.tempo_percent as f64 / 100.0).round()
+                );
+            }
+            let rh: Vec<_> = a
+                .variants
+                .iter()
+                .map(|&v| st.segment(v).unwrap())
+                .filter(|r| r.hands == Hands::Right)
+                .map(|r| r.tempo_percent)
+                .collect();
+            assert_eq!(rh, [100, 80, 60]);
+        }
+        // Adding it again makes nothing new.
+        let again = add_piece(&st, p).unwrap();
+        assert_eq!(st.segments().unwrap().len(), rows.len());
+        assert_eq!(
+            again.iter().map(|a| &a.variants).collect::<Vec<_>>(),
+            added.iter().map(|a| &a.variants).collect::<Vec<_>>()
+        );
     }
 }

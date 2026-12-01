@@ -52,6 +52,65 @@ impl fmt::Display for Hand {
     }
 }
 
+/// Which hands a segment asks for: both, or one hand alone.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Hands {
+    #[default]
+    Both,
+    Right,
+    Left,
+}
+
+impl Hands {
+    pub const ALL: [Hands; 3] = [Hands::Both, Hands::Right, Hands::Left];
+
+    pub fn includes(self, hand: Hand) -> bool {
+        match self {
+            Hands::Both => true,
+            Hands::Right => hand == Hand::Right,
+            Hands::Left => hand == Hand::Left,
+        }
+    }
+
+    /// The one hand asked for, if only one is.
+    pub fn only(self) -> Option<Hand> {
+        match self {
+            Hands::Both => None,
+            Hands::Right => Some(Hand::Right),
+            Hands::Left => Some(Hand::Left),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Hands::Both => "both",
+            Hands::Right => "right",
+            Hands::Left => "left",
+        }
+    }
+}
+
+impl fmt::Display for Hands {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for Hands {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Hands, String> {
+        match s {
+            "both" => Ok(Hands::Both),
+            "right" => Ok(Hands::Right),
+            "left" => Ok(Hands::Left),
+            _ => Err(format!("hands must be both, right or left, not {s:?}")),
+        }
+    }
+}
+
 /// Stable ID of a written note within one score revision (document order).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct NoteId(pub u32);

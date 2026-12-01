@@ -2,7 +2,7 @@
 //! `practice::repertoire`).
 
 use anyhow::{anyhow, Result};
-use practice::repertoire::{add_piece, is_added, library, pick, score_of};
+use practice::repertoire::{add_pieces, is_added, library, pick, score_of};
 use store::Store;
 
 pub fn list(st: &Store) -> Result<()> {
@@ -30,10 +30,14 @@ pub fn list(st: &Store) -> Result<()> {
 
 pub fn add(st: &Store, ids: &[String], all: bool) -> Result<()> {
     let pieces = pick(ids, all).map_err(|e| anyhow!("{e}; see `piano repertoire list`"))?;
-    for p in &pieces {
+    for (p, added) in pieces.iter().zip(add_pieces(st, &pieces)?) {
         println!("{} — {} (target {} bpm)", p.title, p.composer, p.tempo);
-        for s in add_piece(st, p)? {
-            println!("  segment {:>4}  {:<12} {} notes", s.id, s.bars, s.notes);
+        for s in added {
+            print!("  segment {:>4}  {:<12} {:>3} notes", s.id, s.bars, s.notes);
+            match (s.variants.first(), s.variants.last()) {
+                (Some(a), Some(b)) => println!("  (hand and tempo variants: {a}–{b})"),
+                _ => println!(),
+            }
         }
     }
     println!("\nRecord a segment with `piano record SEGMENT --cold --label`, or open the desktop app to see it on the score.");

@@ -8,6 +8,7 @@ pub mod labels;
 pub mod pipeline;
 pub mod repertoire;
 pub mod report;
+pub mod variants;
 pub mod view;
 
 #[cfg(test)]
@@ -30,6 +31,8 @@ pub(crate) mod testutil {
                     unfolded_start: seg.start,
                     unfolded_end: seg.end,
                     target_bpm: 90.0,
+                    hands: score::Hands::Both,
+                    tempo_percent: 100,
                 },
                 "now",
             )

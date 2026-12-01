@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import fixtures from "./fixtures.json";
+import { fixtureViews } from "./fixtureviews";
 import { addSlip, describeSlip, hasRepeats, slipAt } from "../src/label";
-import type { SegmentView } from "../src/types";
 
-const views = fixtures.segments as unknown as SegmentView[];
+const views = fixtureViews();
 const bach58 = views.find((v) => v.spec === "5-8")!;
 const repeat = views.find((v) => v.name === "Repeat with endings")!;
 

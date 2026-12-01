@@ -6,8 +6,9 @@
 // and saves the next fixture take recorded on that segment.
 
 import fixtures from "./fixtures.json";
+import { fixtureViews } from "./fixtureviews";
 import type { Backend, TakeHandlers } from "../src/api";
-import type { Label, Library, Saved, SegmentView, TakeResult, TakeSummary } from "../src/types";
+import type { Label, Library, Saved, TakeResult, TakeSummary } from "../src/types";
 
 interface FixtureTake {
   segment: number;
@@ -16,7 +17,7 @@ interface FixtureTake {
 }
 
 export function mockBackend(): Backend {
-  const segments = fixtures.segments as unknown as SegmentView[];
+  const segments = fixtureViews();
   const pool = fixtures.takes as unknown as FixtureTake[];
   const recorded: FixtureTake[] = [];
   const labels = new Map<number, Label>();
@@ -48,7 +49,12 @@ export function mockBackend(): Backend {
                   name: s.name,
                   spec: s.spec,
                   target_bpm: s.target_bpm,
+                  hands: s.hands,
+                  tempo_percent: s.tempo_percent,
+                  unfolded_start: s.unfolded_start,
+                  unfolded_end: s.unfolded_end,
                   takes: mine.length,
+                  last_take: mine.length ? mine[mine.length - 1].saved.take_id : null,
                   last: mine.length ? mine[mine.length - 1].result.take.grade : null,
                 };
               }),

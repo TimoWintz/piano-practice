@@ -456,3 +456,63 @@ fn every_repertoire_segment_grades_a_clean_take_as_good() {
         "adding again reuses the segments: {out}"
     );
 }
+
+#[test]
+fn one_hand_variants_expect_that_hand_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(&db, &["repertoire", "add", "bach-anh114"]);
+    assert!(ok, "{out}");
+    let (ok, list) = piano(&db, &["segment", "list"]);
+    assert!(ok, "{list}");
+    // `  id  name  bars 5-8  right   60%  ...`
+    let row = list
+        .lines()
+        .find(|l| l.contains("bars 5-8") && l.contains("right") && l.contains(" 60%"))
+        .unwrap_or_else(|| panic!("no right-hand 60% variant of bars 5-8: {list}"));
+    let words: Vec<&str> = row.split_whitespace().collect();
+    let id = words[0];
+    let bpm = words[words.iter().position(|w| *w == "bpm").unwrap() - 1];
+    let score = "repertoire/scores/bach-anh114.musicxml";
+    let take = |hands: &str| {
+        let path = dir.path().join(format!("{hands}.json"));
+        let (ok, out) = piano(
+            &db,
+            &[
+                "synth",
+                score,
+                "5-8",
+                "--tempo",
+                bpm,
+                "--hands",
+                hands,
+                "-o",
+                path.to_str().unwrap(),
+            ],
+        );
+        assert!(ok, "{out}");
+        path
+    };
+    let grade = |path: &Path| {
+        let (ok, out) = piano(&db, &["grade", id, path.to_str().unwrap(), "--json"]);
+        assert!(ok, "{out}");
+        json(&out)["result"].clone()
+    };
+    let r = grade(&take("right"));
+    assert_eq!(r["outcome"]["rating"], "good", "{}", r["outcome"]);
+    assert_eq!(
+        r["findings"].as_array().unwrap().len(),
+        0,
+        "{}",
+        r["findings"]
+    );
+    assert_eq!(r["metrics"]["target_bpm"].as_f64(), bpm.parse().ok());
+    // Both hands on a right-hand variant: the left hand's notes are extra.
+    let r = grade(&take("both"));
+    let findings = r["findings"].as_array().unwrap();
+    assert!(!findings.is_empty());
+    assert!(
+        findings.iter().all(|f| f["kind"] == "extra_note"),
+        "{findings:?}"
+    );
+}

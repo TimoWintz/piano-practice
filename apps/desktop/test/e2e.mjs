@@ -140,5 +140,22 @@ await page.keyboard.down("z");
 await page.keyboard.up("z");
 check((await page.evaluate(() => window.playedKeys.length)) === 2, "after the take keys are heard but not recorded");
 
+// Hand and tempo variants: the open segment shows a grid; the right hand at
+// 60% greys the left hand's notes and names itself in the heading.
+const grid = page.getByRole("group", { name: "Hands and tempo for bars 5–8" });
+check((await grid.getByRole("button").count()) === 9, "bars 5–8 come in nine hand and tempo variants");
+check((await page.locator("#score g.other-hand").count()) === 0, "both hands: no notes are greyed");
+await grid.getByRole("button", { name: /^Right hand at 60%/ }).click();
+await page.waitForSelector("#score g.note.other-hand");
+const heading = await page.locator(".seg-line").textContent();
+check(heading.includes("Right hand · 60% tempo · 3/4 · target 62 quarter notes"), `the heading names the variant (${heading})`);
+check(await page.getByText("RH C5", { exact: true }).isVisible(), "the cue names the right hand's first note only");
+const staves = await page.locator("#score g.measure").nth(5).evaluate((m) =>
+  [...m.querySelectorAll("g.staff")].map((s) => [s.querySelectorAll("g.note").length, s.querySelectorAll("g.note.other-hand").length]),
+);
+check(staves[0][1] === 0 && staves[1][0] > 0 && staves[1][1] === staves[1][0], `the left hand's notes are greyed, the right's are not (${JSON.stringify(staves)})`);
+check((await grid.getByRole("button", { name: /^Right hand at 60%/ }).getAttribute("aria-current")) === "true", "the grid marks the open variant");
+await shot("7-variant");
+
 check(errors.length === 0, `no errors in the page ${errors.join("; ")}`);
 await browser.close();

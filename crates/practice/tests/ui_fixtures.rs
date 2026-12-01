@@ -26,6 +26,8 @@ fn define(st: &Store, score: &str, bars: &str, name: &str, bpm: f64) -> i64 {
             unfolded_start: seg.start,
             unfolded_end: seg.end,
             target_bpm: bpm,
+            hands: score::Hands::Both,
+            tempo_percent: 100,
         },
         "fixture",
     )
@@ -116,15 +118,40 @@ fn write_ui_fixtures() {
             },
         }));
     }
+    practice::variants::ensure_variants(&st).unwrap();
     let first = added.iter().find(|s| s.bars == "1-4").unwrap().id;
-    let segments: Vec<_> = [first, five_to_eight, five, repeat]
+    // Each of these segments with its hand and tempo variants.
+    let groups: Vec<_> = [first, five_to_eight, five, repeat]
         .iter()
-        .map(|id| segment_view(&st, *id).unwrap())
+        .map(|id| st.segment(*id).unwrap())
         .collect();
+    let rows = st.segments().unwrap();
+    let mut segments = Vec::new();
+    let mut scores = serde_json::Map::new();
+    for g in &groups {
+        for r in rows.iter().filter(|r| {
+            r.score_revision == g.score_revision
+                && (r.unfolded_start, r.unfolded_end) == (g.unfolded_start, g.unfolded_end)
+        }) {
+            // The score's own parts are written once per title; the
+            // preview puts them back (test/mock.ts).
+            let mut v = serde_json::to_value(segment_view(&st, r.id).unwrap()).unwrap();
+            let o = v.as_object_mut().unwrap();
+            let title = o["title"].as_str().unwrap().to_string();
+            let mut shared = serde_json::Map::new();
+            for key in ["xml", "notes", "score_bars", "unfolded"] {
+                shared.insert(key.into(), o.remove(key).unwrap());
+            }
+            scores.entry(title).or_insert(shared.into());
+            segments.push(v);
+        }
+    }
     let out = root().join("apps/desktop/test/fixtures.json");
     std::fs::write(
         out,
-        serde_json::to_string(&json!({ "segments": segments, "takes": takes })).unwrap() + "\n",
+        serde_json::to_string(&json!({ "scores": scores, "segments": segments, "takes": takes }))
+            .unwrap()
+            + "\n",
     )
     .unwrap();
 }

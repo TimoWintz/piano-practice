@@ -24,6 +24,7 @@ import type {
   TakeResult,
   TakeSummary,
 } from "./types";
+import { HAND_ROWS, TEMPO_COLUMNS, groupProgress, groupSegments, handName, handsOf, percentOf, variantAt, type SegmentGroup } from "./variants";
 
 // ---------------------------------------------------------------- helpers
 
@@ -171,29 +172,73 @@ function renderLibrary() {
       );
     }
     const list = h("ul", { class: "segments" });
-    for (const s of p.segments) {
-      const selected = state.view?.segment_id === s.id;
-      list.append(
-        h(
-          "li",
-          {},
-          h(
-            "button",
-            {
-              class: `segment${selected ? " selected" : ""}`,
-              "aria-current": selected ? "true" : null,
-              onclick: () => void selectSegment(s.id),
-            },
-            h("span", { class: "seg-bars" }, s.spec === "all" ? "Whole piece" : `Bars ${s.spec.replace("-", "–")}`),
-            h("span", { class: "seg-meta" }, s.takes ? `${s.takes} take${s.takes > 1 ? "s" : ""}` : "", gradeChip(s.last)),
-          ),
-        ),
-      );
-    }
+    for (const g of groupSegments(p.segments)) list.append(segmentGroup(g));
     if (p.segments.length) piece.append(list);
     el.append(piece);
   }
   el.append(h("p", { class: "muted small log" }, "Event log: ", lib.db_path));
+}
+
+function barsLabel(spec: string): string {
+  return spec === "all" ? "Whole piece" : `Bars ${spec.replace("-", "–")}`;
+}
+
+/** One segment: a row for its bars, and while one of its variants is open,
+ * a grid of hands by tempo. */
+function segmentGroup(g: SegmentGroup): HTMLElement {
+  const current = state.view?.segment_id;
+  const open = g.variants.some((v) => v.id === current);
+  const progress = groupProgress(g);
+  const li = h(
+    "li",
+    {},
+    h(
+      "button",
+      {
+        class: `segment${open ? " selected" : ""}`,
+        "aria-expanded": g.variants.length > 1 ? String(open) : null,
+        onclick: () => {
+          if (!open) void selectSegment(g.base.id);
+        },
+      },
+      h("span", { class: "seg-bars" }, barsLabel(g.base.spec)),
+      h("span", { class: "seg-meta" }, progress.takes ? `${progress.takes} take${progress.takes > 1 ? "s" : ""}` : "", gradeChip(progress.last)),
+    ),
+  );
+  if (open && g.variants.length > 1) li.append(variantGrid(g));
+  return li;
+}
+
+function variantGrid(g: SegmentGroup): HTMLElement {
+  const grid = h("div", { class: "variants", role: "group", "aria-label": `Hands and tempo for ${barsLabel(g.base.spec).toLowerCase()}` });
+  grid.append(h("span", {}), ...TEMPO_COLUMNS.map((pct) => h("span", { class: "variants-head" }, `${pct}%`)));
+  for (const hands of HAND_ROWS) {
+    grid.append(h("span", { class: "variants-hand" }, hands === "both" ? "Both" : hands === "right" ? "Right" : "Left"));
+    for (const pct of TEMPO_COLUMNS) {
+      const v = variantAt(g, hands, pct);
+      if (!v) {
+        grid.append(h("span", { class: "variant missing", title: `${handName(hands)}: nothing to play in these bars` }));
+        continue;
+      }
+      const selected = v.id === state.view?.segment_id;
+      const what = `${handName(hands)} at ${pct}%, ${v.target_bpm} ♩ per minute`;
+      const history = v.takes ? `${v.takes} take${v.takes > 1 ? "s" : ""}, last ${GRADE_LABEL[v.last ?? ""] ?? "not graded"}` : "no takes yet";
+      grid.append(
+        h(
+          "button",
+          {
+            class: `variant${v.last ? ` grade-${v.last}` : ""}${selected ? " selected" : ""}`,
+            "aria-current": selected ? "true" : null,
+            "aria-label": `${what}; ${history}`,
+            title: `${what}\n${history}`,
+            onclick: () => void selectSegment(v.id),
+          },
+          v.takes ? String(v.takes) : "",
+        ),
+      );
+    }
+  }
+  return grid;
 }
 
 async function refreshLibrary() {
@@ -239,7 +284,19 @@ function renderHeading() {
       "div",
       { class: "seg-line" },
       h("span", { class: "key" }),
-      h("span", {}, `${v.spec === "all" ? "Whole piece" : capitalize(v.description)} · ${v.cue.beats}/${v.cue.beat_type} · target ${v.target_bpm} quarter notes per minute`),
+      h(
+        "span",
+        {},
+        [
+          v.spec === "all" ? "Whole piece" : capitalize(v.description),
+          handsOf(v) === "both" ? (percentOf(v) < 100 ? "Both hands" : null) : handName(handsOf(v)),
+          percentOf(v) < 100 ? `${percentOf(v)}% tempo` : null,
+          `${v.cue.beats}/${v.cue.beat_type}`,
+          `target ${v.target_bpm} quarter notes per minute`,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      ),
     ),
   );
   if (v.credit) el.append(h("div", { class: "muted small" }, v.credit));

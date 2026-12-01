@@ -57,6 +57,25 @@ Every unit of practice is an item with its own memory state. An item stays in ac
 - **Acquisition.** The app sets the tempo to keep the success rate in a target band. Wait mode and full feedback are allowed. An item graduates after clean takes at target tempo on at least two different days.
 - **Retention.** The item has an FSRS memory state. A cold review is a direct, unguided attempt in keep-going mode, with feedback afterwards. The player must be playing that material for the first time that day. For example, after playing bars 5–8 in a whole piece, an isolated take of bars 5–8 counts as practice. Schedule the cold review before any overlapping warm-up. If a segment and its chain are both due, choose one for the cold review. Later takes can still guide the acquisition loop.
 
+### Hand and tempo variants
+
+Each segment comes in nine variants: both hands, the right hand alone and the left hand alone, each at 60 %, 80 % and 100 % of the target tempo. A one-hand variant expects only that hand's notes, and the other hand's notes count as extra. Each variant keeps its own takes. A one-hand variant is left out when that hand has nothing to play in the bars.
+
+The variants are steps of one ladder, worked through one at a time. The planner proposes only the current step and never offers all nine together.
+
+1. Right hand at 60 %, then left hand at 60 %.
+2. Right hand at 80 %, then left hand at 80 %.
+3. Both hands at 60 %, then 80 %, then 100 %, which is the segment itself.
+
+Hands-separate at 100 % is optional. It is offered only to repair a hand that keeps failing.
+
+- **Moving up.** A take graded Good or Easy moves to the next step. A cold take on the segment itself that is already Good skips the rest of the ladder.
+- **Moving down.** A take graded Again drops back one step. When the findings sit in one hand, the ladder drops to that hand's step.
+- **Retention.** Only the segment itself, both hands at 100 %, graduates and gets an FSRS memory state. The other variants are acquisition aids, with a history of their own but no schedule.
+- **Lapses.** A lapse on the segment reopens the ladder at the step its findings point to, never at the bottom.
+
+Milestone 1 has no planner, so every variant can be picked by hand in the library.
+
 ### Grading from MIDI
 
 Each attempt is aligned to the score, then measured:

@@ -1,6 +1,8 @@
 // The shapes the Rust side sends, as serde writes them.
 
 export type Hand = "right" | "left";
+/** The hands a segment asks for. */
+export type Hands = "both" | "right" | "left";
 export type Rating = "again" | "hard" | "good" | "easy";
 
 export interface NoteEntry {
@@ -56,6 +58,13 @@ export interface SegmentView {
   description: string;
   spec: string;
   target_bpm: number;
+  /** One hand alone, or both (absent in older fixtures: both). */
+  hands?: Hands;
+  /** Tempo as a share of the base segment's, in percent (absent: 100). */
+  tempo_percent?: number;
+  /** First and last unfolded measure, shared by a segment's variants. */
+  unfolded_start?: number;
+  unfolded_end?: number;
   xml: string;
   bars: SegmentBar[];
   cue: Cue;
@@ -72,7 +81,13 @@ export interface SegmentSummary {
   name: string;
   spec: string;
   target_bpm: number;
+  hands?: Hands;
+  tempo_percent?: number;
+  unfolded_start?: number;
+  unfolded_end?: number;
   takes: number;
+  /** Id of the latest take; the highest across variants was played last. */
+  last_take?: number | null;
   last: string | null;
 }
 

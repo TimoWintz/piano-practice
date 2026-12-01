@@ -118,6 +118,8 @@ pub fn segment_add(
             unfolded_start: seg.start,
             unfolded_end: seg.end,
             target_bpm: target,
+            hands: score::Hands::Both,
+            tempo_percent: 100,
         },
         &now(),
     )?;
@@ -147,6 +149,15 @@ pub fn segment_add(
         seg.describe(&score),
         row.target_bpm
     );
+    let variants = practice::variants::define_variants(st, &score, &row)?;
+    if let (Some(a), Some(b)) = (variants.first(), variants.last()) {
+        println!(
+            "  with {} hand and tempo variants: segments {}–{}",
+            variants.len(),
+            a.id,
+            b.id
+        );
+    }
     Ok(())
 }
 
@@ -157,10 +168,12 @@ pub fn segment_list(st: &Store) -> Result<()> {
     }
     for s in segs {
         println!(
-            "{:>4}  {:<32}  bars {:<10}  {:>5} bpm  score {}",
+            "{:>4}  {:<32}  bars {:<10}  {:<5}  {:>3}%  {:>5} bpm  score {}",
             s.id,
             s.name,
             s.spec,
+            s.hands,
+            s.tempo_percent,
             s.target_bpm,
             &s.score_revision[..12]
         );

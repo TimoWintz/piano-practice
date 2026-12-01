@@ -1,4 +1,4 @@
-use score::{load_file, pitch_name, Hand, Segment};
+use score::{load_file, pitch_name, Hand, Hands, Segment};
 use std::path::PathBuf;
 
 fn corpus(name: &str) -> PathBuf {
@@ -219,4 +219,21 @@ fn segment_descriptions() {
         Segment::resolve(&five, "2-4").unwrap().describe(&five),
         "bars 2–4"
     );
+}
+
+#[test]
+fn one_hand_segments_expect_that_hand_only() {
+    let (score, _) = load_file(&corpus("five_finger_c.musicxml")).unwrap();
+    let both = Segment::resolve(&score, "all").unwrap();
+    let all = both.expected_notes(&score);
+    for (hands, hand) in [(Hands::Right, Hand::Right), (Hands::Left, Hand::Left)] {
+        let one = Segment {
+            hands,
+            ..both.clone()
+        };
+        let notes = one.expected_notes(&score);
+        assert!(!notes.is_empty());
+        assert!(notes.iter().all(|n| n.hand == hand));
+        assert_eq!(notes.len(), all.iter().filter(|n| n.hand == hand).count());
+    }
 }

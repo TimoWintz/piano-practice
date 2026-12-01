@@ -1,6 +1,6 @@
 //! Segments: ranges of the unfolded score, and the notes they expect.
 
-use crate::{Hand, OccurrenceId, Position, Score, Unsupported, Q};
+use crate::{Hand, Hands, OccurrenceId, Position, Score, Unsupported, Q};
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -11,12 +11,15 @@ use std::collections::BTreeSet;
 /// the first visit of bar `A` to the next visit of bar `B`: bars 5–8 inside a
 /// repeated section are played once, while a range that runs past a repeat
 /// sign includes the repeat. `A.p` names pass `p` of bar `A`
-/// explicitly. `uN-uM` gives 1-based unfolded bars.
+/// explicitly. `uN-uM` gives 1-based unfolded bars. `hands` limits the
+/// expected notes to one hand.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Segment {
     pub spec: String,
     pub start: usize,
     pub end: usize,
+    #[serde(default)]
+    pub hands: Hands,
 }
 
 /// A note attack the player is expected to make in a segment.
@@ -60,6 +63,7 @@ impl Segment {
                 spec: spec_t.to_string(),
                 start: 0,
                 end: n - 1,
+                hands: Hands::Both,
             });
         }
         let (a, b) = match spec_t.split_once('-') {
@@ -76,6 +80,7 @@ impl Segment {
                 spec: spec_t.to_string(),
                 start: s - 1,
                 end: e - 1,
+                hands: Hands::Both,
             });
         }
         let (a_bar, a_pass) = parse_endpoint(a)?;
@@ -93,6 +98,7 @@ impl Segment {
             spec: spec_t.to_string(),
             start,
             end,
+            hands: Hands::Both,
         })
     }
 
@@ -167,7 +173,11 @@ impl Segment {
         for u in self.start..=self.end {
             let um = score.unfolded[u];
             let m_start = score.unfolded_start[u];
-            for n in score.notes.iter().filter(|n| n.measure == um.measure) {
+            for n in score
+                .notes
+                .iter()
+                .filter(|n| n.measure == um.measure && self.hands.includes(n.hand))
+            {
                 let Some(pitch) = n.pitch else { continue };
                 let duration = match n.tied_from {
                     None => n.sounding,

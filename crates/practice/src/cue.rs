@@ -115,10 +115,14 @@ pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
     });
     Cue {
         heading: format!(
-            "Segment {}: {}, {}",
+            "Segment {}: {}, {}{}",
             l.row.id,
             score.title,
-            l.segment.describe(score)
+            l.segment.describe(score),
+            match l.segment.hands.only() {
+                Some(h) => format!(", {h} hand"),
+                None => String::new(),
+            }
         ),
         beats: time.beats,
         beat_type: time.beat_type,
@@ -164,6 +168,23 @@ mod tests {
         );
         assert_eq!(cue(&l, 120.0, 0).count_in_clicks, 0);
         assert_eq!(cue(&l, 120.0, 2).count_in_clicks, 6);
+
+        // The left hand alone: only its notes are named and ranged.
+        let mut left = l;
+        left.segment.hands = score::Hands::Left;
+        let c = cue(&left, 72.0, 1);
+        let lines = c.lines();
+        assert!(
+            lines[0].ends_with("bars 5–8, first time, left hand"),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "First notes at bar 5 beat 1 (pass 1): LH A3"),
+            "{lines:?}"
+        );
+        assert!(c.range.unwrap().1 < 72, "{:?}", c.range);
     }
 
     #[test]
