@@ -1,10 +1,13 @@
 # Starter repertoire
 
-Two sets, with practice segments already defined:
+Three sets, with practice segments already defined:
 
 - **Level 1: eight tunes** in five-finger arrangements written for this app:
   folk songs and a few famous melodies. The melody stays in one hand
   position and the other hand holds one note at a time.
+- **Level 2: six more tunes** that need a second hand position (Twinkle,
+  Twinkle; Alle meine Entchen; Au clair de la lune) or two lines at once
+  (Frère Jacques, as a round between the hands).
 - **Levels 2–4: sixteen pieces from Robert Schumann's *Album for the Young*
   op. 68**: nos. 1–14, 16 and 18, the first part of the album, "for younger
   players". Nos. 15 and 17 are not on Mutopia yet.
@@ -31,6 +34,15 @@ commands work from any directory.
 
 In Hot Cross Buns the left hand takes the tune the second time; in Ode to
 Joy it plays the melody's one low G.
+
+| id | Tune | Composer | What is new | Target tempo (quarters) |
+| --- | --- | --- | --- | --- |
+| `twinkle-twinkle` | Twinkle, Twinkle, Little Star | Traditional (French) | the fifth finger reaches up to A | 92 |
+| `frere-jacques` | Frère Jacques, as a round | Traditional (French) | the left hand plays the tune two bars behind | 100 |
+| `alle-meine-entchen` | Alle meine Entchen | Traditional (German) | the hand moves up a step and back | 92 |
+| `london-bridge` | London Bridge Is Falling Down | Traditional (English) | the thumb moves down to C at the end | 100 |
+| `oh-susanna` | Oh! Susanna | Stephen Foster | a pickup; the hand moves up for the refrain | 100 |
+| `au-clair-de-la-lune` | Au clair de la lune | Traditional (French) | the thumb moves from C down to G | 92 |
 
 | id | Piece, op. 68 no. | Level | Target tempo (quarters) | Licence |
 | --- | --- | --- | --- | --- |
@@ -91,8 +103,8 @@ the PDF when you want the slurs, dynamics and ornaments.
 ## How they are made
 
 `sources/` holds the Mutopia LilyPond files and the MIDI files Mutopia
-rendered from them, unchanged, and the LilyPond files of the level 1
-arrangements with the MIDI files LilyPond 2.24 rendered from them. `build.py` reads the LilyPond text with a
+rendered from them, unchanged, and the LilyPond files of the level 1 and
+2 arrangements with the MIDI files LilyPond 2.24 rendered from them. `build.py` reads the LilyPond text with a
 small reader for the subset these pieces use, and writes `scores/`. It does
 not run LilyPond or any code in the sources. It needs only the Python
 standard library:
@@ -119,7 +131,7 @@ grades it. Each must come out Good, with no findings.
 
 ## Licences and credits
 
-The level 1 tunes are in the public domain, and their arrangements are
+The level 1 and 2 tunes are in the public domain, and their arrangements are
 dedicated to the public domain under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 

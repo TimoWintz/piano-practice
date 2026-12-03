@@ -99,8 +99,9 @@ Chromium.
 
 ## Start with the included pieces
 
-Eight level 1 tunes in five-finger arrangements (Ode to Joy, Lightly Row,
-When the Saints and others) and sixteen pieces from Schumann's Album for the
+Fourteen tunes in simple arrangements (at level 1: Ode to Joy, Lightly Row,
+When the Saints and others; at level 2: Twinkle, Twinkle, Frère Jacques as a
+round, Oh! Susanna and others) and sixteen pieces from Schumann's Album for the
 Young op. 68 (nos. 1–14, 16 and 18, levels 2 to 4) come with practice
 segments already defined:
 

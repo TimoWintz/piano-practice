@@ -48,6 +48,30 @@ const SCORES: &[(&str, &str)] = &[
         include_str!("../../../repertoire/scores/when-the-saints.musicxml"),
     ),
     (
+        "twinkle-twinkle",
+        include_str!("../../../repertoire/scores/twinkle-twinkle.musicxml"),
+    ),
+    (
+        "frere-jacques",
+        include_str!("../../../repertoire/scores/frere-jacques.musicxml"),
+    ),
+    (
+        "alle-meine-entchen",
+        include_str!("../../../repertoire/scores/alle-meine-entchen.musicxml"),
+    ),
+    (
+        "london-bridge",
+        include_str!("../../../repertoire/scores/london-bridge.musicxml"),
+    ),
+    (
+        "oh-susanna",
+        include_str!("../../../repertoire/scores/oh-susanna.musicxml"),
+    ),
+    (
+        "au-clair-de-la-lune",
+        include_str!("../../../repertoire/scores/au-clair-de-la-lune.musicxml"),
+    ),
+    (
         "schumann-op68-1",
         include_str!("../../../repertoire/scores/schumann-op68-1.musicxml"),
     ),
