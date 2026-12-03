@@ -37,7 +37,7 @@ await page.goto(url);
 await page.getByRole("button", { name: /Bars 5–8/ }).click();
 await page.waitForSelector("#score g.measure");
 check((await page.locator("#score .band").count()) === 4, "bars 5–8 are shaded");
-check(await page.getByText("RH C5 · LH A3").isVisible(), "the cue names the first notes");
+check(await page.getByText("RH D4 B4 · LH G3").isVisible(), "the cue names the first notes");
 await shot("1-ready");
 
 // Record: count-in, then the take ends by itself.
@@ -159,8 +159,8 @@ check((await page.locator("#score g.other-hand").count()) === 0, "both hands: no
 await grid.getByRole("button", { name: /^Right hand at 60%/ }).click();
 await page.waitForSelector("#score g.note.other-hand");
 const heading = await page.locator(".seg-line").textContent();
-check(heading.includes("Right hand · 60% tempo · 3/4 · target 62 quarter notes"), `the heading names the variant (${heading})`);
-check(await page.getByText("RH C5", { exact: true }).isVisible(), "the cue names the right hand's first note only");
+check(heading.includes("Right hand · 60% tempo · 6/8 · target 60 quarter notes"), `the heading names the variant (${heading})`);
+check(await page.getByText("RH D4 B4", { exact: true }).isVisible(), "the cue names the right hand's first notes only");
 const staves = await page.locator("#score g.measure").nth(5).evaluate((m) =>
   [...m.querySelectorAll("g.staff")].map((s) => [s.querySelectorAll("g.note").length, s.querySelectorAll("g.note.other-hand").length]),
 );

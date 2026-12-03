@@ -16,36 +16,68 @@ const LIBRARY: &str = include_str!("../../../repertoire/library.json");
 /// Every score the library names, by piece id.
 const SCORES: &[(&str, &str)] = &[
     (
-        "diabelli-op149-1",
-        include_str!("../../../repertoire/scores/diabelli-op149-1.musicxml"),
-    ),
-    (
-        "diabelli-op149-2",
-        include_str!("../../../repertoire/scores/diabelli-op149-2.musicxml"),
-    ),
-    (
-        "diabelli-op149-3",
-        include_str!("../../../repertoire/scores/diabelli-op149-3.musicxml"),
-    ),
-    (
-        "bach-anh114",
-        include_str!("../../../repertoire/scores/bach-anh114.musicxml"),
-    ),
-    (
-        "bach-anh115",
-        include_str!("../../../repertoire/scores/bach-anh115.musicxml"),
-    ),
-    (
-        "bach-anh116",
-        include_str!("../../../repertoire/scores/bach-anh116.musicxml"),
-    ),
-    (
         "schumann-op68-1",
         include_str!("../../../repertoire/scores/schumann-op68-1.musicxml"),
     ),
     (
         "schumann-op68-2",
         include_str!("../../../repertoire/scores/schumann-op68-2.musicxml"),
+    ),
+    (
+        "schumann-op68-3",
+        include_str!("../../../repertoire/scores/schumann-op68-3.musicxml"),
+    ),
+    (
+        "schumann-op68-4",
+        include_str!("../../../repertoire/scores/schumann-op68-4.musicxml"),
+    ),
+    (
+        "schumann-op68-5",
+        include_str!("../../../repertoire/scores/schumann-op68-5.musicxml"),
+    ),
+    (
+        "schumann-op68-6",
+        include_str!("../../../repertoire/scores/schumann-op68-6.musicxml"),
+    ),
+    (
+        "schumann-op68-7",
+        include_str!("../../../repertoire/scores/schumann-op68-7.musicxml"),
+    ),
+    (
+        "schumann-op68-8",
+        include_str!("../../../repertoire/scores/schumann-op68-8.musicxml"),
+    ),
+    (
+        "schumann-op68-9",
+        include_str!("../../../repertoire/scores/schumann-op68-9.musicxml"),
+    ),
+    (
+        "schumann-op68-10",
+        include_str!("../../../repertoire/scores/schumann-op68-10.musicxml"),
+    ),
+    (
+        "schumann-op68-11",
+        include_str!("../../../repertoire/scores/schumann-op68-11.musicxml"),
+    ),
+    (
+        "schumann-op68-12",
+        include_str!("../../../repertoire/scores/schumann-op68-12.musicxml"),
+    ),
+    (
+        "schumann-op68-13",
+        include_str!("../../../repertoire/scores/schumann-op68-13.musicxml"),
+    ),
+    (
+        "schumann-op68-14",
+        include_str!("../../../repertoire/scores/schumann-op68-14.musicxml"),
+    ),
+    (
+        "schumann-op68-16",
+        include_str!("../../../repertoire/scores/schumann-op68-16.musicxml"),
+    ),
+    (
+        "schumann-op68-18",
+        include_str!("../../../repertoire/scores/schumann-op68-18.musicxml"),
     ),
 ];
 
@@ -274,7 +306,7 @@ mod add_tests {
     #[test]
     fn add_piece_numbers_segments_first_then_variants() {
         let st = Store::open_in_memory().unwrap();
-        let p = &pick(&["bach-anh114".into()], false).unwrap()[0];
+        let p = &pick(&["schumann-op68-18".into()], false).unwrap()[0];
         let added = add_piece(&st, p).unwrap();
         let n = p.segments.len() as i64;
         assert_eq!(

@@ -24,7 +24,8 @@ export function mockBackend(): Backend {
   const labels = new Map<number, Label>();
   let handlers: TakeHandlers | null = null;
   let stop: (() => void) | null = null;
-  let added = new Set<string>(["Minuet in G major, BWV Anh. 114"]);
+  const bundled = "The Reaper's Song, Album for the Young op. 68 no. 18";
+  let added = new Set<string>([bundled]);
 
   const summary = (t: FixtureTake): TakeSummary => ({ ...t.result.take, labelled: labels.has(t.saved.take_id) });
 
@@ -35,12 +36,12 @@ export function mockBackend(): Backend {
         db_path: "(browser preview: nothing is saved)",
         pieces: [
           ...titles.map((title) => ({
-            id: title.startsWith("Minuet") ? "bach-anh114" : null,
+            id: title === bundled ? "schumann-op68-18" : null,
             title,
-            composer: title.startsWith("Minuet") ? "J. S. Bach (attr.)" : null,
-            level: title.startsWith("Minuet") ? 2 : null,
+            composer: title === bundled ? "Robert Schumann" : null,
+            level: title === bundled ? 3 : null,
             licence: null,
-            added: added.has(title) || !title.startsWith("Minuet"),
+            added: added.has(title) || title !== bundled,
             segments: segments
               .filter((s) => s.title === title)
               .map((s) => {
@@ -60,7 +61,7 @@ export function mockBackend(): Backend {
                 };
               }),
           })),
-          { id: "schumann-op68-1", title: "Melodie, op. 68 no. 1", composer: "Robert Schumann", level: 2, licence: null, added: false, segments: [] },
+          { id: "schumann-op68-1", title: "Melody, Album for the Young op. 68 no. 1", composer: "Robert Schumann", level: 2, licence: null, added: false, segments: [] },
         ],
       };
     },

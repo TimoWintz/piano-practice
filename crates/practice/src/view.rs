@@ -175,7 +175,7 @@ mod tests {
     #[test]
     fn view_lists_the_segment_bars_once_with_their_passes() {
         let st = Store::open_in_memory().unwrap();
-        let p = repertoire::pick(&["bach-anh114".into()], false).unwrap();
+        let p = repertoire::pick(&["schumann-op68-18".into()], false).unwrap();
         let segs = repertoire::add_piece(&st, &p[0]).unwrap();
         let five_to_eight = segs.iter().find(|s| s.bars == "5-8").unwrap();
         let v = segment_view(&st, five_to_eight.id).unwrap();
@@ -183,22 +183,27 @@ mod tests {
         assert_eq!(bars, ["5", "6", "7", "8"]);
         assert!(v.bars.iter().all(|b| b.passes == [1]));
         assert_eq!(v.description, "bars 5–8, first time");
-        assert!(v.pdf_url.unwrap().contains("anna-magdalena-04-a4.pdf"));
+        assert!(v
+            .pdf_url
+            .unwrap()
+            .contains("schumann-op68-18-moissonneurs-a4.pdf"));
         assert!(v.cue.lines()[2].starts_with("First notes at bar 5 beat 1"));
 
-        // The whole piece: 32 written bars, the repeated ones with two passes.
+        // The whole piece: 36 written bars, the repeated ones (1-8) with two
+        // passes.
         let all = segs.iter().find(|s| s.bars == "all").unwrap();
         let v = segment_view(&st, all.id).unwrap();
-        assert_eq!(v.bars.len(), 32);
-        assert!(v.bars.iter().all(|b| b.passes == [1, 2]));
-        assert_eq!(v.score_bars.len(), 32);
+        assert_eq!(v.bars.len(), 36);
+        assert!(v.bars[..8].iter().all(|b| b.passes == [1, 2]));
+        assert!(v.bars[8..].iter().all(|b| b.passes == [1]));
+        assert_eq!(v.score_bars.len(), 36);
     }
 
     #[test]
     fn note_table_numbers_staves_and_beats() {
         let xml = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../repertoire/scores/bach-anh114.musicxml"
+            "/../../repertoire/scores/schumann-op68-18.musicxml"
         ))
         .unwrap();
         let t = note_table(&score::parse_musicxml(&xml).unwrap());

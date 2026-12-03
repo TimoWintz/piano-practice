@@ -99,13 +99,13 @@ Chromium.
 
 ## Start with the included pieces
 
-Eight public-domain and openly licensed pieces at levels 1 and 2 (Diabelli
-op. 149, the Anna Magdalena minuets, Schumann op. 68 nos. 1–2) come with
+Sixteen pieces from Schumann's Album for the Young op. 68 (nos. 1–14, 16
+and 18, the first part, "for younger players"), openly licensed, come with
 practice segments already defined:
 
 ```bash
 piano repertoire list
-piano repertoire add bach-anh114
+piano repertoire add schumann-op68-1
 piano record 1 --cold --label         # count-in, play, then answer two questions
 ```
 
@@ -162,11 +162,11 @@ piano export 7 take7.json
 come first:
 
 ```
-Segment 2: Minuet in G major, BWV Anh. 114, bars 5–8, first time
-3/4 at 104 quarter notes per minute; count-in: one bar (3 beats)
-First notes at bar 5 beat 1 (pass 1): RH C5 · LH A3
+Segment 2: The Reaper's Song, Album for the Young op. 68 no. 18, bars 5–8, first time
+6/8 at 100 quarter notes per minute; count-in: one bar (6 beats)
+First notes at bar 5 beat 1 (pass 1): RH D4 B4 · LH G3
 Recording starts now. It ends one beat after the last bar; press Enter to end it sooner, or stop playing for 4 s.
-  1 2 3  play!
+  1 2 3 4 5 6  play!
 End of the segment.
 ```
 

@@ -449,10 +449,10 @@ fn every_repertoire_segment_grades_a_clean_take_as_good() {
             );
         }
     }
-    assert_eq!(id, 62);
-    let (ok, out) = piano(&db, &["repertoire", "add", "bach-anh114"]);
+    assert_eq!(id, 129);
+    let (ok, out) = piano(&db, &["repertoire", "add", "schumann-op68-18"]);
     assert!(
-        ok && out.contains("segment   23  1-4"),
+        ok && out.contains("segment  120  1-4"),
         "adding again reuses the segments: {out}"
     );
 }
@@ -461,7 +461,7 @@ fn every_repertoire_segment_grades_a_clean_take_as_good() {
 fn one_hand_variants_expect_that_hand_alone() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("log.sqlite3");
-    let (ok, out) = piano(&db, &["repertoire", "add", "bach-anh114"]);
+    let (ok, out) = piano(&db, &["repertoire", "add", "schumann-op68-18"]);
     assert!(ok, "{out}");
     let (ok, list) = piano(&db, &["segment", "list"]);
     assert!(ok, "{list}");
@@ -473,7 +473,7 @@ fn one_hand_variants_expect_that_hand_alone() {
     let words: Vec<&str> = row.split_whitespace().collect();
     let id = words[0];
     let bpm = words[words.iter().position(|w| *w == "bpm").unwrap() - 1];
-    let score = "repertoire/scores/bach-anh114.musicxml";
+    let score = "repertoire/scores/schumann-op68-18.musicxml";
     let take = |hands: &str| {
         let path = dir.path().join(format!("{hands}.json"));
         let (ok, out) = piano(

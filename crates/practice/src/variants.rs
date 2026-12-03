@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn ensure_variants_backfills_bases_once() {
         let st = Store::open_in_memory().unwrap();
-        let p = &repertoire::pick(&["bach-anh114".into()], false).unwrap()[0];
+        let p = &repertoire::pick(&["schumann-op68-18".into()], false).unwrap()[0];
         let (score, xml) = repertoire::score_of(p).unwrap();
         st.put_score(&score.revision, &score.title, None, xml, "now")
             .unwrap();
@@ -121,7 +121,7 @@ mod tests {
             .put_segment(
                 &NewSegment {
                     score_revision: &score.revision,
-                    name: "Minuet, bars 5-8",
+                    name: "Reaper's Song, bars 5-8",
                     spec: "5-8",
                     unfolded_start: seg.start,
                     unfolded_end: seg.end,
@@ -141,7 +141,7 @@ mod tests {
             .find(|r| r.hands == Hands::Right && r.tempo_percent == 60)
             .unwrap();
         assert_eq!(rh60.target_bpm, 60.0);
-        assert_eq!(rh60.name, "Minuet, bars 5-8, right hand at 60%");
+        assert_eq!(rh60.name, "Reaper's Song, bars 5-8, right hand at 60%");
         assert!(rows.iter().all(|r| r.unfolded_start == base.unfolded_start));
     }
 }

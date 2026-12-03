@@ -40,7 +40,7 @@ fn define(st: &Store, score: &str, bars: &str, name: &str, bpm: f64) -> i64 {
 #[ignore]
 fn write_ui_fixtures() {
     let mut st = Store::open_in_memory().unwrap();
-    let piece = repertoire::pick(&["bach-anh114".into()], false).unwrap();
+    let piece = repertoire::pick(&["schumann-op68-18".into()], false).unwrap();
     let added = repertoire::add_piece(&st, &piece[0]).unwrap();
     let five_to_eight = added.iter().find(|s| s.bars == "5-8").unwrap().id;
     let five = define(
@@ -62,7 +62,7 @@ fn write_ui_fixtures() {
     for (segment, file, cold) in [
         (
             five_to_eight,
-            "apps/desktop/test/takes/bach-anh114-5-8.json",
+            "apps/desktop/test/takes/schumann-op68-18-5-8.json",
             true,
         ),
         (five, "corpus/takes/wrong_note.json", true),

@@ -116,7 +116,7 @@ enum Command {
 enum RepertoireCmd {
     /// List the pieces
     List,
-    /// Add pieces and their segments: `piano repertoire add bach-anh114`
+    /// Add pieces and their segments: `piano repertoire add schumann-op68-1`
     Add {
         ids: Vec<String>,
         /// Add every piece
