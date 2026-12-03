@@ -1110,6 +1110,312 @@
         }
       ],
       "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-18-moissonneurs/schumann-op68-18-moissonneurs-a4.pdf"
+    },
+    {
+      "id": "bartok-for-children-1",
+      "title": "Süssünk, süssünk valamit, For Children book 1 no. 1",
+      "composer": "Béla Bartók",
+      "level": 2,
+      "tempo": 112,
+      "licence": "CC0 1.0",
+      "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/bartok-for-children-1.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "bartok-for-children-2",
+      "title": "Süss fel nap, For Children book 1 no. 2",
+      "composer": "Béla Bartók",
+      "level": 2,
+      "tempo": 76,
+      "licence": "CC0 1.0",
+      "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/bartok-for-children-2.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "25-29"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "bartok-for-children-3",
+      "title": "Elvesztettem páromat, For Children book 1 no. 3",
+      "composer": "Béla Bartók",
+      "level": 2,
+      "tempo": 72,
+      "licence": "CC0 1.0",
+      "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/bartok-for-children-3.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-7"
+        },
+        {
+          "bars": "8-10"
+        },
+        {
+          "bars": "11-14"
+        },
+        {
+          "bars": "15-18"
+        },
+        {
+          "bars": "19-25"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "bartok-for-children-4",
+      "title": "Elvesztettem zsebkendőmet, For Children book 1 no. 4",
+      "composer": "Béla Bartók",
+      "level": 3,
+      "tempo": 112,
+      "licence": "CC0 1.0",
+      "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/bartok-for-children-4.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "25-30"
+        },
+        {
+          "bars": "31-34"
+        },
+        {
+          "bars": "35-40"
+        },
+        {
+          "bars": "41-46"
+        },
+        {
+          "bars": "47-51"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "bartok-for-children-5",
+      "title": "Cickom, cickom, For Children book 1 no. 5",
+      "composer": "Béla Bartók",
+      "level": 3,
+      "tempo": 96,
+      "licence": "CC0 1.0",
+      "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/bartok-for-children-5.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-18"
+        },
+        {
+          "bars": "19-22"
+        },
+        {
+          "bars": "23-26"
+        },
+        {
+          "bars": "27-32"
+        },
+        {
+          "bars": "33-36"
+        },
+        {
+          "bars": "37-40"
+        },
+        {
+          "bars": "41-44"
+        },
+        {
+          "bars": "45-48"
+        },
+        {
+          "bars": "49-52"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "bartok-for-children-6",
+      "title": "Hej tulipán, tulipán, For Children book 1 no. 6",
+      "composer": "Béla Bartók",
+      "level": 2,
+      "tempo": 112,
+      "licence": "CC0 1.0",
+      "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/bartok-for-children-6.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-8"
+        },
+        {
+          "bars": "9-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-28"
+        },
+        {
+          "bars": "29-32"
+        },
+        {
+          "bars": "33-40"
+        },
+        {
+          "bars": "41-44"
+        },
+        {
+          "bars": "45-49"
+        },
+        {
+          "bars": "50-57"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "bartok-for-children-7",
+      "title": "Keresd meg a tűt, For Children book 1 no. 7",
+      "composer": "Béla Bartók",
+      "level": 3,
+      "tempo": 66,
+      "licence": "CC0 1.0",
+      "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/bartok-for-children-7.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
     }
   ]
 }

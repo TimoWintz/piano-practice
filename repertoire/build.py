@@ -1092,6 +1092,7 @@ def check_against_midi(piece, staves, reps, length, unisons=()):
     steal_max = division // 4
     for (hand, mine), track in zip(parts, tracks[: len(parts)]):
         want = sorted((int(n["t"] * 4 * division), int((n["t"] + n["dur"]) * 4 * division), n["pitch"]) for n in mine)
+        detached = {(int(n["t"] * 4 * division), n["pitch"]) for n in mine if n.get("staccato")}
         have = list(track)
         # Exact matches first, so that short written notes (32nds) are not
         # taken for grace notes.
@@ -1101,6 +1102,14 @@ def check_against_midi(piece, staves, reps, length, unisons=()):
                 have.remove(w)
             else:
                 left.append(w)
+        # LilyPond (2.24 at least) shortens a staccato note in the MIDI.
+        shortened = 0
+        for w in [w for w in left if (w[0], w[2]) in detached]:
+            cut = next((h for h in have if h[0] == w[0] and h[2] == w[2] and h[1] < w[1]), None)
+            if cut is not None:
+                have.remove(cut)
+                left.remove(w)
+                shortened += 1
         graces = [h for h in have if h[1] - h[0] <= grace_max]
         for g in graces:
             have.remove(g)
@@ -1122,6 +1131,8 @@ def check_against_midi(piece, staves, reps, length, unisons=()):
                 missing.append(w)
         if graces:
             notes_info.append(f"{hand} hand: {len(graces)} rendered grace notes ignored")
+        if shortened:
+            notes_info.append(f"{hand} hand: {shortened} staccato notes shortened in the MIDI")
         if unexplained:
             notes_info.append(f"{hand} hand: {unexplained} notes end a grace note early")
         if missing:

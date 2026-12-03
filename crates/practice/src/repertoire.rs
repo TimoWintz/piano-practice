@@ -135,6 +135,34 @@ const SCORES: &[(&str, &str)] = &[
         "schumann-op68-18",
         include_str!("../../../repertoire/scores/schumann-op68-18.musicxml"),
     ),
+    (
+        "bartok-for-children-1",
+        include_str!("../../../repertoire/scores/bartok-for-children-1.musicxml"),
+    ),
+    (
+        "bartok-for-children-2",
+        include_str!("../../../repertoire/scores/bartok-for-children-2.musicxml"),
+    ),
+    (
+        "bartok-for-children-3",
+        include_str!("../../../repertoire/scores/bartok-for-children-3.musicxml"),
+    ),
+    (
+        "bartok-for-children-4",
+        include_str!("../../../repertoire/scores/bartok-for-children-4.musicxml"),
+    ),
+    (
+        "bartok-for-children-5",
+        include_str!("../../../repertoire/scores/bartok-for-children-5.musicxml"),
+    ),
+    (
+        "bartok-for-children-6",
+        include_str!("../../../repertoire/scores/bartok-for-children-6.musicxml"),
+    ),
+    (
+        "bartok-for-children-7",
+        include_str!("../../../repertoire/scores/bartok-for-children-7.musicxml"),
+    ),
 ];
 
 #[derive(Deserialize)]

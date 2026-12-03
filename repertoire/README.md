@@ -1,6 +1,6 @@
 # Starter repertoire
 
-Three sets, with practice segments already defined:
+Four sets, with practice segments already defined:
 
 - **Level 1: eight tunes** in five-finger arrangements written for this app:
   folk songs and a few famous melodies. The melody stays in one hand
@@ -11,6 +11,9 @@ Three sets, with practice segments already defined:
 - **Levels 2–4: sixteen pieces from Robert Schumann's *Album for the Young*
   op. 68**: nos. 1–14, 16 and 18, the first part of the album, "for younger
   players". Nos. 15 and 17 are not on Mutopia yet.
+- **Levels 2–3: seven pieces from Béla Bartók's *For Children*, book 1**:
+  nos. 1–7, folk-song settings, transcribed for this app from the first
+  edition of 1909.
 
 ```bash
 piano repertoire list
@@ -63,6 +66,21 @@ Joy it plays the melody's one low G.
 | `schumann-op68-16` | First Loss | 3 | 60 | CC BY-SA 2.5 |
 | `schumann-op68-18` | The Reaper's Song | 3 | 100 | CC BY-SA 2.5 |
 
+| id | Folk song (book 1 no.) | Level | Target tempo (quarters) |
+| --- | --- | --- | --- |
+| `bartok-for-children-1` | Süssünk, süssünk valamit (1) | 2 | 112 |
+| `bartok-for-children-2` | Süss fel nap (2) | 2 | 76 |
+| `bartok-for-children-3` | Elvesztettem páromat (3) | 2 | 72 |
+| `bartok-for-children-4` | Elvesztettem zsebkendőmet (4) | 3 | 112 |
+| `bartok-for-children-5` | Cickom, cickom (5) | 3 | 96 |
+| `bartok-for-children-6` | Hej tulipán, tulipán (6) | 2 | 112 |
+| `bartok-for-children-7` | Keresd meg a tűt (7) | 3 | 66 |
+
+The first edition prints numbers only; the titles are the first lines of the
+songs, from its notes. Bartók revised the set in 1945. The revision is still
+under copyright, so these follow the 1909 text, which differs from it in
+places.
+
 Levels follow the ladder in [docs/DESIGN.md](../docs/DESIGN.md): 2 for
 melody and accompaniment with position shifts, 3 for chords, articulation and
 faster tempos, 4 where one hand holds two voices. They are a starting guess.
@@ -96,6 +114,11 @@ The Schumann pieces are plain practice editions, made for grading from MIDI:
   source's fingering. Dynamics, slurs, clef changes and text are not
   carried over.
 
+The Bartók transcriptions keep the first edition's notes, fingering, slurs,
+dynamics and clefs in the LilyPond source; the same rules apply to what
+reaches the app. In book 1 no. 7, bar 12, the edition prints an optional E4
+in brackets on top of the left hand's chord; it is left out.
+
 `piano score SEGMENT` shows these practice editions, with the segment's bars
 highlighted, and links the full Mutopia PDF of the same source. Read from
 the PDF when you want the slurs, dynamics and ornaments.
@@ -104,7 +127,8 @@ the PDF when you want the slurs, dynamics and ornaments.
 
 `sources/` holds the Mutopia LilyPond files and the MIDI files Mutopia
 rendered from them, unchanged, and the LilyPond files of the level 1 and
-2 arrangements with the MIDI files LilyPond 2.24 rendered from them. `build.py` reads the LilyPond text with a
+2 arrangements and the Bartók transcriptions, with the MIDI files LilyPond
+2.24 rendered from them. `build.py` reads the LilyPond text with a
 small reader for the subset these pieces use, and writes `scores/`. It does
 not run LilyPond or any code in the sources. It needs only the Python
 standard library:
@@ -119,9 +143,11 @@ Every piece is checked twice:
 1. **Against the source's MIDI.** Each note read from the source must match a
    note in the MIDI that LilyPond rendered from the same file, in pitch,
    onset and duration. Repeats are unfolded where the MIDI is unfolded.
-   Grace notes are the only allowed difference: LilyPond renders them as
-   very short notes that take time from the note before, and in nos. 9 and
-   13 it also ends one note of the other voice a grace note's length early.
+   Grace notes and staccato are the only allowed differences: LilyPond
+   renders grace notes as very short notes that take time from the note
+   before, and in nos. 9 and 13 it also ends one note of the other voice a
+   grace note's length early. LilyPond 2.24 also shortens staccato notes in
+   the MIDI, so a staccato note may end early there.
 2. **Against the app's importer** (with `--piano`). `piano synth` renders
    every expected note of the generated MusicXML. The notes must equal the
    ones read from the source, staccato included.
@@ -141,6 +167,13 @@ under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), the
 others under [CC BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/).
 The MusicXML here is a derivative and is licensed under the same licence as
 its source.
+
+Bartók's *For Children* was first published by Rozsnyai Károly, Budapest,
+in 1909 (plates R.K. 376–378); that edition is in the public domain. The
+transcriptions of book 1 nos. 1–7 were made from a scan of it (IMSLP #893790)
+and are dedicated to the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The revised
+edition of 1945 was not used.
 
 Each score carries its licence and credit in `<rights>`, and its source URL
 in `<source>`.

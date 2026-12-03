@@ -449,7 +449,7 @@ fn every_repertoire_segment_grades_a_clean_take_as_good() {
             );
         }
     }
-    assert_eq!(id, 185);
+    assert_eq!(id, 245);
     let (ok, out) = piano(&db, &["repertoire", "add", "schumann-op68-18"]);
     assert!(
         ok && out.contains("segment  176  1-4"),
