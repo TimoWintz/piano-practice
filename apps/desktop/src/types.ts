@@ -49,6 +49,21 @@ export interface Cue {
   count_in_clicks: number;
   /** Lowest and highest pitch of the segment (absent in older fixtures). */
   range?: [number, number] | null;
+  /** The segment's bars in playing order, repeats unfolded. */
+  bars: CueBar[];
+  /** Seconds from the segment's first beat to the end of its last bar. */
+  length: number;
+  /** Seconds from the segment's first beat to its first note. */
+  first_onset: number;
+}
+
+export interface CueBar {
+  /** Written measure index. */
+  measure: number;
+  bar: string;
+  pass: number;
+  /** Seconds after the segment's first beat, at the target tempo. */
+  start: number;
 }
 
 export interface SegmentView {
@@ -135,6 +150,8 @@ export type CaptureEvent =
   | { event: "count"; n: number; i: number; of: number }
   | { event: "play" }
   | { event: "tick"; n: number }
+  | { event: "bar"; index: number; measure: number; pass: number }
+  | { event: "end" }
   | { event: "note"; count: number }
   | { event: "echoes_removed"; count: number }
   | { event: "capture_failed"; reason: string };

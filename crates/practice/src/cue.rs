@@ -16,6 +16,20 @@ pub struct FirstNotes {
     pub hands: Vec<String>,
 }
 
+/// A bar of the segment in playing order, and when it starts.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CueBar {
+    /// Written measure index.
+    pub measure: usize,
+    /// The bar's number as printed.
+    pub bar: String,
+    /// 1-based visit of the bar.
+    pub pass: u32,
+    /// After the segment's first beat, at the target tempo.
+    #[serde(with = "secs")]
+    pub start: Duration,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Cue {
     /// `Segment 2: Minuet in G major, BWV Anh. 114, bars 5–8, first time`
@@ -33,6 +47,15 @@ pub struct Cue {
     pickup_beats: u32,
     /// Lowest and highest pitch of the segment, for a virtual piano.
     pub range: Option<(u8, u8)>,
+    /// The segment's bars in playing order, repeats unfolded.
+    pub bars: Vec<CueBar>,
+    /// From the segment's first beat to the end of its last bar.
+    #[serde(with = "secs")]
+    pub length: Duration,
+    /// When the first note is due after the segment's first beat (later
+    /// than the beat if the segment opens with a rest).
+    #[serde(with = "secs")]
+    pub first_onset: Duration,
 }
 
 mod secs {
@@ -80,7 +103,24 @@ pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
     let first = &score.measures[score.unfolded[l.segment.start].measure];
     let time = first.time;
     let beat_q = time.beat_len();
-    let beat = Duration::from_secs_f64(score::q_to_f64(beat_q) * 60.0 / target_bpm);
+    let at = |q: Q| Duration::from_secs_f64(score::q_to_f64(q).max(0.0) * 60.0 / target_bpm);
+    let beat = at(beat_q);
+    let seg_start = score.unfolded_start[l.segment.start];
+    let bars = (l.segment.start..=l.segment.end)
+        .map(|u| {
+            let um = score.unfolded[u];
+            CueBar {
+                measure: um.measure,
+                bar: score.measure_label(um.measure).to_string(),
+                pass: um.pass,
+                start: at(score.unfolded_start[u] - seg_start),
+            }
+        })
+        .collect();
+    let last = l.segment.end;
+    let length = at(score.unfolded_start[last]
+        + score.measures[score.unfolded[last].measure].duration
+        - seg_start);
     // A pickup bar starts late: count the beats before it too.
     let pickup_beats = if first.implicit && first.duration < time.measure_len() {
         score::q_to_f64((time.measure_len() - first.duration) / beat_q).round() as u32
@@ -138,6 +178,9 @@ pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
             .map(|n| n.pitch)
             .min()
             .zip(expected.iter().map(|n| n.pitch).max()),
+        bars,
+        length,
+        first_onset: expected.first().map_or(Duration::ZERO, |n| at(n.onset)),
     }
 }
 
@@ -167,6 +210,18 @@ mod tests {
             "{lines:?}"
         );
         assert_eq!(cue(&l, 120.0, 0).count_in_clicks, 0);
+        // Four 3/4 bars at 120: a bar every 1.5 s, 6 s in all.
+        let bars: Vec<_> = c
+            .bars
+            .iter()
+            .map(|b| (b.bar.as_str(), b.pass, b.start.as_millis()))
+            .collect();
+        assert_eq!(
+            bars,
+            [("5", 1, 0), ("6", 1, 1500), ("7", 1, 3000), ("8", 1, 4500)]
+        );
+        assert_eq!(c.length, Duration::from_secs(6));
+        assert_eq!(c.first_onset, Duration::ZERO);
         assert_eq!(cue(&l, 120.0, 2).count_in_clicks, 6);
 
         // The left hand alone: only its notes are named and ranged.
@@ -197,6 +252,9 @@ mod tests {
 </part></score-partwise>"#;
         let c = cue(&loaded(xml, "0-1"), 90.0, 1);
         assert_eq!(c.count_in_clicks, 5);
+        // The pickup's one beat, then a full bar.
+        assert_eq!(c.bars[1].start, Duration::from_secs_f64(60.0 / 90.0));
+        assert_eq!(c.length, Duration::from_secs_f64(4.0 * 60.0 / 90.0));
         assert_eq!(
             c.tempo_line(),
             "3/4 at 90 quarter notes per minute; count-in: 5 beats"

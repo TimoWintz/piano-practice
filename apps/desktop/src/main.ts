@@ -91,7 +91,16 @@ type Phase =
   | { kind: "empty" }
   | { kind: "ready" }
   | { kind: "starting" }
-  | { kind: "recording"; count: { n: number; i: number; of: number } | null; playing: boolean; notes: number; since: number; notices: string[] }
+  | {
+      kind: "recording";
+      count: { n: number; i: number; of: number } | null;
+      playing: boolean;
+      /** The bar the segment is at, by the target tempo: an index into cue.bars. */
+      bar: number | null;
+      notes: number;
+      since: number;
+      notices: string[];
+    }
   | { kind: "saving"; notices: string[] }
   | { kind: "label"; saved: Saved; rating: Rating | null; slips: Slip[]; slipKind: SlipKind; pass: number; message: string | null }
   | { kind: "report"; result: TakeResult; saved: Saved | null; heldOut: boolean | null };
@@ -123,6 +132,7 @@ function setPhase(p: Phase) {
   state.phase = p;
   if (p.kind !== "starting" && p.kind !== "recording") state.keyTake = false;
   score.picking = p.kind === "label";
+  if (p.kind !== "recording") score.setNow(null);
   clearInterval(ticker);
   if (p.kind === "recording") ticker = window.setInterval(renderPanel, 250);
   renderPanel();
@@ -409,7 +419,7 @@ function readyPanel(): Node[] {
       h("span", { class: "dot" }),
       "Record",
     ),
-    h("p", { class: "muted small center" }, "Space starts and stops. The take also ends after 4 s of silence."),
+    h("p", { class: "muted small center" }, "Space starts and stops. The take ends by itself one beat after the last bar, or after 4 s of silence."),
   );
   if (s.keyboard) out.push(h("p", { class: "notice" }, "You will play on the computer keyboard, not the piano (see Piano and clicks)."));
   out.push(settingsDetails(set));
@@ -513,6 +523,19 @@ function recordingPanel(p: Extract<Phase, { kind: "recording" }>): Node[] {
     }
   } else if (!p.playing) {
     counter.append(h("span", { class: "wait" }, "Get ready"));
+  } else if (p.bar !== null && v.cue.bars[p.bar]) {
+    const bars = v.cue.bars;
+    const b = bars[p.bar];
+    const repeated = bars.some((o) => o.measure === b.measure && o.pass !== b.pass);
+    counter.append(
+      h(
+        "div",
+        { class: "bar-now" },
+        h("span", { class: "bar-label" }, `Bar ${b.bar}`),
+        h("span", { class: "bar-of" }, [repeated ? `pass ${b.pass}` : null, `${p.bar + 1} of ${bars.length}`].filter(Boolean).join(" · ")),
+        h("span", { class: "bar-track" }, ...bars.map((_, i) => h("span", { class: i === p.bar ? "now" : i < p.bar! ? "past" : "" }))),
+      ),
+    );
   } else {
     counter.append(h("span", { class: "play" }, "Play"));
   }
@@ -527,7 +550,7 @@ function recordingPanel(p: Extract<Phase, { kind: "recording" }>): Node[] {
     ),
     ...p.notices.map((n) => h("p", { class: "notice" }, n)),
     h("button", { class: "stop", onclick: () => void state.api.stopTake(), title: "Space" }, "Stop"),
-    h("p", { class: "muted small center" }, "Or stop playing for 4 s."),
+    h("p", { class: "muted small center" }, "It stops by itself one beat after the last bar, or after 4 s of silence."),
   );
   return out;
 }
@@ -567,7 +590,7 @@ async function startTake() {
 function onCaptureEvent(e: CaptureEvent) {
   let p = state.phase;
   if (p.kind === "starting") {
-    p = { kind: "recording", count: null, playing: false, notes: 0, since: Date.now(), notices: [] };
+    p = { kind: "recording", count: null, playing: false, bar: null, notes: 0, since: Date.now(), notices: [] };
     setPhase(p);
   }
   if (p.kind !== "recording") return;
@@ -583,6 +606,11 @@ function onCaptureEvent(e: CaptureEvent) {
     case "play":
     case "ready":
       p.playing = true;
+      break;
+    case "bar":
+      p.playing = true;
+      p.bar = e.index;
+      score.setNow(e.measure);
       break;
     case "note":
       p.notes = e.count;

@@ -2,8 +2,9 @@
 // from real segment views and saved takes (test/fixtures.json, written by
 // `cargo test -p practice --test ui_fixtures -- --ignored`).
 //
-// Record plays the count-in at the segment's tempo, "receives" a few notes,
-// and saves the next fixture take recorded on that segment.
+// Record plays the count-in at the segment's tempo, "receives" a few notes
+// while it goes through the bars, and at the end saves the next fixture take
+// recorded on that segment.
 
 import fixtures from "./fixtures.json";
 import { fixtureViews } from "./fixtureviews";
@@ -100,9 +101,15 @@ export function mockBackend(): Backend {
       for (let i = 0; i < n; i++) {
         at(400 + i * beat, () => h.event({ event: "count", n: (i % s.cue.beats_per_bar) + 1, i, of: n }));
       }
-      at(400 + n * beat, () => h.event({ event: n ? "play" : "ready" }));
-      for (let k = 1; k <= 12; k++) at(400 + n * beat + k * beat * 0.5, () => h.event({ event: "note", count: k }));
-      at(400 + n * beat + 12 * beat * 0.5 + 1500, finish);
+      const play = 400 + n * beat;
+      at(play, () => h.event({ event: n ? "play" : "ready" }));
+      // The bars at the take's tempo, then the end one beat after the last.
+      const scale = (s.target_bpm / (req.tempo ?? s.target_bpm)) * 1000;
+      s.cue.bars.forEach((b, index) => at(play + b.start * scale, () => h.event({ event: "bar", index, measure: b.measure, pass: b.pass })));
+      const end = play + s.cue.length * scale + beat;
+      for (let k = 1; k <= 12; k++) at(play + ((k - 1) / 12) * s.cue.length * scale, () => h.event({ event: "note", count: k }));
+      at(end, () => h.event({ event: "end" }));
+      at(end, finish);
     },
     async stopTake() {
       stop?.();

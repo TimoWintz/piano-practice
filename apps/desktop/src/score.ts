@@ -1,6 +1,7 @@
 // The score pane: Verovio engraves the whole piece with every bar numbered,
 // the segment's bars are shaded, the hand a one-hand segment leaves out is
-// greyed, and a take's results are drawn on the notes. Clicking a note or a bar reports where, for labelling.
+// greyed, the bar being played is marked during a take, and a take's
+// results are drawn on the notes. Clicking a note or a bar reports where, for labelling.
 
 import createVerovioModule from "verovio/wasm";
 import { VerovioToolkit } from "verovio/esm";
@@ -44,6 +45,8 @@ export class ScoreView {
   private width = 0;
   private marks: NoteMark[] = [];
   private markers: Marker[] = [];
+  /** Written measure the take is at, if one is running. */
+  private now: number | null = null;
   private resizeTimer = 0;
   /** Called with the bar (and beat, for a note) the player clicked. */
   onSpot: ((spot: ScoreSpot) => void) | null = null;
@@ -76,6 +79,7 @@ export class ScoreView {
     this.view = view;
     this.marks = [];
     this.markers = [];
+    this.now = null;
     if (newScore) this.status("Engraving the score…");
     try {
       await this.render();
@@ -129,6 +133,7 @@ export class ScoreView {
     this.shade();
     this.dimOtherHand();
     this.drawMarks();
+    this.drawNow(false);
   }
 
   private measures(): SVGGElement[] {
@@ -151,6 +156,34 @@ export class ScoreView {
       r.setAttribute("class", "band");
       m.insertBefore(r, m.firstChild);
     }
+  }
+
+  /** Mark the bar a take is at (a written measure index), and keep it in
+   * view; null clears the mark. */
+  setNow(measure: number | null) {
+    this.now = measure;
+    this.drawNow(true);
+  }
+
+  private drawNow(scroll: boolean) {
+    this.el.querySelectorAll(".now-bar").forEach((r) => r.remove());
+    if (this.now === null) return;
+    const m = this.measures()[this.now];
+    if (!m) return;
+    const box = staffBox(m);
+    const pad = box.height * 0.12;
+    const r = document.createElementNS(SVG_NS, "rect");
+    r.setAttribute("x", String(box.x));
+    r.setAttribute("y", String(box.y - pad));
+    r.setAttribute("width", String(box.width));
+    r.setAttribute("height", String(box.height + 2 * pad));
+    r.setAttribute("class", "now-bar");
+    // Above the segment's shading, below the notes.
+    m.insertBefore(r, m.querySelector(":scope > .band")?.nextSibling ?? m.firstChild);
+    if (!scroll) return;
+    const s = m.getBoundingClientRect();
+    const v = this.el.getBoundingClientRect();
+    if (s.top < v.top || s.bottom > v.bottom) m.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 
   /** Grey the notes a one-hand segment does not ask for, with the stems,
