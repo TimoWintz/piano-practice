@@ -1,6 +1,246 @@
 {
   "pieces": [
     {
+      "id": "hot-cross-buns",
+      "title": "Hot Cross Buns",
+      "composer": "Traditional (English)",
+      "level": 1,
+      "tempo": 80,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/hot-cross-buns.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "mary-had-a-little-lamb",
+      "title": "Mary Had a Little Lamb",
+      "composer": "Traditional (American)",
+      "level": 1,
+      "tempo": 92,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/mary-had-a-little-lamb.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "lightly-row",
+      "title": "Lightly Row (Hänschen klein)",
+      "composer": "Traditional (German)",
+      "level": 1,
+      "tempo": 92,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/lightly-row.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "go-tell-aunt-rhody",
+      "title": "Go Tell Aunt Rhody",
+      "composer": "Traditional (American)",
+      "level": 1,
+      "tempo": 84,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/go-tell-aunt-rhody.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "ode-to-joy",
+      "title": "Ode to Joy, from Symphony no. 9",
+      "composer": "Ludwig van Beethoven",
+      "level": 1,
+      "tempo": 84,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/ode-to-joy.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "jingle-bells",
+      "title": "Jingle Bells (refrain)",
+      "composer": "James Lord Pierpont",
+      "level": 1,
+      "tempo": 100,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/jingle-bells.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "new-world-largo",
+      "title": "Largo theme, from the New World Symphony",
+      "composer": "Antonín Dvořák",
+      "level": 1,
+      "tempo": 60,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/new-world-largo.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "when-the-saints",
+      "title": "When the Saints Go Marching In",
+      "composer": "Traditional (American)",
+      "level": 1,
+      "tempo": 92,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/when-the-saints.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
       "id": "schumann-op68-1",
       "title": "Melody, Album for the Young op. 68 no. 1",
       "composer": "Robert Schumann",

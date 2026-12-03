@@ -449,10 +449,10 @@ fn every_repertoire_segment_grades_a_clean_take_as_good() {
             );
         }
     }
-    assert_eq!(id, 129);
+    assert_eq!(id, 161);
     let (ok, out) = piano(&db, &["repertoire", "add", "schumann-op68-18"]);
     assert!(
-        ok && out.contains("segment  120  1-4"),
+        ok && out.contains("segment  152  1-4"),
         "adding again reuses the segments: {out}"
     );
 }

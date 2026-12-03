@@ -16,6 +16,38 @@ const LIBRARY: &str = include_str!("../../../repertoire/library.json");
 /// Every score the library names, by piece id.
 const SCORES: &[(&str, &str)] = &[
     (
+        "hot-cross-buns",
+        include_str!("../../../repertoire/scores/hot-cross-buns.musicxml"),
+    ),
+    (
+        "mary-had-a-little-lamb",
+        include_str!("../../../repertoire/scores/mary-had-a-little-lamb.musicxml"),
+    ),
+    (
+        "lightly-row",
+        include_str!("../../../repertoire/scores/lightly-row.musicxml"),
+    ),
+    (
+        "go-tell-aunt-rhody",
+        include_str!("../../../repertoire/scores/go-tell-aunt-rhody.musicxml"),
+    ),
+    (
+        "ode-to-joy",
+        include_str!("../../../repertoire/scores/ode-to-joy.musicxml"),
+    ),
+    (
+        "jingle-bells",
+        include_str!("../../../repertoire/scores/jingle-bells.musicxml"),
+    ),
+    (
+        "new-world-largo",
+        include_str!("../../../repertoire/scores/new-world-largo.musicxml"),
+    ),
+    (
+        "when-the-saints",
+        include_str!("../../../repertoire/scores/when-the-saints.musicxml"),
+    ),
+    (
         "schumann-op68-1",
         include_str!("../../../repertoire/scores/schumann-op68-1.musicxml"),
     ),

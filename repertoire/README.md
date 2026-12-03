@@ -1,17 +1,36 @@
 # Starter repertoire
 
-Sixteen pieces from Robert Schumann's *Album for the Young* op. 68: nos. 1–14,
-16 and 18, the first part of the album, "for younger players". Nos. 15 and 17
-are not on Mutopia yet. Each comes with practice segments already defined:
+Two sets, with practice segments already defined:
+
+- **Level 1: eight tunes** in five-finger arrangements written for this app:
+  folk songs and a few famous melodies. The melody stays in one hand
+  position and the other hand holds one note at a time.
+- **Levels 2–4: sixteen pieces from Robert Schumann's *Album for the Young*
+  op. 68**: nos. 1–14, 16 and 18, the first part of the album, "for younger
+  players". Nos. 15 and 17 are not on Mutopia yet.
 
 ```bash
 piano repertoire list
-piano repertoire add schumann-op68-1        # or --all
+piano repertoire add ode-to-joy             # or --all
 piano segment list
 ```
 
 The scores and `library.json` are compiled into the `piano` binary, so these
 commands work from any directory.
+
+| id | Tune | Composer | Hand position | Target tempo (quarters) |
+| --- | --- | --- | --- | --- |
+| `hot-cross-buns` | Hot Cross Buns | Traditional (English) | C | 80 |
+| `mary-had-a-little-lamb` | Mary Had a Little Lamb | Traditional (American) | C | 92 |
+| `lightly-row` | Lightly Row (Hänschen klein) | Traditional (German) | C | 92 |
+| `go-tell-aunt-rhody` | Go Tell Aunt Rhody | Traditional (American) | G | 84 |
+| `ode-to-joy` | Ode to Joy, from Symphony no. 9 | Ludwig van Beethoven | C | 84 |
+| `jingle-bells` | Jingle Bells (refrain) | James Lord Pierpont | C | 100 |
+| `new-world-largo` | Largo theme, from the New World Symphony | Antonín Dvořák | G | 60 |
+| `when-the-saints` | When the Saints Go Marching In | Traditional (American) | C | 92 |
+
+In Hot Cross Buns the left hand takes the tune the second time; in Ode to
+Joy it plays the melody's one low G.
 
 | id | Piece, op. 68 no. | Level | Target tempo (quarters) | Licence |
 | --- | --- | --- | --- | --- |
@@ -50,7 +69,7 @@ use another one.
 
 ## The practice editions
 
-These are plain practice editions, made for grading from MIDI:
+The Schumann pieces are plain practice editions, made for grading from MIDI:
 
 - **Grace notes are left out** (nos. 7, 9, 11, 13 and 18). Play them, or
   not; the evaluator does not handle ornaments yet.
@@ -72,7 +91,8 @@ the PDF when you want the slurs, dynamics and ornaments.
 ## How they are made
 
 `sources/` holds the Mutopia LilyPond files and the MIDI files Mutopia
-rendered from them, unchanged. `build.py` reads the LilyPond text with a
+rendered from them, unchanged, and the LilyPond files of the level 1
+arrangements with the MIDI files LilyPond 2.24 rendered from them. `build.py` reads the LilyPond text with a
 small reader for the subset these pieces use, and writes `scores/`. It does
 not run LilyPond or any code in the sources. It needs only the Python
 standard library:
@@ -84,7 +104,7 @@ python3 repertoire/build.py --check --piano target/debug/piano
 
 Every piece is checked twice:
 
-1. **Against Mutopia's MIDI.** Each note read from the source must match a
+1. **Against the source's MIDI.** Each note read from the source must match a
    note in the MIDI that LilyPond rendered from the same file, in pitch,
    onset and duration. Repeats are unfolded where the MIDI is unfolded.
    Grace notes are the only allowed difference: LilyPond renders them as
@@ -99,7 +119,11 @@ grades it. Each must come out Good, with no findings.
 
 ## Licences and credits
 
-All sixteen are from the Peters edition, typeset by Philippe Hézaine for the
+The level 1 tunes are in the public domain, and their arrangements are
+dedicated to the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+All sixteen Schumann pieces are from the Peters edition, typeset by Philippe Hézaine for the
 [Mutopia Project](https://www.mutopiaproject.org). Nos. 3 and 7 are licensed
 under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), the
 others under [CC BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/).
