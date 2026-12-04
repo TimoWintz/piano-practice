@@ -25,7 +25,7 @@ import type {
   TakeResult,
   TakeSummary,
 } from "./types";
-import { NO_FILTER, SORTS, arrange, isFiltered, levelsOf, loadFilter, tagCounts, tagLabel, type LibraryFilter, type SortKey } from "./catalogue";
+import { NO_FILTER, SORTS, arrange, isFiltered, levelsOf, loadFilter, tagCounts, tagLabel, type LibraryFilter } from "./catalogue";
 import { HAND_ROWS, TEMPO_COLUMNS, groupProgress, groupSegments, handName, handsOf, percentOf, variantAt, type SegmentGroup } from "./variants";
 
 // ---------------------------------------------------------------- helpers
@@ -199,21 +199,20 @@ function libraryTools(lib: Library): HTMLElement {
     value: f.text,
     oninput: (e: Event) => setFilter({ text: (e.target as HTMLInputElement).value }),
     onkeydown: (e: KeyboardEvent) => {
-      if (e.key === "Escape" && (e.target as HTMLInputElement).value) {
-        (e.target as HTMLInputElement).value = "";
-        setFilter({ text: "" });
-      }
+      if (e.key === "Escape" && (e.target as HTMLInputElement).value) setFilter({ text: "" });
     },
   });
-  const levels = h("div", { class: "level-toggles", role: "group", "aria-label": "Levels" });
+  // Escape needs a keyboard: a button clears the search too.
+  const clear = h("button", { id: "library-search-clear", class: "search-clear", "aria-label": "Clear the search", onclick: () => setFilter({ text: "" }) }, "×");
+  const levels = h("div", { class: "chips", role: "group", "aria-label": "Levels" });
   for (const level of levelsOf(lib.pieces)) {
     levels.append(
       h(
         "button",
         {
-          class: "level-toggle",
+          class: "chip-toggle level-toggle",
           "data-level": String(level),
-          title: `Level ${level}`,
+          "aria-label": `Level ${level}`,
           onclick: () => {
             const on = state.filter.levels.includes(level);
             setFilter({ levels: on ? state.filter.levels.filter((l) => l !== level) : [...state.filter.levels, level].sort() });
@@ -224,30 +223,39 @@ function libraryTools(lib: Library): HTMLElement {
     );
   }
   levels.append(
-    h(
-      "button",
-      { class: "level-toggle", id: "library-added", title: "Only the pieces you have added", onclick: () => setFilter({ addedOnly: !state.filter.addedOnly }) },
-      "Added",
-    ),
-  );
-  const tag = h(
-    "select",
-    { id: "library-tag", "aria-label": "Tag", onchange: (e: Event) => setFilter({ tag: (e.target as HTMLSelectElement).value || null }) },
-    h("option", { value: "" }, "Any tag"),
-    ...tagCounts(lib.pieces).map(({ tag, count }) => h("option", { value: tag }, `${tagLabel(tag)} (${count})`)),
-  );
-  const sort = h(
-    "select",
-    { id: "library-sort", "aria-label": "Order", onchange: (e: Event) => setFilter({ sort: (e.target as HTMLSelectElement).value as SortKey }) },
-    ...SORTS.map((o) => h("option", { value: o.key }, o.label)),
+    h("button", { class: "chip-toggle", id: "library-added", onclick: () => setFilter({ addedOnly: !state.filter.addedOnly }) }, "Added"),
   );
   return h(
     "div",
     { class: "library-tools" },
-    search,
-    h("div", { class: "tools-row" }, h("span", { class: "muted small" }, "Level"), levels),
-    h("div", { class: "tools-row" }, tag, sort),
+    h("div", { class: "search-box" }, search, clear),
+    h("div", { class: "tools-label muted small" }, "Level"),
+    levels,
+    h("div", { class: "tools-label muted small" }, "Tag"),
+    h("div", { id: "library-tags", class: "chips", role: "group", "aria-label": "Tag" }, ...tagCounts(lib.pieces).map(({ tag, count }) => tagToggle(tag, count))),
+    h("div", { class: "tools-label muted small" }, "Order"),
+    h(
+      "div",
+      { id: "library-sort", class: "chips", role: "radiogroup", "aria-label": "Order" },
+      ...SORTS.map((o) =>
+        h("button", { class: "chip-toggle", role: "radio", "data-sort": o.key, onclick: () => setFilter({ sort: o.key }) }, o.label),
+      ),
+    ),
     h("div", { id: "library-count", class: "muted small", "aria-live": "polite" }),
+  );
+}
+
+function tagToggle(tag: string, count: number): HTMLElement {
+  return h(
+    "button",
+    {
+      class: "chip-toggle tag-toggle",
+      "data-tag": tag,
+      "aria-label": `${tagLabel(tag)}, ${count} piece${count === 1 ? "" : "s"}`,
+      onclick: () => setFilter({ tag: state.filter.tag === tag ? null : tag }),
+    },
+    tagLabel(tag),
+    h("span", { class: "tag-count" }, String(count)),
   );
 }
 
@@ -258,16 +266,19 @@ function syncTools() {
     b.setAttribute("aria-pressed", String(f.levels.includes(Number(b.dataset.level))));
   }
   document.getElementById("library-added")?.setAttribute("aria-pressed", String(f.addedOnly));
-  const tag = document.getElementById("library-tag") as HTMLSelectElement | null;
-  if (tag) {
-    // A saved tag the library no longer has still filters: keep it visible.
-    if (f.tag && ![...tag.options].some((o) => o.value === f.tag)) tag.append(h("option", { value: f.tag }, `${tagLabel(f.tag)} (0)`));
-    tag.value = f.tag ?? "";
+  const tags = document.getElementById("library-tags");
+  // A saved tag the library no longer has still filters: keep it visible.
+  if (tags && f.tag && !tags.querySelector(`[data-tag="${CSS.escape(f.tag)}"]`)) tags.append(tagToggle(f.tag, 0));
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#library-tags [data-tag]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.tag === f.tag));
   }
-  const sort = document.getElementById("library-sort") as HTMLSelectElement | null;
-  if (sort) sort.value = f.sort;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#library-sort [data-sort]")) {
+    b.setAttribute("aria-checked", String(b.dataset.sort === f.sort));
+  }
   const search = document.getElementById("library-search") as HTMLInputElement | null;
   if (search && search.value !== f.text) search.value = f.text;
+  const clear = document.getElementById("library-search-clear");
+  if (clear) clear.hidden = !f.text;
 }
 
 function renderPieces() {
@@ -282,62 +293,37 @@ function renderPieces() {
     count.innerHTML = "";
     if (isFiltered(f)) {
       count.append(
-        `${shown.length} of ${lib.pieces.length} pieces `,
-        h("button", { class: "link", onclick: () => setFilter({ ...NO_FILTER, sort: f.sort }) }, "Show all"),
+        h("span", {}, `${shown.length} of ${lib.pieces.length} pieces`),
+        h("button", { class: "ghost", onclick: () => setFilter({ ...NO_FILTER, sort: f.sort }) }, "Show all"),
       );
     }
   }
   if (!shown.length) el.append(h("p", { class: "muted small empty" }, "No piece matches."));
   for (const p of shown) {
     const facts = [p.composer, p.level ? `level ${p.level}` : null, p.bars ? `${p.bars} bars` : null, p.time].filter(Boolean).join(" · ");
-    const head = h(
-      "div",
-      { class: "piece-head" },
-      h("div", { class: "piece-title" }, p.title),
-      h("div", { class: "muted small" }, facts),
-    );
-    if (p.tags.length) {
-      head.append(
-        h(
-          "div",
-          { class: "tags" },
-          ...p.tags.map((t) =>
-            h(
-              "button",
-              {
-                class: "tag",
-                "aria-pressed": String(f.tag === t),
-                title: f.tag === t ? "Show every tag" : `Only pieces tagged ${tagLabel(t)}`,
-                onclick: () => setFilter({ tag: f.tag === t ? null : t }),
-              },
-              tagLabel(t),
-            ),
-          ),
-        ),
-      );
-    }
     const previewing = state.phase.kind === "preview" && state.phase.piece.piece_id === p.id;
+    const inner: Child[] = [
+      h("span", { class: "piece-title" }, p.title),
+      h("span", { class: "muted small" }, facts),
+      p.tags.length ? h("span", { class: "tags" }, ...p.tags.map((t) => h("span", { class: "tag static" }, tagLabel(t)))) : null,
+    ];
+    // A piece not added yet: the whole head previews it; adding is done
+    // from the preview.
+    const id = !p.added ? p.id : null;
+    const head = id
+      ? h(
+          "button",
+          {
+            class: "piece-head previewable",
+            "aria-pressed": String(previewing),
+            "aria-label": `Preview ${p.title}`,
+            onclick: () => void previewPiece(id),
+          },
+          ...inner,
+          h("span", { class: "piece-hint small" }, previewing ? "Previewing" : "Preview ›"),
+        )
+      : h("div", { class: "piece-head" }, ...inner);
     const piece = h("section", { class: `piece${previewing ? " previewing" : ""}` }, head);
-    if (!p.added && p.id) {
-      const id = p.id;
-      piece.append(
-        h(
-          "div",
-          { class: "piece-actions" },
-          h(
-            "button",
-            {
-              class: "ghost small",
-              "aria-pressed": String(previewing),
-              title: "See the score and its segments before adding it",
-              onclick: () => void previewPiece(id),
-            },
-            "Preview",
-          ),
-          h("button", { class: "ghost small", onclick: () => void addPiece(id) }, "Add this piece"),
-        ),
-      );
-    }
     const list = h("ul", { class: "segments" });
     for (const g of groupSegments(p.segments)) list.append(segmentGroup(g));
     if (p.segments.length) piece.append(list);
@@ -550,7 +536,7 @@ function renderPanel() {
   el.innerHTML = "";
   if (state.error) {
     el.append(
-      h("div", { class: "error", role: "alert" }, state.error, h("button", { class: "ghost small", onclick: () => ((state.error = null), renderPanel()) }, "Dismiss")),
+      h("div", { class: "error", role: "alert" }, state.error, h("button", { class: "ghost", onclick: () => ((state.error = null), renderPanel()) }, "Dismiss")),
     );
   }
   const p = state.phase;
@@ -643,18 +629,6 @@ function readyPanel(): Node[] {
         : h("div", {}, "No notes to play"),
     ),
   );
-  const tempo = h("input", {
-    type: "number",
-    min: 20,
-    max: 300,
-    step: 1,
-    value: state.tempo ?? v.target_bpm,
-    "aria-label": "Tempo",
-    onchange: (e: Event) => {
-      const t = Number((e.target as HTMLInputElement).value);
-      state.tempo = t > 0 && t !== v.target_bpm ? t : null;
-    },
-  });
   out.push(
     h(
       "div",
@@ -665,12 +639,13 @@ function readyPanel(): Node[] {
         h("input", { type: "checkbox", checked: s.cold, onchange: (e: Event) => set({ cold: (e.target as HTMLInputElement).checked }) }),
         h("span", {}, "Cold attempt", h("small", {}, "The first unguided play of these bars today; it can count as the day's review.")),
       ),
-      h("label", { class: "field" }, h("span", {}, "Tempo"), tempo, h("small", {}, "♩ per minute")),
+      h("div", { class: "field" }, h("span", {}, "Tempo"), tempoStepper(v.target_bpm)),
       h(
-        "label",
+        "div",
         { class: "field" },
         h("span", {}, "Count-in"),
-        select(
+        segmented(
+          "Count-in",
           [
             ["0", "None"],
             ["1", "One bar"],
@@ -689,7 +664,7 @@ function readyPanel(): Node[] {
       h("span", { class: "dot" }),
       "Record",
     ),
-    h("p", { class: "muted small center" }, "Space starts and stops. The take ends by itself one beat after the last bar, or after 4 s of silence."),
+    h("p", { class: "muted small center" }, "The take ends by itself one beat after the last bar, or after 4 s of silence. Space starts and stops it too."),
   );
   if (s.keyboard) out.push(h("p", { class: "notice" }, "You will play on the computer keyboard, not the piano (see Piano and clicks)."));
   out.push(settingsDetails(set));
@@ -718,10 +693,79 @@ function readyPanel(): Node[] {
   return out;
 }
 
-function select(options: [string, string][], value: string, onchange: (v: string) => void): HTMLSelectElement {
-  const s = h("select", { onchange: (e: Event) => onchange((e.target as HTMLSelectElement).value) });
-  for (const [v, label] of options) s.append(h("option", { value: v, selected: v === value }, label));
-  return s;
+const TEMPO_MIN = 20;
+const TEMPO_MAX = 300;
+const TEMPO_STEP = 2;
+
+/** − 72 ♩ + : the take's tempo, with no typing. Holding a button repeats;
+ * the value is updated in place, so the button under the finger stays. */
+function tempoStepper(target: number): HTMLElement {
+  const value = h("output", { class: "stepper-value", "aria-live": "polite" });
+  const reset = h("button", { class: "ghost stepper-reset", onclick: () => setTempo(target) }, `Back to ${target}`);
+  const show = () => {
+    const t = state.tempo ?? target;
+    value.replaceChildren(h("strong", {}, String(t)), h("small", {}, " ♩ per minute"));
+    reset.hidden = state.tempo === null;
+    down.disabled = t <= TEMPO_MIN;
+    up.disabled = t >= TEMPO_MAX;
+  };
+  const setTempo = (t: number) => {
+    t = Math.min(TEMPO_MAX, Math.max(TEMPO_MIN, t));
+    state.tempo = t === target ? null : t;
+    show();
+  };
+  const step = (dir: number) => {
+    const t = state.tempo ?? target;
+    // Off the grid (an odd target), the first step lands on it.
+    setTempo(t % TEMPO_STEP ? (dir > 0 ? Math.ceil(t / TEMPO_STEP) : Math.floor(t / TEMPO_STEP)) * TEMPO_STEP : t + dir * TEMPO_STEP);
+  };
+  const down = holdButton("−", "Slower", () => step(-1));
+  const up = holdButton("+", "Faster", () => step(1));
+  show();
+  return h("div", { class: "stepper-wrap" }, h("div", { class: "stepper", role: "group", "aria-label": "Tempo" }, down, value, up), reset);
+}
+
+let holdTimer = 0;
+function stopHold() {
+  clearTimeout(holdTimer);
+  clearInterval(holdTimer);
+}
+window.addEventListener("pointerup", stopHold);
+window.addEventListener("pointercancel", stopHold);
+window.addEventListener("blur", stopHold);
+
+/** A button that acts when pressed and repeats while held. */
+function holdButton(text: string, label: string, act: () => void): HTMLButtonElement {
+  const b = h("button", {
+    class: "stepper-button",
+    "aria-label": label,
+    onpointerdown: (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      stopHold();
+      act();
+      holdTimer = window.setTimeout(() => {
+        holdTimer = window.setInterval(() => (b.disabled ? stopHold() : act()), 90);
+      }, 450);
+    },
+    onpointerleave: stopHold,
+    // A click from the keyboard (Enter or Space): pointerdown already acted for a pointer.
+    onclick: (e: MouseEvent) => {
+      if (e.detail === 0) act();
+    },
+    oncontextmenu: (e: Event) => e.preventDefault(),
+  }, text);
+  return b;
+}
+
+/** A choice among a few options, as a row (or a column) of buttons. */
+function segmented(label: string, options: [string, string][], value: string, onchange: (v: string) => void, column = false): HTMLElement {
+  return h(
+    "div",
+    { class: `segmented${column ? " column" : ""}`, role: "radiogroup", "aria-label": label },
+    ...options.map(([v, text]) =>
+      h("button", { role: "radio", "aria-checked": String(v === value), onclick: () => v !== value && onchange(v) }, text),
+    ),
+  );
 }
 
 function settingsDetails(set: (p: Partial<Settings>) => void): HTMLElement {
@@ -729,24 +773,28 @@ function settingsDetails(set: (p: Partial<Settings>) => void): HTMLElement {
   const ports = state.ports;
   const d = h("details", { class: "settings" }, h("summary", {}, "Piano and clicks"));
   if (state.portsError) d.append(h("p", { class: "notice" }, state.portsError));
-  const inputs: [string, string][] = [["", ports?.inputs.length === 1 ? ports.inputs[0] : "The only input"]];
+  const inputs: [string, string][] = [["", "Automatic: the only input"]];
   for (const n of ports?.inputs ?? []) inputs.push([n, n]);
+  // A saved port that is not connected now stays choosable, as with a select.
+  if (s.port && !inputs.some(([v]) => v === s.port)) inputs.push([s.port, `${s.port} (not found)`]);
   const outputs: [string, string][] = [["", s.keyboard ? "This window (no MIDI)" : "Named like the input"]];
   for (const n of ports?.outputs ?? []) outputs.push([n, n]);
+  if (s.clickPort && !outputs.some(([v]) => v === s.clickPort)) outputs.push([s.clickPort, `${s.clickPort} (not found)`]);
   d.open = !!state.portsError || (ports !== null && ports.inputs.length > 1 && !s.port);
   d.append(
     h(
       "label",
       { class: "toggle" },
       h("input", { type: "checkbox", checked: s.keyboard, onchange: (e: Event) => set({ keyboard: (e.target as HTMLInputElement).checked }) }),
-      h("span", {}, "Computer keyboard instead of the piano", h("small", {}, "To try things out without MIDI: a piano appears at the bottom, played with the letters on its keys or the mouse. Notes sound in this window; during a take, they and the clicks go to the MIDI output chosen under Clicks to, if any.")),
+      h("span", {}, "Computer keyboard instead of the piano", h("small", {}, "To try things out without MIDI: a piano appears at the bottom, played by touch, with the mouse or with the letters on its keys. Notes sound in this window; during a take, they and the clicks go to the MIDI output chosen under Clicks to, if any.")),
     ),
-    h("label", { class: "field" }, h("span", {}, "MIDI input"), select(inputs, s.port ?? "", (v) => set({ port: v || null }))),
+    h("div", { class: "field stacked" }, h("span", {}, "MIDI input"), segmented("MIDI input", inputs, s.port ?? "", (v) => set({ port: v || null }), true)),
     h(
-      "label",
-      { class: "field" },
+      "div",
+      { class: "field stacked" },
       h("span", {}, "Click sound"),
-      select(
+      segmented(
+        "Click sound",
         [
           ["piano", "High piano note"],
           ["drums", "Woodblock (drum channel)"],
@@ -754,16 +802,17 @@ function settingsDetails(set: (p: Partial<Settings>) => void): HTMLElement {
         ],
         s.click,
         (v) => set({ click: v as ClickSound }),
+        true,
       ),
     ),
-    h("label", { class: "field" }, h("span", {}, "Clicks to"), select(outputs, s.clickPort ?? "", (v) => set({ clickPort: v || null }))),
+    h("div", { class: "field stacked" }, h("span", {}, "Clicks to"), segmented("Clicks to", outputs, s.clickPort ?? "", (v) => set({ clickPort: v || null }), true)),
     h(
       "label",
       { class: "toggle" },
       h("input", { type: "checkbox", checked: s.metronome, onchange: (e: Event) => set({ metronome: (e.target as HTMLInputElement).checked }) }),
       h("span", {}, "Metronome while playing", h("small", {}, "Guidance: such a take is not a cold review.")),
     ),
-    h("button", { class: "ghost small", onclick: () => void loadPorts() }, "Look for the piano again"),
+    h("button", { class: "ghost", onclick: () => void loadPorts() }, "Look for the piano again"),
   );
   return d;
 }
@@ -935,26 +984,40 @@ function labelPanel(p: Extract<Phase, { kind: "label" }>): Node[] {
   );
   out.push(
     h("h3", {}, "Slips you noticed"),
-    h("p", { class: "muted small" }, "Choose what happened, then click the note (or the bar) on the score."),
+    h("p", { class: "muted small" }, "Choose what happened, then tap the note (or the bar) on the score."),
     h(
       "div",
-      { class: "kinds" },
+      { class: "kinds", role: "radiogroup", "aria-label": "What happened" },
       ...SLIP_KINDS.map((k) =>
         h(
           "button",
-          { class: `kind${p.slipKind === k.kind ? " chosen" : ""}`, title: k.hint || null, onclick: () => ((p.slipKind = k.kind), renderPanel()) },
+          {
+            class: `kind${p.slipKind === k.kind ? " chosen" : ""}`,
+            role: "radio",
+            "aria-checked": String(p.slipKind === k.kind),
+            onclick: () => ((p.slipKind = k.kind), renderPanel()),
+          },
           k.label,
         ),
       ),
     ),
   );
+  // Shown, not a tooltip: a finger has no hover.
+  const hint = SLIP_KINDS.find((k) => k.kind === p.slipKind)?.hint;
+  if (hint) out.push(h("p", { class: "muted small kind-hint" }, `${capitalize(hint)}.`));
   if (hasRepeats(v)) {
     out.push(
       h(
         "div",
-        { class: "passes" },
+        { class: "passes", role: "radiogroup", "aria-label": "Pass" },
         h("span", { class: "muted small" }, "In repeated bars, on pass"),
-        ...[1, 2].map((n) => h("button", { class: `kind${p.pass === n ? " chosen" : ""}`, onclick: () => ((p.pass = n), renderPanel()) }, String(n))),
+        ...[1, 2].map((n) =>
+          h(
+            "button",
+            { class: `kind${p.pass === n ? " chosen" : ""}`, role: "radio", "aria-checked": String(p.pass === n), "aria-label": `Pass ${n}`, onclick: () => ((p.pass = n), renderPanel()) },
+            String(n),
+          ),
+        ),
       ),
     );
   }
@@ -969,7 +1032,7 @@ function labelPanel(p: Extract<Phase, { kind: "label" }>): Node[] {
               "li",
               {},
               describeSlip(s),
-              h("button", { class: "ghost small", "aria-label": `Remove ${describeSlip(s)}`, onclick: () => ((p.slips = p.slips.filter((_, j) => j !== i)), renderPanel()) }, "×"),
+              h("button", { class: "ghost remove", "aria-label": `Remove ${describeSlip(s)}`, onclick: () => ((p.slips = p.slips.filter((_, j) => j !== i)), renderPanel()) }, "×"),
             ),
           ),
         )
@@ -1087,7 +1150,7 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
             {},
             h(
               "button",
-              { class: `finding finding-${f.kind}`, onclick: () => score.flash(findingTarget(f, i)) },
+              { class: `finding finding-${f.kind}`, "data-finding": String(i), onclick: () => score.flash(findingTarget(f, i)) },
               h("span", { class: "where" }, `${f.kind === "extra_note" ? "near " : ""}${fmtPosition(f.position)}`, findingHand(f) ? ` · ${findingHand(f)}` : ""),
               h("span", {}, findingText(f)),
             ),
@@ -1109,6 +1172,24 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
   return out;
 }
 
+/** A coloured note or marker tapped on the score: show its finding in the
+ * report, since the score's own tooltips need a mouse. */
+function onMark(target: { noteId?: number; markerKey?: string }) {
+  const p = state.phase;
+  if (p.kind !== "report") return;
+  const i = p.result.evaluation.findings.findIndex((f, i) => {
+    const t = findingTarget(f, i);
+    return target.noteId !== undefined ? t.noteId === target.noteId : t.markerKey === target.markerKey;
+  });
+  const el = document.querySelector<HTMLElement>(`#panel .finding[data-finding="${i}"]`);
+  if (i < 0 || !el) return;
+  for (const lit of document.querySelectorAll("#panel .finding.lit")) lit.classList.remove("lit");
+  el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  // Restart the animation.
+  void el.offsetWidth;
+  el.classList.add("lit");
+}
+
 // ------------------------------------------------------------------- start
 
 /** The keys of the computer keyboard in keyboard mode; true if one was used. */
@@ -1118,7 +1199,7 @@ function onPianoKey(e: KeyboardEvent, down: boolean): boolean {
   if ((e.target as HTMLElement).closest?.("input, select, textarea")) return false;
   if (down && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
     e.preventDefault();
-    if (piano.shift(e.code === "ArrowRight" ? 1 : -1)) syncKeyboard();
+    shiftLetters(e.code === "ArrowRight" ? 1 : -1);
     return true;
   }
   if (keyOffset(e.code) === null) return false;
@@ -1128,6 +1209,11 @@ function onPianoKey(e: KeyboardEvent, down: boolean): boolean {
   const msg = down ? (e.repeat ? null : piano.down(e.code)) : piano.up(e.code);
   if (msg) playNote(msg);
   return true;
+}
+
+/** Move the computer keyboard's letters up or down an octave. */
+function shiftLetters(by: 1 | -1) {
+  if (state.piano?.shift(by)) syncKeyboard();
 }
 
 /** The window sounds the notes, unless a take sends them to a MIDI output. */
@@ -1160,6 +1246,9 @@ function syncKeyboard() {
   const piano = (state.piano ??= new VirtualPiano(state.view?.cue.range));
   pianoView.setLabels((p) => codesAt(p - piano.base).map(state.keyLabel));
   $("keyboard-range").textContent = `Computer keyboard: ${pitchName(piano.base)} to ${pitchName(piano.base + SPAN)}${state.keyTake ? " · recording" : ""}`;
+  // The same bounds as VirtualPiano.shift.
+  ($("octave-down") as HTMLButtonElement).disabled = piano.base - 12 < 12;
+  ($("octave-up") as HTMLButtonElement).disabled = piano.base + 12 + SPAN > 127;
 }
 
 function onKey(e: KeyboardEvent) {
@@ -1180,6 +1269,7 @@ function onKey(e: KeyboardEvent) {
 async function main() {
   score = new ScoreView($("score"));
   score.onSpot = onSpot;
+  score.onMark = onMark;
   try {
     state.api = await backend();
   } catch (e) {
@@ -1204,6 +1294,8 @@ async function main() {
     },
     up: (p) => playNote([0x80, p, 0]),
   });
+  $("octave-down").addEventListener("click", () => shiftLetters(-1));
+  $("octave-up").addEventListener("click", () => shiftLetters(1));
   document.addEventListener("keydown", onKey);
   document.addEventListener("keyup", (e) => void onPianoKey(e, false));
   window.addEventListener("blur", releaseKeys);

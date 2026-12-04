@@ -25,14 +25,15 @@ const check = (ok, what) => {
 const shot = async (name) => shots && (await page.screenshot({ path: `${shots}/${name}.png` }));
 
 // Log every sound the window starts: [time, frequency].
-await page.addInitScript(() => {
+const logSounds = () => {
   window.sounds = [];
   const start = OscillatorNode.prototype.start;
   OscillatorNode.prototype.start = function (...args) {
     window.sounds.push([performance.now(), this.frequency.value]);
     return start.apply(this, args);
   };
-});
+};
+await page.addInitScript(logSounds);
 await page.goto(url);
 await page.getByRole("button", { name: /Bars 5–8/ }).click();
 await page.waitForSelector("#score g.measure");
@@ -58,12 +59,12 @@ check(!(await page.locator("#score g.note.n-wrong").count()), "no results are sh
 
 // Label: Hard, a wrong note clicked on bar 6, a hesitation on bar 8.
 await page.getByRole("radio", { name: /Hard/ }).click();
-await page.getByRole("button", { name: "Wrong note" }).click();
+await page.getByRole("radio", { name: "Wrong note", exact: true }).click();
 const bar6 = page.locator("#score g.measure").nth(5);
 const head = await bar6.locator("g.staff").first().locator("g.note").first().boundingBox();
 await page.mouse.click(head.x + head.width / 2, head.y + head.height * 0.8);
 check(await page.getByText("Wrong note, bar 6 beat 1").isVisible(), "a clicked note becomes a slip at its bar and beat");
-await page.getByRole("button", { name: "Hesitation" }).click();
+await page.getByRole("radio", { name: "Hesitation", exact: true }).click();
 const bar8 = page.locator("#score g.measure").nth(7);
 const box = await bar8.boundingBox();
 await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.9);
@@ -83,6 +84,10 @@ check((await page.locator("#score .marker-extra").count()) === 1, "the extra not
 check((await page.locator("#score .marker-hesitation").count()) === 1, "the hesitation has a marker");
 const wrongBar = await page.locator("#score g.note.n-wrong").evaluate((n) => n.closest("g.measure").getAttribute("data-n"));
 check(wrongBar === "6", "the wrong note is in bar 6");
+// A coloured note explains itself without a tooltip: its finding lights up.
+const wrongHead = await page.locator("#score g.note.n-wrong").boundingBox();
+await page.mouse.click(wrongHead.x + wrongHead.width / 2, wrongHead.y + wrongHead.height / 2);
+check(await page.locator("#panel .finding-wrong_note.lit").count() === 1, "clicking a coloured note lights its finding in the report");
 check(await page.getByText("You said Hard.").isVisible(), "the player's label is recalled");
 await page.locator(".finding-hesitation").click();
 await shot("4-report");
@@ -91,7 +96,28 @@ await shot("4-report");
 await page.getByRole("button", { name: "Whole piece" }).last().click();
 await page.waitForSelector("#score .band");
 await page.getByLabel("Cold attempt").uncheck();
+// The tempo has no field to type in: − and + step it, and it can go back.
+const tempo = page.getByRole("group", { name: "Tempo" });
+const target = Number(await tempo.locator("strong").textContent());
+check(!(await page.getByRole("button", { name: `Back to ${target}` }).isVisible()), "at the target tempo there is nothing to reset");
+await tempo.getByRole("button", { name: "Faster" }).click();
+await tempo.getByRole("button", { name: "Faster" }).click();
+await tempo.getByRole("button", { name: "Slower" }).click();
+check(Number(await tempo.locator("strong").textContent()) === target + 2, `the tempo steps by 2 (${target} → ${target + 2})`);
+await page.getByRole("button", { name: `Back to ${target}` }).click();
+check(Number(await tempo.locator("strong").textContent()) === target, "and goes back to the target");
+await tempo.getByRole("button", { name: "Faster" }).click({ delay: 1000 });
+const held = Number(await tempo.locator("strong").textContent());
+check(held >= target + 6, `holding + keeps stepping (${held})`);
+await page.getByRole("button", { name: `Back to ${target}` }).click();
+await tempo.getByRole("button", { name: "Faster" }).click();
+// The count-in is a row of buttons.
+const countIn = page.getByRole("radiogroup", { name: "Count-in" });
+await countIn.getByRole("radio", { name: "Two bars" }).click();
+check((await countIn.getByRole("radio", { name: "Two bars" }).getAttribute("aria-checked")) === "true", "the count-in is chosen with a button");
+await countIn.getByRole("radio", { name: "One bar" }).click();
 await page.getByRole("button", { name: "Record" }).click();
+check((await page.evaluate(() => window.lastTake)).tempo === target + 2, "the take is recorded at the stepped tempo");
 // The whole piece would take a minute: stop it once it is under way.
 await page.waitForSelector(".bar-now");
 await page.getByRole("button", { name: "Stop" }).click();
@@ -109,6 +135,7 @@ const hz = (p) => 440 * 2 ** ((p - 69) / 12);
 await page.getByRole("button", { name: /Bars 5–8/ }).click();
 await page.getByText("Piano and clicks").click();
 check(!(await page.locator("#keyboard").isVisible()), "no piano at the bottom before keyboard mode");
+check(await page.getByRole("radiogroup", { name: "MIDI input" }).getByRole("radio", { name: "Digital Piano MIDI 1" }).isVisible(), "the MIDI ports are buttons");
 await page.getByLabel("Computer keyboard instead of the piano").check();
 check(await page.locator("#keyboard").isVisible(), "keyboard mode shows a piano at the bottom");
 check((await page.locator("#keyboard .pkey").count()) === 88, "it has 88 keys");
@@ -127,6 +154,10 @@ check(!(await zKey.evaluate((k) => k.classList.contains("down"))), "and goes dar
 await page.keyboard.press("ArrowRight");
 check((await page.locator("#keyboard-range").textContent()) !== range, `the arrows move the letters (${range})`);
 await page.keyboard.press("ArrowLeft");
+await page.getByRole("button", { name: "Letters an octave higher" }).click();
+check((await page.locator("#keyboard-range").textContent()) !== range, "so do the buttons above the keys");
+await page.getByRole("button", { name: "Letters an octave lower" }).click();
+check((await page.locator("#keyboard-range").textContent()) === range, "both ways");
 await page.locator('#keyboard .pkey[data-pitch="69"]').click();
 check(Math.abs((await lastSound()) - 440) < 0.01, "the mouse plays a key");
 check((await page.evaluate(() => window.playedKeys ?? [])).length === 0, "nothing is recorded outside a take");
@@ -174,22 +205,24 @@ const search = page.getByRole("searchbox", { name: "Search pieces" });
 await search.fill("BARTOK");
 check((await titles()).join() === "Süssünk, süssünk valamit, For Children book 1 no. 1", "the search ignores case and accents");
 check((await page.locator("#library-count").textContent()).startsWith("1 of"), "the list says how many pieces match");
-await search.fill("");
-await page.locator(".tag", { hasText: "chords" }).first().click();
-await page.getByRole("button", { name: "2", exact: true }).click();
+await page.getByRole("button", { name: "Clear the search" }).click();
+check((await search.inputValue()) === "" && (await titles()).length > 3, "a button clears the search");
+check(!(await page.getByRole("button", { name: "Clear the search" }).isVisible()), "and hides with nothing to clear");
+await page.locator("#library-tags .tag-toggle", { hasText: "chords" }).click();
+await page.getByRole("button", { name: "Level 2", exact: true }).click();
 check((await titles()).join() === "Melody, Album for the Young op. 68 no. 1", "a tag and a level narrow the list");
 await shot("8-filter");
 await page.reload();
 await page.waitForSelector("#library-list .piece");
-check((await titles()).length === 1 && (await page.getByRole("button", { name: "2", exact: true }).getAttribute("aria-pressed")) === "true", "the filter is kept");
+check((await titles()).length === 1 && (await page.getByRole("button", { name: "Level 2", exact: true }).getAttribute("aria-pressed")) === "true", "the filter is kept");
 await page.getByRole("button", { name: "Show all" }).click();
 check((await titles()).length > 3, "Show all clears it");
-await page.getByLabel("Order").selectOption("title");
+await page.getByRole("radiogroup", { name: "Order" }).getByRole("radio", { name: "Title" }).click();
 check((await titles())[0].startsWith("Melody"), "the pieces sort by title");
 
 // Previewing a piece before adding it: its score, its segments, then add.
 const bartok = page.locator("#library-list .piece", { hasText: "Süssünk" });
-await bartok.getByRole("button", { name: "Preview" }).click();
+await bartok.getByRole("button", { name: /^Preview Süssünk/ }).click();
 await page.waitForFunction(() => document.querySelectorAll("#score g.measure").length === 24);
 check((await page.locator("#heading h2").textContent()).startsWith("Süssünk"), "the preview shows the piece's score");
 check((await page.locator("#heading").textContent()).includes("Preview · Béla Bartók · level 2 · 2/4"), "the heading says it is a preview");
@@ -203,14 +236,109 @@ check(await page.getByRole("button", { name: "Add this piece and open bars 5–8
 await shot("9-preview");
 await page.getByRole("button", { name: "Add this piece and open bars 5–8" }).click();
 await page.waitForFunction(() => !document.querySelector("#heading h2"));
-check(!(await bartok.getByRole("button", { name: "Preview" }).count()), "an added piece has no preview button");
+check(!(await bartok.getByRole("button", { name: /^Preview/ }).count()), "an added piece has no preview button");
 // From a preview to a segment: the heading and sidebar follow.
-await page.locator("#library-list .piece", { hasText: "Melody" }).getByRole("button", { name: "Preview" }).click();
+await page.locator("#library-list .piece", { hasText: "Melody" }).getByRole("button", { name: /^Preview Melody/ }).click();
 await page.waitForFunction(() => document.querySelector("#heading")?.textContent.includes("Preview · Robert Schumann"));
 await page.locator("#library-list .piece", { hasText: "Reaper" }).getByRole("button", { name: /Bars 1–4/ }).click();
 await page.waitForFunction(() => document.querySelector("#heading h2")?.textContent.startsWith("The Reaper's Song"));
 check(!(await page.locator("#heading").textContent()).includes("Preview"), "opening a segment leaves the preview's heading");
 check(!(await page.locator("#library-list .piece.previewing").count()), "and its mark in the sidebar");
+
+// A touchscreen: taps, a finger's tolerance on the score, and several
+// fingers on the piano at once.
+const touch = await browser.newPage({ viewport: { width: 1180, height: 820 }, hasTouch: true, deviceScaleFactor: shots ? 2 : 1 });
+await touch.addInitScript(logSounds);
+touch.on("pageerror", (e) => errors.push(String(e)));
+touch.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+const tap = async (locator) => {
+  await locator.scrollIntoViewIfNeeded();
+  const b = await locator.boundingBox();
+  await touch.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+};
+await touch.goto(url);
+await tap(touch.getByRole("button", { name: /Bars 5–8/ }));
+await touch.waitForSelector("#score g.measure");
+const tTempo = touch.getByRole("group", { name: "Tempo" });
+const tTarget = Number(await tTempo.locator("strong").textContent());
+await tap(tTempo.getByRole("button", { name: "Faster" }));
+check(Number(await tTempo.locator("strong").textContent()) === tTarget + 2, "a tap on + steps the tempo once");
+await tap(touch.getByRole("button", { name: `Back to ${tTarget}` }));
+await tap(touch.getByRole("button", { name: "Record" }));
+await touch.waitForSelector("text=How did that go?", { timeout: 15000 });
+await tap(touch.getByRole("radio", { name: "Wrong note", exact: true }));
+// A finger lands beside the first beat, further off than a mouse may miss
+// by: a point in bar 6, 18 to 28 px from it, where it is still the nearest.
+const spot = await touch.evaluate(() => {
+  const m = document.querySelectorAll("#score g.measure")[5];
+  const notes = [...m.querySelectorAll("g.note")];
+  const first = m.querySelector("g.staff g.note");
+  const r = first.getBoundingClientRect();
+  const bar = m.getBoundingClientRect();
+  const dist = (el, x, y) => {
+    const r = el.getBoundingClientRect();
+    return Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+  };
+  const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+  for (let d = 18; d <= 40; d += 2) {
+    for (let a = 0; a < 360; a += 15) {
+      const x = cx + d * Math.cos((a * Math.PI) / 180), y = cy + d * Math.sin((a * Math.PI) / 180);
+      if (x < bar.left || x > bar.right || y < bar.top || y > bar.bottom) continue;
+      const own = dist(first, x, y);
+      if (own < 18 || own > 28) continue;
+      // Notes engraved in the same column (a chord, the other hand) share its beat.
+      const sameBeat = (n) => Math.abs(n.getBoundingClientRect().left - r.left) < 2;
+      if (notes.every((n) => sameBeat(n) || dist(n, x, y) > own + 1)) return { x, y };
+    }
+  }
+  return null;
+});
+check(spot !== null, "there is a spot near the first note of bar 6 to tap");
+await touch.touchscreen.tap(spot.x, spot.y);
+check(await touch.getByText("Wrong note, bar 6 beat 1").isVisible(), "a tap near a note places the slip on it");
+await tap(touch.getByRole("button", { name: /^Remove Wrong note/ }));
+check(!(await touch.getByText("Wrong note, bar 6 beat 1").count()), "and the slip's button removes it");
+await tap(touch.getByRole("button", { name: "Skip" }));
+await touch.waitForSelector(".verdict");
+await tap(touch.getByRole("button", { name: "Done" }));
+await tap(touch.getByText("Piano and clicks"));
+await tap(touch.getByText("Computer keyboard instead of the piano"));
+check(await touch.locator("#keyboard").isVisible(), "a tap on the switch's label turns keyboard mode on");
+await touch.screenshot({ path: shots ? `${shots}/10-touch.png` : "/dev/null" });
+await touch.evaluate(() => (window.sounds = []));
+await tap(touch.locator('#keyboard .pkey[data-pitch="69"]'));
+check(Math.abs((await touch.evaluate(() => window.sounds.at(-1)?.[1])) - 440) < 0.01, "a tap on a key sounds it");
+// Two fingers: two keys sound together; one slides to the next key.
+const fingers = await touch.evaluate(() => {
+  const key = (p) => document.querySelector(`#keyboard .pkey[data-pitch="${p}"]`);
+  const at = (p) => {
+    const r = key(p).getBoundingClientRect();
+    return { clientX: r.left + r.width / 2, clientY: r.bottom - 10 };
+  };
+  const send = (type, id, p, target = key(p)) =>
+    target.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: "touch", isPrimary: id === 1, bubbles: true, cancelable: true, ...at(p) }));
+  const down = () => [...document.querySelectorAll("#keyboard .pkey.down")].map((k) => Number(k.dataset.pitch));
+  const out = {};
+  window.sounds = [];
+  send("pointerdown", 1, 60);
+  send("pointerdown", 2, 64);
+  out.both = down();
+  send("pointermove", 2, 65, key(64));
+  out.slid = down();
+  send("pointerdown", 3, 60);
+  send("pointerup", 1, 60);
+  out.shared = down();
+  send("pointerup", 2, 65);
+  send("pointerup", 3, 60);
+  out.none = down();
+  out.sounds = window.sounds.length;
+  return out;
+});
+check(fingers.both.join() === "60,64", `two fingers hold two keys (${fingers.both})`);
+check(fingers.slid.join() === "60,65", `a finger slides onto the next key (${fingers.slid})`);
+check(fingers.shared.join() === "60,65", `a key two fingers hold sounds on when one of them lifts (${fingers.shared})`);
+check(fingers.none.length === 0 && fingers.sounds === 3, `all keys lift, and three notes sounded (${fingers.sounds})`);
+await touch.close();
 
 check(errors.length === 0, `no errors in the page ${errors.join("; ")}`);
 await browser.close();

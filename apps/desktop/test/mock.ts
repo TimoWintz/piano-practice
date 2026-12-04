@@ -116,6 +116,8 @@ export function mockBackend(): Backend {
       return { inputs: ["Digital Piano MIDI 1"], outputs: ["Digital Piano MIDI 1", "Midi Through Port-0"] };
     },
     async startTake(req) {
+      // Kept for the end-to-end test.
+      (window as unknown as { lastTake?: unknown }).lastTake = req;
       const s = await this.segment(req.segment);
       const take = pool.find((t) => t.segment === req.segment && !recorded.includes(t));
       const beat = (s.cue.beat * s.target_bpm) / (req.tempo ?? s.target_bpm) * 1000;

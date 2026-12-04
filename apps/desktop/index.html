@@ -14,7 +14,12 @@
       </main>
       <aside id="panel" aria-label="Practice"></aside>
       <footer id="keyboard" aria-label="Piano" hidden>
-        <div class="keyboard-bar"><span id="keyboard-range"></span><span class="muted">←/→ move the letters by an octave · the mouse plays too</span></div>
+        <div class="keyboard-bar">
+          <button id="octave-down" class="ghost octave" aria-label="Letters an octave lower">‹</button>
+          <span id="keyboard-range"></span>
+          <button id="octave-up" class="ghost octave" aria-label="Letters an octave higher">›</button>
+          <span class="muted">‹ › or ←/→ move the letters by an octave · tap or click the keys to play</span>
+        </div>
       </footer>
     </div>
     <script type="module" src="/src/main.ts"></script>

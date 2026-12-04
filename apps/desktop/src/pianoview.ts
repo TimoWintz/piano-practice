@@ -1,6 +1,7 @@
 // An 88-key piano drawn along the bottom of the window in keyboard mode.
 // The keys the computer keyboard reaches are tinted and carry the letter
-// that plays them; sounding keys light up; the mouse plays too.
+// that plays them; sounding keys light up. Fingers (several at once) and
+// the mouse play too, and slide from key to key.
 
 export const LOWEST = 21; // A0
 export const HIGHEST = 108; // C8
@@ -32,7 +33,8 @@ export interface PianoHandlers {
 
 export class PianoView {
   private keys = new Map<number, HTMLElement>();
-  private mouse: number | null = null;
+  /** The key each finger (or the mouse) is on, by pointer. */
+  private pointers = new Map<number, number>();
 
   constructor(
     el: HTMLElement,
@@ -51,26 +53,46 @@ export class PianoView {
       k.style.left = `${box.left}%`;
       k.style.width = `${box.width}%`;
       k.dataset.pitch = String(p);
-      k.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-        this.mouseTo(p);
-      });
-      k.addEventListener("pointerenter", (e) => {
-        if (this.mouse !== null && e.buttons & 1) this.mouseTo(p);
-      });
       keys.append(k);
       this.keys.set(p, k);
     }
-    window.addEventListener("pointerup", () => this.mouseTo(null));
-    window.addEventListener("blur", () => this.mouseTo(null));
+    keys.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      e.preventDefault();
+      // A touch is captured by the key it starts on; release it so the
+      // finger can slide onto the next key.
+      const t = e.target as Element;
+      if (t.hasPointerCapture?.(e.pointerId)) t.releasePointerCapture(e.pointerId);
+      this.move(e.pointerId, pitchOf(e.target));
+    });
+    keys.addEventListener("pointermove", (e) => {
+      if (!this.pointers.has(e.pointerId)) return;
+      const under = document.elementFromPoint(e.clientX, e.clientY);
+      // Off the keys, the note goes on sounding until the finger lifts or
+      // finds another key.
+      const p = under && keys.contains(under) ? pitchOf(under) : null;
+      if (p !== null) this.move(e.pointerId, p);
+    });
+    keys.addEventListener("contextmenu", (e) => e.preventDefault());
+    const lift = (e: PointerEvent) => this.move(e.pointerId, null);
+    window.addEventListener("pointerup", lift);
+    window.addEventListener("pointercancel", lift);
+    window.addEventListener("blur", () => {
+      for (const id of [...this.pointers.keys()]) this.move(id, null);
+    });
     el.append(keys);
   }
 
-  private mouseTo(p: number | null) {
-    if (this.mouse === p) return;
-    if (this.mouse !== null) this.handlers.up(this.mouse);
-    this.mouse = p;
-    if (p !== null) this.handlers.down(p);
+  /** Put a pointer on a key, or lift it. A key sounds while any pointer
+   * is on it. */
+  private move(pointer: number, p: number | null) {
+    const was = this.pointers.get(pointer) ?? null;
+    if (was === p) return;
+    if (p === null) this.pointers.delete(pointer);
+    else this.pointers.set(pointer, p);
+    const held = new Set(this.pointers.values());
+    if (was !== null && !held.has(was)) this.handlers.up(was);
+    if (p !== null && ![...this.pointers].some(([id, q]) => id !== pointer && q === p)) this.handlers.down(p);
   }
 
   /**
@@ -105,4 +127,9 @@ export class PianoView {
   setDown(pitch: number, down: boolean) {
     this.keys.get(pitch)?.classList.toggle("down", down);
   }
+}
+
+function pitchOf(target: EventTarget | null): number | null {
+  const k = (target as Element | null)?.closest?.<HTMLElement>(".pkey");
+  return k ? Number(k.dataset.pitch) : null;
 }
