@@ -66,6 +66,7 @@ describe("finding a piece", () => {
     expect(ids({ text: "BARTOK" })).toEqual(["bartok-for-children-3"]);
     expect(ids({ text: "album farmer" })).toEqual(["schumann-op68-10"]);
     expect(ids({ text: "left hand" })).toEqual(["schumann-op68-10"]);
+    expect(ids({ text: "left-hand-melody" })).toEqual(["schumann-op68-10"]);
     expect(ids({ text: "own" })).toEqual([null]);
   });
 

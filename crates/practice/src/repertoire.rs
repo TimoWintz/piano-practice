@@ -8,6 +8,7 @@ use anyhow::{anyhow, bail, Result};
 use score::{parse_musicxml, Score, Segment};
 use serde::Deserialize;
 use serde::Serialize;
+use std::sync::OnceLock;
 
 use store::{NewSegment, SegmentRow, Store};
 
@@ -199,6 +200,18 @@ pub struct SegmentDef {
     pub name: Option<String>,
 }
 
+impl Piece {
+    /// The licence and credit, for a heading: the credit alone when it
+    /// already names the licence.
+    pub fn credit_line(&self) -> String {
+        if self.credit.contains(&self.licence) {
+            self.credit.clone()
+        } else {
+            format!("{} {}", self.licence, self.credit)
+        }
+    }
+}
+
 pub fn library() -> Result<Vec<Piece>> {
     Ok(serde_json::from_str::<Library>(LIBRARY)?.pieces)
 }
@@ -212,14 +225,35 @@ pub fn score_of(piece: &Piece) -> Result<(Score, &'static str)> {
     Ok((parse_musicxml(xml)?, xml))
 }
 
+/// Each piece's id with its score's revision, worked out once: parsing
+/// every score takes a while, and the scores are compiled in.
+fn revisions() -> Result<&'static [(String, String)]> {
+    static INDEX: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    if let Some(index) = INDEX.get() {
+        return Ok(index);
+    }
+    let built = library()?
+        .iter()
+        .map(|p| Ok((p.id.clone(), score_of(p)?.0.revision)))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(INDEX.get_or_init(|| built))
+}
+
+/// The revision of a piece's score.
+pub fn revision_of(piece: &Piece) -> Result<String> {
+    revisions()?
+        .iter()
+        .find(|(id, _)| *id == piece.id)
+        .map(|(_, rev)| rev.clone())
+        .ok_or_else(|| anyhow!("no score built for {}", piece.id))
+}
+
 /// The repertoire piece whose score has this revision, if any.
 pub fn find(revision: &str) -> Result<Option<Piece>> {
-    for p in library()? {
-        if score_of(&p)?.0.revision == revision {
-            return Ok(Some(p));
-        }
-    }
-    Ok(None)
+    let Some((id, _)) = revisions()?.iter().find(|(_, rev)| rev == revision) else {
+        return Ok(None);
+    };
+    Ok(library()?.into_iter().find(|p| &p.id == id))
 }
 
 pub fn segment_name(piece: &Piece, def: &SegmentDef) -> String {
@@ -231,8 +265,7 @@ pub fn segment_name(piece: &Piece, def: &SegmentDef) -> String {
 
 /// Whether a piece's score is already in the log.
 pub fn is_added(st: &Store, piece: &Piece) -> Result<bool> {
-    let (score, _) = score_of(piece)?;
-    Ok(!st.find_scores(&score.revision)?.is_empty())
+    Ok(!st.find_scores(&revision_of(piece)?)?.is_empty())
 }
 
 /// A segment defined (or found already defined) by [`add_piece`].

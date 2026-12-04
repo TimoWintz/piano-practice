@@ -173,7 +173,7 @@ pub fn segment_view(st: &Store, id: i64) -> Result<SegmentView> {
         score_bars: score_bars(score),
         unfolded: score.unfolded.iter().map(|u| u.measure).collect(),
         pdf_url: piece.as_ref().and_then(|p| p.pdf_url.clone()),
-        credit: piece.map(|p| format!("{} {}", p.licence, p.credit)),
+        credit: piece.map(|p| p.credit_line()),
     })
 }
 
@@ -248,7 +248,7 @@ pub fn piece_view(piece_id: &str) -> Result<PieceView> {
         score_bars: score_bars(&score),
         segments,
         pdf_url: piece.pdf_url.clone(),
-        credit: format!("{} {}", piece.licence, piece.credit),
+        credit: piece.credit_line(),
     })
 }
 

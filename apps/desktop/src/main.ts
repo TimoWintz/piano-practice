@@ -205,13 +205,13 @@ function libraryTools(lib: Library): HTMLElement {
       }
     },
   });
-  const levels = h("div", { class: "toggles", role: "group", "aria-label": "Levels" });
+  const levels = h("div", { class: "level-toggles", role: "group", "aria-label": "Levels" });
   for (const level of levelsOf(lib.pieces)) {
     levels.append(
       h(
         "button",
         {
-          class: "toggle",
+          class: "level-toggle",
           "data-level": String(level),
           title: `Level ${level}`,
           onclick: () => {
@@ -226,7 +226,7 @@ function libraryTools(lib: Library): HTMLElement {
   levels.append(
     h(
       "button",
-      { class: "toggle", id: "library-added", title: "Only the pieces you have added", onclick: () => setFilter({ addedOnly: !state.filter.addedOnly }) },
+      { class: "level-toggle", id: "library-added", title: "Only the pieces you have added", onclick: () => setFilter({ addedOnly: !state.filter.addedOnly }) },
       "Added",
     ),
   );
@@ -254,7 +254,7 @@ function libraryTools(lib: Library): HTMLElement {
 /** Show the filter's state on the controls. */
 function syncTools() {
   const f = state.filter;
-  for (const b of document.querySelectorAll<HTMLButtonElement>(".toggle[data-level]")) {
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".level-toggle[data-level]")) {
     b.setAttribute("aria-pressed", String(f.levels.includes(Number(b.dataset.level))));
   }
   document.getElementById("library-added")?.setAttribute("aria-pressed", String(f.addedOnly));
@@ -413,9 +413,12 @@ async function previewPiece(id: string) {
   const p = state.phase.kind;
   if (p === "starting" || p === "recording" || p === "saving") return;
   if (p === "label" && !confirm("Leave this take without labelling it?")) return;
+  const before = state.phase;
   try {
     state.error = null;
     const piece = await state.api.previewPiece(id);
+    // Something else was opened while the preview loaded: it stays.
+    if (state.phase !== before) return;
     state.view = null;
     state.takes = [];
     setPhase({ kind: "preview", piece, segment: null });
@@ -483,9 +486,11 @@ async function selectSegment(id: number) {
       state.piano.base = baseFor(state.view.cue.range);
     }
     await refreshTakes();
+    // The phase first: the sidebar and heading read it (a preview's are
+    // drawn differently).
+    setPhase({ kind: "ready" });
     renderLibrary();
     renderHeading();
-    setPhase({ kind: "ready" });
     await score.show(state.view);
   } catch (e) {
     fail(e);

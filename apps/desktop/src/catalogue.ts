@@ -55,7 +55,7 @@ export function matches(p: LibraryPiece, f: LibraryFilter): boolean {
   if (f.tag && !p.tags.includes(f.tag)) return false;
   const words = fold(f.text).split(/\s+/).filter(Boolean);
   if (words.length) {
-    const hay = fold([p.id ?? "", p.title, p.composer ?? "", p.collection ?? "", ...p.tags.map(tagLabel)].join(" "));
+    const hay = fold([p.id ?? "", p.title, p.composer ?? "", p.collection ?? "", ...p.tags, ...p.tags.map(tagLabel)].join(" "));
     if (!words.every((w) => hay.includes(w))) return false;
   }
   return true;

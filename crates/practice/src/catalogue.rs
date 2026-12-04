@@ -139,6 +139,8 @@ pub struct Entry {
     pub facts: Facts,
     /// Its place in `library.json`.
     pub order: usize,
+    /// Its score's revision.
+    pub revision: String,
 }
 
 /// The whole library with the facts of every piece, in library order.
@@ -153,6 +155,7 @@ pub fn catalogue() -> Result<Vec<Entry>> {
                 piece,
                 facts,
                 order,
+                revision: score.revision,
             })
         })
         .collect()
@@ -266,13 +269,15 @@ impl Query {
             }
         }
         if let Some(text) = &self.text {
+            // Tags both as printed (`folk-song`) and as words (`folk song`).
+            let tags = e.facts.tags.join(" ");
             let hay = fold(&format!(
-                "{} {} {} {} {}",
+                "{} {} {} {} {tags} {}",
                 e.piece.id,
                 e.piece.title,
                 e.piece.composer,
                 e.piece.collection.as_deref().unwrap_or(""),
-                e.facts.tags.join(" ").replace('-', " ")
+                tags.replace('-', " ")
             ));
             if !fold(text).split_whitespace().all(|w| hay.contains(w)) {
                 return false;
@@ -385,6 +390,12 @@ mod tests {
         assert_eq!(got.first().unwrap(), "bartok-for-children-3"); // 72, the slowest
         assert!(got.iter().all(|id| id.starts_with("bartok-")), "{got:?}");
         assert_eq!(got.len(), 4);
+        // A tag found by the name `piano repertoire tags` prints.
+        let left = ids(&Query {
+            text: Some("left-hand-melody".into()),
+            ..Query::default()
+        });
+        assert!(left.contains(&"hot-cross-buns".to_string()), "{left:?}");
 
         let shortest = ids(&Query {
             sort: Sort::Bars,

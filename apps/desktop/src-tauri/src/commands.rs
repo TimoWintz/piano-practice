@@ -41,10 +41,10 @@ impl AppState {
         let pieces = catalogue::catalogue()?
             .into_iter()
             .map(|e| {
-                let rev = repertoire::score_of(&e.piece)?.0.revision;
-                Ok((e, rev))
+                let rev = e.revision.clone();
+                (e, rev)
             })
-            .collect::<anyhow::Result<_>>()?;
+            .collect();
         Ok(AppState {
             store: Mutex::new(store),
             db_path,

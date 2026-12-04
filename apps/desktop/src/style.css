@@ -174,13 +174,13 @@ input[type="radio"] {
   flex: 1 1 0;
 }
 
-.toggles {
+.level-toggles {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
 }
 
-.toggle {
+.level-toggle {
   min-width: 28px;
   padding: 2px 8px;
   border: 1px solid var(--line);
@@ -190,7 +190,7 @@ input[type="radio"] {
   cursor: pointer;
 }
 
-.toggle[aria-pressed="true"],
+.level-toggle[aria-pressed="true"],
 .tag[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent);

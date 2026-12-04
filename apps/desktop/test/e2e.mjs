@@ -204,6 +204,13 @@ await shot("9-preview");
 await page.getByRole("button", { name: "Add this piece and open bars 5–8" }).click();
 await page.waitForFunction(() => !document.querySelector("#heading h2"));
 check(!(await bartok.getByRole("button", { name: "Preview" }).count()), "an added piece has no preview button");
+// From a preview to a segment: the heading and sidebar follow.
+await page.locator("#library-list .piece", { hasText: "Melody" }).getByRole("button", { name: "Preview" }).click();
+await page.waitForFunction(() => document.querySelector("#heading")?.textContent.includes("Preview · Robert Schumann"));
+await page.locator("#library-list .piece", { hasText: "Reaper" }).getByRole("button", { name: /Bars 1–4/ }).click();
+await page.waitForFunction(() => document.querySelector("#heading h2")?.textContent.startsWith("The Reaper's Song"));
+check(!(await page.locator("#heading").textContent()).includes("Preview"), "opening a segment leaves the preview's heading");
+check(!(await page.locator("#library-list .piece.previewing").count()), "and its mark in the sidebar");
 
 check(errors.length === 0, `no errors in the page ${errors.join("; ")}`);
 await browser.close();
