@@ -12,7 +12,7 @@ use practice::labels::{Annotated, KINDS};
 use practice::pipeline::{self, load_segment};
 use practice::repertoire;
 use practice::report::{self, ReportContext};
-use practice::view::{segment_view, SegmentView};
+use practice::view::{piece_view, segment_view, PieceView, SegmentView};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -227,6 +227,12 @@ pub fn add_piece(state: State<AppState>, id: String) -> Res<()> {
     let p = repertoire::pick(&[id], false).map_err(anyhow_err)?;
     repertoire::add_piece(&st, &p[0]).map_err(anyhow_err)?;
     Ok(())
+}
+
+/// A repertoire piece's score and segments, before it is added.
+#[tauri::command]
+pub fn preview_piece(id: String) -> Res<PieceView> {
+    piece_view(&id).map_err(anyhow_err)
 }
 
 #[tauri::command]

@@ -572,3 +572,36 @@ fn repertoire_list_filters_sorts_and_adds_what_it_shows() {
         "{out}"
     );
 }
+
+#[test]
+fn repertoire_show_previews_a_piece_without_adding_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(&db, &["repertoire", "show", "bartok-for-children-4"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("51 bars · 2/4"), "{out}");
+    assert!(out.contains("Segments it would define:"), "{out}");
+    assert!(out.contains("bars 47–51"), "{out}");
+    // Nothing was added.
+    let (ok, out) = piano(&db, &["segment", "list"]);
+    assert!(ok && !out.contains("Elvesztettem"), "{out}");
+
+    let xml = dir.path().join("no4.musicxml");
+    let (ok, out) = piano(
+        &db,
+        &[
+            "repertoire",
+            "show",
+            "bartok-for-children-4",
+            "--musicxml",
+            xml.to_str().unwrap(),
+        ],
+    );
+    assert!(ok, "{out}");
+    assert!(std::fs::read_to_string(&xml)
+        .unwrap()
+        .contains("<score-partwise"));
+
+    let (ok, out) = piano(&db, &["repertoire", "show", "no-such-piece"]);
+    assert!(!ok && out.contains("repertoire list"), "{out}");
+}

@@ -91,6 +91,37 @@ export interface SegmentView {
   credit: string | null;
 }
 
+/** What the score pane engraves: a segment, or a piece being previewed
+ * (whose `bars` are the segment picked in the preview, or none). */
+export type Engraving = Pick<SegmentView, "xml" | "bars" | "notes" | "score_bars" | "hands">;
+
+/** A segment a repertoire piece would bring. */
+export interface PreviewSegment {
+  spec: string;
+  name: string;
+  description: string;
+  notes: number;
+  bars: SegmentBar[];
+}
+
+/** A repertoire piece before it is added (`practice::view::PieceView`). */
+export interface PieceView {
+  piece_id: string;
+  title: string;
+  composer: string;
+  collection: string | null;
+  level: number;
+  tags: string[];
+  tempo: number;
+  time: string;
+  xml: string;
+  notes: NoteEntry[];
+  score_bars: BarInfo[];
+  segments: PreviewSegment[];
+  pdf_url: string | null;
+  credit: string;
+}
+
 export interface SegmentSummary {
   id: number;
   name: string;

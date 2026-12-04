@@ -18,6 +18,7 @@ Four sets, with practice segments already defined:
 ```bash
 piano repertoire list                       # by level; --sort title, composer, tempo, bars
 piano repertoire list --level 1-2 --tag left-hand-melody
+piano repertoire show bartok-for-children-4  # its segments, before adding it
 piano repertoire add ode-to-joy             # or --all, with the same filters as list
 piano segment list
 ```
@@ -136,9 +137,12 @@ dynamics and clefs in the LilyPond source; the same rules apply to what
 reaches the app. In book 1 no. 7, bar 12, the edition prints an optional E4
 in brackets on top of the left hand's chord; it is left out.
 
-`piano score SEGMENT` shows these practice editions, with the segment's bars
-highlighted, and links the full Mutopia PDF of the same source. Read from
-the PDF when you want the slurs, dynamics and ornaments.
+The desktop app shows these practice editions, with the segment's bars
+shaded; Preview shows a piece's score and segments before it is added.
+`piano repertoire show ID` prints the segments, the link to the full
+Mutopia PDF of the same source, and with `--musicxml FILE` writes the
+practice edition out for a notation program. Read from the PDF when you
+want the slurs, dynamics and ornaments.
 
 ## How they are made
 

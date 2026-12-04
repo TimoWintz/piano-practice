@@ -5,6 +5,8 @@
 use anyhow::{anyhow, bail, Result};
 use practice::catalogue::{catalogue, parse_levels, Entry, Query, Sort, TAGS};
 use practice::repertoire::{add_pieces, is_added, pick, Piece};
+use practice::view::piece_view;
+use std::path::Path;
 use store::Store;
 
 /// Which pieces: every condition must hold.
@@ -132,6 +134,47 @@ pub fn tags() -> Result<()> {
         );
     }
     println!("\nFilter with `piano repertoire list --tag NAME`; repeat `--tag` to need several.");
+    Ok(())
+}
+
+pub fn show(st: &Store, id: &str, musicxml: Option<&Path>) -> Result<()> {
+    let v = piece_view(id).map_err(|e| anyhow!("{e}; see `piano repertoire list`"))?;
+    if let Some(path) = musicxml {
+        if path == Path::new("-") {
+            print!("{}", v.xml);
+        } else {
+            std::fs::write(path, &v.xml)?;
+            eprintln!("Wrote {}", path.display());
+        }
+        return Ok(());
+    }
+    let added = pick(&[id.to_string()], false)?
+        .first()
+        .map(|p| is_added(st, p))
+        .transpose()?
+        .unwrap_or(false);
+    println!("{} — {}", v.title, v.composer);
+    let mut facts = vec![format!("level {}", v.level)];
+    facts.extend(v.collection.clone());
+    facts.push(format!("{} bars", v.score_bars.len()));
+    facts.push(v.time.clone());
+    facts.push(format!("target {} quarter notes per minute", v.tempo));
+    println!("{}", facts.join(" · "));
+    println!("tags: {}", v.tags.join(", "));
+    println!("\nSegments{}:", if added { "" } else { " it would define" });
+    for s in &v.segments {
+        println!("  {:<12} {:>4} notes  {}", s.spec, s.notes, s.description);
+    }
+    println!("\n{}", v.credit);
+    if let Some(url) = &v.pdf_url {
+        println!("Source edition (PDF): {url}");
+    }
+    if added {
+        println!("\nAdded: `piano segment list` shows its segments.");
+    } else {
+        println!("\nAdd it with `piano repertoire add {id}`.");
+    }
+    println!("See the score with `--musicxml FILE` and a notation program, or with Preview in the desktop app.");
     Ok(())
 }
 

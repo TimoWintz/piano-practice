@@ -9,7 +9,7 @@
 import fixtures from "./fixtures.json";
 import { fixtureViews } from "./fixtureviews";
 import type { Backend, TakeHandlers } from "../src/api";
-import type { Label, Library, Saved, TakeResult, TakeSummary } from "../src/types";
+import type { Label, Library, PieceView, Saved, TakeResult, TakeSummary } from "../src/types";
 
 interface FixtureTake {
   segment: number;
@@ -25,7 +25,7 @@ export function mockBackend(): Backend {
   let handlers: TakeHandlers | null = null;
   let stop: (() => void) | null = null;
   const bundled = "The Reaper's Song, Album for the Young op. 68 no. 18";
-  let added = new Set<string>([bundled]);
+  const added = new Set<string>([bundled]);
 
   const summary = (t: FixtureTake): TakeSummary => ({ ...t.result.take, labelled: labels.has(t.saved.take_id) });
 
@@ -77,7 +77,7 @@ export function mockBackend(): Backend {
             bars: 20,
             time: "4/4",
             tempo: 84,
-            added: false,
+            added: added.has("schumann-op68-1"),
             segments: [],
           },
           {
@@ -91,14 +91,21 @@ export function mockBackend(): Backend {
             bars: 24,
             time: "2/4",
             tempo: 112,
-            added: false,
+            added: added.has("bartok-for-children-1"),
             segments: [],
           },
         ],
       };
     },
-    async addPiece() {
-      added = new Set([...added]);
+    async addPiece(id) {
+      // The fixtures have no segments for the other pieces: they show as
+      // added, with none.
+      added.add(id);
+    },
+    async previewPiece(id) {
+      const p = (fixtures.previews as unknown as Record<string, PieceView>)[id];
+      if (!p) throw new Error(`no piece ${JSON.stringify(id)} in the repertoire`);
+      return p;
     },
     async segment(id) {
       const s = segments.find((x) => x.segment_id === id);

@@ -50,8 +50,9 @@ builds it with Vite first whenever its sources changed. Without the feature
 the binary loads the window from the Vite dev server, so run `npm run dev`
 in `apps/desktop` alongside.
 
-On first start every piece in the repertoire is listed. **Add this piece**
-defines its segments; pick one to see it on the score, with its bars
+On first start every piece in the repertoire is listed. **Preview** shows
+a piece's score and the segments adding it would define, each shaded on
+the score when picked; **Add this piece** defines them; pick one to see it on the score, with its bars
 shaded and the first notes named. The open segment shows a small grid of
 its **hand and tempo variants**: both hands, right hand or left hand, at
 60 %, 80 % or 100 % of the target tempo. Each variant is practised and
@@ -109,6 +110,7 @@ pieces of Bartók's For Children, book 1, transcribed from the 1909 edition
 ```bash
 piano repertoire list
 piano repertoire list --level 2 --tag folk-song --sort tempo
+piano repertoire show schumann-op68-1  # its segments; --musicxml FILE writes the score
 piano repertoire add schumann-op68-1
 piano record 1 --cold --label         # count-in, play, then answer two questions
 ```

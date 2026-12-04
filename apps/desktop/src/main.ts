@@ -15,6 +15,7 @@ import type {
   CaptureEvent,
   ClickSound,
   Library,
+  PieceView,
   Ports,
   Rating,
   Saved,
@@ -98,6 +99,8 @@ function gradeChip(g: string | null): HTMLElement | null {
 
 type Phase =
   | { kind: "empty" }
+  /** A repertoire piece not yet added, and the segment shaded on it. */
+  | { kind: "preview"; piece: PieceView; segment: number | null }
   | { kind: "ready" }
   | { kind: "starting" }
   | {
@@ -313,23 +316,25 @@ function renderPieces() {
         ),
       );
     }
-    const piece = h("section", { class: "piece" }, head);
+    const previewing = state.phase.kind === "preview" && state.phase.piece.piece_id === p.id;
+    const piece = h("section", { class: `piece${previewing ? " previewing" : ""}` }, head);
     if (!p.added && p.id) {
+      const id = p.id;
       piece.append(
         h(
-          "button",
-          {
-            class: "ghost small",
-            onclick: async () => {
-              try {
-                await state.api.addPiece(p.id!);
-                await refreshLibrary();
-              } catch (e) {
-                fail(e);
-              }
+          "div",
+          { class: "piece-actions" },
+          h(
+            "button",
+            {
+              class: "ghost small",
+              "aria-pressed": String(previewing),
+              title: "See the score and its segments before adding it",
+              onclick: () => void previewPiece(id),
             },
-          },
-          "Add this piece",
+            "Preview",
+          ),
+          h("button", { class: "ghost small", onclick: () => void addPiece(id) }, "Add this piece"),
         ),
       );
     }
@@ -402,6 +407,59 @@ function variantGrid(g: SegmentGroup): HTMLElement {
   return grid;
 }
 
+/** Show a repertoire piece that is not added yet: its score, and the
+ * segments adding it would define. */
+async function previewPiece(id: string) {
+  const p = state.phase.kind;
+  if (p === "starting" || p === "recording" || p === "saving") return;
+  if (p === "label" && !confirm("Leave this take without labelling it?")) return;
+  try {
+    state.error = null;
+    const piece = await state.api.previewPiece(id);
+    state.view = null;
+    state.takes = [];
+    setPhase({ kind: "preview", piece, segment: null });
+    renderLibrary();
+    renderHeading();
+    await score.show({ ...piece, bars: [], hands: "both" });
+  } catch (e) {
+    fail(e);
+  }
+}
+
+/** Shade one of the previewed piece's segments, or none. */
+function previewSegment(index: number | null) {
+  const p = state.phase;
+  if (p.kind !== "preview") return;
+  setPhase({ ...p, segment: index });
+  const bars = index === null ? [] : p.piece.segments[index].bars;
+  void score.show({ ...p.piece, bars, hands: "both" });
+}
+
+/** Add a repertoire piece. From its preview, go on to the segment shaded
+ * there (or the first one). */
+async function addPiece(id: string) {
+  const p = state.phase;
+  const from = p.kind === "preview" && p.piece.piece_id === id ? p : null;
+  try {
+    await state.api.addPiece(id);
+    await refreshLibrary();
+  } catch (e) {
+    fail(e);
+    return;
+  }
+  if (state.phase !== p || !from) return;
+  const added = state.library?.pieces.find((x) => x.id === id);
+  const spec = from.segment === null ? null : from.piece.segments[from.segment].spec;
+  const base = added?.segments.filter((s) => (s.hands ?? "both") === "both" && (s.tempo_percent ?? 100) === 100);
+  const next = base?.find((s) => s.spec === spec) ?? base?.[0];
+  if (next) await selectSegment(next.id);
+  else {
+    setPhase({ kind: "empty" });
+    renderHeading();
+  }
+}
+
 async function refreshLibrary() {
   state.library = await state.api.library();
   renderLibrary();
@@ -437,6 +495,19 @@ async function selectSegment(id: number) {
 function renderHeading() {
   const el = $("heading");
   el.innerHTML = "";
+  if (state.phase.kind === "preview") {
+    const p = state.phase.piece;
+    el.append(
+      h("h2", {}, p.title),
+      h(
+        "div",
+        { class: "seg-line" },
+        h("span", {}, ["Preview", p.composer, `level ${p.level}`, p.time, `target ${p.tempo} quarter notes per minute`].join(" · ")),
+      ),
+      h("div", { class: "muted small" }, p.credit),
+    );
+    return;
+  }
   const v = state.view;
   if (!v) return;
   el.append(
@@ -480,7 +551,10 @@ function renderPanel() {
   const p = state.phase;
   switch (p.kind) {
     case "empty":
-      el.append(h("p", { class: "muted" }, "Pick a segment to practise. Each piece's bars are already split into short phrases."));
+      el.append(h("p", { class: "muted" }, "Pick a segment to practise. Each piece's bars are already split into short phrases. Preview a piece you have not added to see its score first."));
+      break;
+    case "preview":
+      el.append(...previewPanel(p));
       break;
     case "ready":
       el.append(...readyPanel());
@@ -502,6 +576,46 @@ function renderPanel() {
       break;
   }
   syncKeyboard();
+}
+
+function previewPanel(p: Extract<Phase, { kind: "preview" }>): Node[] {
+  const piece = p.piece;
+  const segs = piece.segments;
+  return [
+    h("p", {}, "Not in your practice yet. Adding it defines these segments, each with hand and tempo variants."),
+    h(
+      "button",
+      { class: "primary wide", onclick: () => void addPiece(piece.piece_id) },
+      p.segment === null ? "Add this piece" : `Add this piece and open ${barsLabel(segs[p.segment].spec).toLowerCase()}`,
+    ),
+    h("h3", {}, "Segments"),
+    h(
+      "ul",
+      { class: "segments preview-segments" },
+      ...segs.map((seg, i) =>
+        h(
+          "li",
+          {},
+          h(
+            "button",
+            {
+              class: `segment${p.segment === i ? " selected" : ""}`,
+              "aria-pressed": String(p.segment === i),
+              title: p.segment === i ? "Clear the shading" : `Shade ${seg.description} on the score`,
+              onclick: () => previewSegment(p.segment === i ? null : i),
+            },
+            h("span", { class: "seg-bars" }, barsLabel(seg.spec)),
+            h("span", { class: "seg-meta" }, `${seg.notes} notes`),
+          ),
+        ),
+      ),
+    ),
+    h(
+      "div",
+      { class: "tags" },
+      ...piece.tags.map((t) => h("span", { class: "tag static" }, tagLabel(t))),
+    ),
+  ];
 }
 
 function readyPanel(): Node[] {

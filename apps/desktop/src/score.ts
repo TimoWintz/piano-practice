@@ -6,7 +6,7 @@
 import createVerovioModule from "verovio/wasm";
 import { VerovioToolkit } from "verovio/esm";
 import { engravedNotes, mapNotes, verovioQuery, type NoteMap } from "./notemap";
-import type { NoteEntry, SegmentView } from "./types";
+import type { Engraving, NoteEntry } from "./types";
 import type { ScoreSpot } from "./label";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -38,7 +38,7 @@ export interface Marker {
 }
 
 export class ScoreView {
-  private view: SegmentView | null = null;
+  private view: Engraving | null = null;
   private xml = "";
   private map: NoteMap | null = null;
   private notesById = new Map<number, NoteEntry>();
@@ -74,7 +74,7 @@ export class ScoreView {
     this.el.append(d);
   }
 
-  async show(view: SegmentView): Promise<void> {
+  async show(view: Engraving): Promise<void> {
     const newScore = view.xml !== this.xml;
     this.view = view;
     this.marks = [];
@@ -87,7 +87,9 @@ export class ScoreView {
       this.status(`Could not engrave the score: ${e}`);
       return;
     }
-    this.scrollToSegment();
+    // A new score with nothing shaded (a preview) opens at its first bar.
+    if (newScore && !view.bars.length) this.el.scrollTop = 0;
+    else this.scrollToSegment();
   }
 
   private async render(): Promise<void> {

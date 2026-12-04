@@ -187,5 +187,23 @@ check((await titles()).length > 3, "Show all clears it");
 await page.getByLabel("Order").selectOption("title");
 check((await titles())[0].startsWith("Melody"), "the pieces sort by title");
 
+// Previewing a piece before adding it: its score, its segments, then add.
+const bartok = page.locator("#library-list .piece", { hasText: "Süssünk" });
+await bartok.getByRole("button", { name: "Preview" }).click();
+await page.waitForFunction(() => document.querySelectorAll("#score g.measure").length === 24);
+check((await page.locator("#heading h2").textContent()).startsWith("Süssünk"), "the preview shows the piece's score");
+check((await page.locator("#heading").textContent()).includes("Preview · Béla Bartók · level 2 · 2/4"), "the heading says it is a preview");
+check(!(await page.locator("#score .band").count()), "nothing is shaded at first");
+check(!(await page.locator("#panel .record").count()), "a preview cannot be recorded");
+await page.locator("#panel").getByRole("button", { name: /Bars 5–8/ }).click();
+await page.waitForFunction(() => document.querySelectorAll("#score .band").length === 4);
+const shaded = await page.locator("#score .band").evaluateAll((rs) => rs.map((r) => r.closest("g.measure").getAttribute("data-n")));
+check(shaded.join() === "5,6,7,8", `a segment of the preview is shaded (${shaded})`);
+check(await page.getByRole("button", { name: "Add this piece and open bars 5–8" }).isVisible(), "the add button says where it goes next");
+await shot("9-preview");
+await page.getByRole("button", { name: "Add this piece and open bars 5–8" }).click();
+await page.waitForFunction(() => !document.querySelector("#heading h2"));
+check(!(await bartok.getByRole("button", { name: "Preview" }).count()), "an added piece has no preview button");
+
 check(errors.length === 0, `no errors in the page ${errors.join("; ")}`);
 await browser.close();

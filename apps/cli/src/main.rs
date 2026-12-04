@@ -134,6 +134,15 @@ enum RepertoireCmd {
     },
     /// List the tags, with how many pieces carry each
     Tags,
+    /// Show a piece before adding it: its facts and the segments adding it
+    /// defines
+    Show {
+        id: String,
+        /// Write the piece's MusicXML here, to open in a notation program
+        /// (`-` for standard output)
+        #[arg(long, value_name = "PATH")]
+        musicxml: Option<PathBuf>,
+    },
     /// Add pieces and their segments: `piano repertoire add schumann-op68-1`,
     /// or `piano repertoire add --all --level 1`
     Add {
@@ -239,6 +248,10 @@ fn run(cli: Cli) -> Result<()> {
             json,
         ),
         Command::Repertoire(RepertoireCmd::Tags) => repertoire::tags(),
+        Command::Repertoire(RepertoireCmd::Show {
+            ref id,
+            ref musicxml,
+        }) => repertoire::show(&open()?, id, musicxml.as_deref()),
         Command::Repertoire(RepertoireCmd::Add {
             ref ids,
             all,
