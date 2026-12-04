@@ -91,6 +91,37 @@ export interface SegmentView {
   credit: string | null;
 }
 
+/** What the score pane engraves: a segment, or a piece being previewed
+ * (whose `bars` are the segment picked in the preview, or none). */
+export type Engraving = Pick<SegmentView, "xml" | "bars" | "notes" | "score_bars" | "hands">;
+
+/** A segment a repertoire piece would bring. */
+export interface PreviewSegment {
+  spec: string;
+  name: string;
+  description: string;
+  notes: number;
+  bars: SegmentBar[];
+}
+
+/** A repertoire piece before it is added (`practice::view::PieceView`). */
+export interface PieceView {
+  piece_id: string;
+  title: string;
+  composer: string;
+  collection: string | null;
+  level: number;
+  tags: string[];
+  tempo: number;
+  time: string;
+  xml: string;
+  notes: NoteEntry[];
+  score_bars: BarInfo[];
+  segments: PreviewSegment[];
+  pdf_url: string | null;
+  credit: string;
+}
+
 export interface SegmentSummary {
   id: number;
   name: string;
@@ -112,6 +143,15 @@ export interface LibraryPiece {
   composer: string | null;
   level: number | null;
   licence: string | null;
+  /** The set it comes from: "Album for the Young op. 68". */
+  collection: string | null;
+  /** Curated and read from the score (practice::catalogue). */
+  tags: string[];
+  bars: number | null;
+  /** "2/4", or "3/4, 4/4" when it changes. */
+  time: string | null;
+  /** Target tempo, quarter notes per minute. */
+  tempo: number | null;
   added: boolean;
   segments: SegmentSummary[];
 }

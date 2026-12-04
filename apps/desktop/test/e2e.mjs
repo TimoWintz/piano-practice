@@ -37,7 +37,7 @@ await page.goto(url);
 await page.getByRole("button", { name: /Bars 5–8/ }).click();
 await page.waitForSelector("#score g.measure");
 check((await page.locator("#score .band").count()) === 4, "bars 5–8 are shaded");
-check(await page.getByText("RH C5 · LH A3").isVisible(), "the cue names the first notes");
+check(await page.getByText("RH D4 B4 · LH G3").isVisible(), "the cue names the first notes");
 await shot("1-ready");
 
 // Record: count-in, then the take ends by itself.
@@ -159,14 +159,58 @@ check((await page.locator("#score g.other-hand").count()) === 0, "both hands: no
 await grid.getByRole("button", { name: /^Right hand at 60%/ }).click();
 await page.waitForSelector("#score g.note.other-hand");
 const heading = await page.locator(".seg-line").textContent();
-check(heading.includes("Right hand · 60% tempo · 3/4 · target 62 quarter notes"), `the heading names the variant (${heading})`);
-check(await page.getByText("RH C5", { exact: true }).isVisible(), "the cue names the right hand's first note only");
+check(heading.includes("Right hand · 60% tempo · 6/8 · target 60 quarter notes"), `the heading names the variant (${heading})`);
+check(await page.getByText("RH D4 B4", { exact: true }).isVisible(), "the cue names the right hand's first notes only");
 const staves = await page.locator("#score g.measure").nth(5).evaluate((m) =>
   [...m.querySelectorAll("g.staff")].map((s) => [s.querySelectorAll("g.note").length, s.querySelectorAll("g.note.other-hand").length]),
 );
 check(staves[0][1] === 0 && staves[1][0] > 0 && staves[1][1] === staves[1][0], `the left hand's notes are greyed, the right's are not (${JSON.stringify(staves)})`);
 check((await grid.getByRole("button", { name: /^Right hand at 60%/ }).getAttribute("aria-current")) === "true", "the grid marks the open variant");
 await shot("7-variant");
+
+// Finding a piece: search, a tag, a level; the choice survives a reload.
+const titles = () => page.locator("#library-list .piece-title").allTextContents();
+const search = page.getByRole("searchbox", { name: "Search pieces" });
+await search.fill("BARTOK");
+check((await titles()).join() === "Süssünk, süssünk valamit, For Children book 1 no. 1", "the search ignores case and accents");
+check((await page.locator("#library-count").textContent()).startsWith("1 of"), "the list says how many pieces match");
+await search.fill("");
+await page.locator(".tag", { hasText: "chords" }).first().click();
+await page.getByRole("button", { name: "2", exact: true }).click();
+check((await titles()).join() === "Melody, Album for the Young op. 68 no. 1", "a tag and a level narrow the list");
+await shot("8-filter");
+await page.reload();
+await page.waitForSelector("#library-list .piece");
+check((await titles()).length === 1 && (await page.getByRole("button", { name: "2", exact: true }).getAttribute("aria-pressed")) === "true", "the filter is kept");
+await page.getByRole("button", { name: "Show all" }).click();
+check((await titles()).length > 3, "Show all clears it");
+await page.getByLabel("Order").selectOption("title");
+check((await titles())[0].startsWith("Melody"), "the pieces sort by title");
+
+// Previewing a piece before adding it: its score, its segments, then add.
+const bartok = page.locator("#library-list .piece", { hasText: "Süssünk" });
+await bartok.getByRole("button", { name: "Preview" }).click();
+await page.waitForFunction(() => document.querySelectorAll("#score g.measure").length === 24);
+check((await page.locator("#heading h2").textContent()).startsWith("Süssünk"), "the preview shows the piece's score");
+check((await page.locator("#heading").textContent()).includes("Preview · Béla Bartók · level 2 · 2/4"), "the heading says it is a preview");
+check(!(await page.locator("#score .band").count()), "nothing is shaded at first");
+check(!(await page.locator("#panel .record").count()), "a preview cannot be recorded");
+await page.locator("#panel").getByRole("button", { name: /Bars 5–8/ }).click();
+await page.waitForFunction(() => document.querySelectorAll("#score .band").length === 4);
+const shaded = await page.locator("#score .band").evaluateAll((rs) => rs.map((r) => r.closest("g.measure").getAttribute("data-n")));
+check(shaded.join() === "5,6,7,8", `a segment of the preview is shaded (${shaded})`);
+check(await page.getByRole("button", { name: "Add this piece and open bars 5–8" }).isVisible(), "the add button says where it goes next");
+await shot("9-preview");
+await page.getByRole("button", { name: "Add this piece and open bars 5–8" }).click();
+await page.waitForFunction(() => !document.querySelector("#heading h2"));
+check(!(await bartok.getByRole("button", { name: "Preview" }).count()), "an added piece has no preview button");
+// From a preview to a segment: the heading and sidebar follow.
+await page.locator("#library-list .piece", { hasText: "Melody" }).getByRole("button", { name: "Preview" }).click();
+await page.waitForFunction(() => document.querySelector("#heading")?.textContent.includes("Preview · Robert Schumann"));
+await page.locator("#library-list .piece", { hasText: "Reaper" }).getByRole("button", { name: /Bars 1–4/ }).click();
+await page.waitForFunction(() => document.querySelector("#heading h2")?.textContent.startsWith("The Reaper's Song"));
+check(!(await page.locator("#heading").textContent()).includes("Preview"), "opening a segment leaves the preview's heading");
+check(!(await page.locator("#library-list .piece.previewing").count()), "and its mark in the sidebar");
 
 check(errors.length === 0, `no errors in the page ${errors.join("; ")}`);
 await browser.close();

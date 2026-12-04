@@ -15,6 +15,7 @@ import type {
   CaptureEvent,
   ClickSound,
   Library,
+  PieceView,
   Ports,
   Rating,
   Saved,
@@ -24,6 +25,7 @@ import type {
   TakeResult,
   TakeSummary,
 } from "./types";
+import { NO_FILTER, SORTS, arrange, isFiltered, levelsOf, loadFilter, tagCounts, tagLabel, type LibraryFilter, type SortKey } from "./catalogue";
 import { HAND_ROWS, TEMPO_COLUMNS, groupProgress, groupSegments, handName, handsOf, percentOf, variantAt, type SegmentGroup } from "./variants";
 
 // ---------------------------------------------------------------- helpers
@@ -71,6 +73,14 @@ function loadSettings(): Settings {
   }
 }
 
+function storageGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 function saveSettings(s: Settings) {
   try {
     localStorage.setItem("settings", JSON.stringify(s));
@@ -89,6 +99,8 @@ function gradeChip(g: string | null): HTMLElement | null {
 
 type Phase =
   | { kind: "empty" }
+  /** A repertoire piece not yet added, and the segment shaded on it. */
+  | { kind: "preview"; piece: PieceView; segment: number | null }
   | { kind: "ready" }
   | { kind: "starting" }
   | {
@@ -108,6 +120,8 @@ type Phase =
 const state = {
   api: null as unknown as Backend,
   library: null as Library | null,
+  /** What the library shows, and in what order; kept between runs. */
+  filter: loadFilter(storageGet("libraryView")),
   view: null as SegmentView | null,
   ports: null as Ports | null,
   portsError: null as string | null,
@@ -145,39 +159,182 @@ function fail(e: unknown) {
 
 // ---------------------------------------------------------------- library
 
+function setFilter(change: Partial<LibraryFilter>) {
+  state.filter = { ...state.filter, ...change };
+  try {
+    localStorage.setItem("libraryView", JSON.stringify(state.filter));
+  } catch {
+    // Like the settings, a convenience.
+  }
+  syncTools();
+  renderPieces();
+}
+
+/** The sidebar. The search, level, tag and order controls are made once
+ * (the library's tags and levels do not change while the app runs); after
+ * that only the list is redrawn, so the search box keeps its focus. */
 function renderLibrary() {
   const el = $("library");
-  el.innerHTML = "";
-  el.append(h("h1", {}, "Piano Practice"));
   const lib = state.library;
-  if (!lib) {
-    el.append(h("p", { class: "muted" }, "Loading…"));
-    return;
+  if (!lib || !document.getElementById("library-list")) {
+    el.innerHTML = "";
+    el.append(h("h1", {}, "Piano Practice"));
+    if (!lib) {
+      el.append(h("p", { class: "muted" }, "Loading…"));
+      return;
+    }
+    el.append(libraryTools(lib), h("div", { id: "library-list" }), h("p", { class: "muted small log" }, "Event log: ", lib.db_path));
+    syncTools();
   }
-  for (const p of lib.pieces) {
+  renderPieces();
+}
+
+function libraryTools(lib: Library): HTMLElement {
+  const f = state.filter;
+  const search = h("input", {
+    id: "library-search",
+    type: "search",
+    placeholder: "Search title, composer, tag…",
+    "aria-label": "Search pieces",
+    value: f.text,
+    oninput: (e: Event) => setFilter({ text: (e.target as HTMLInputElement).value }),
+    onkeydown: (e: KeyboardEvent) => {
+      if (e.key === "Escape" && (e.target as HTMLInputElement).value) {
+        (e.target as HTMLInputElement).value = "";
+        setFilter({ text: "" });
+      }
+    },
+  });
+  const levels = h("div", { class: "level-toggles", role: "group", "aria-label": "Levels" });
+  for (const level of levelsOf(lib.pieces)) {
+    levels.append(
+      h(
+        "button",
+        {
+          class: "level-toggle",
+          "data-level": String(level),
+          title: `Level ${level}`,
+          onclick: () => {
+            const on = state.filter.levels.includes(level);
+            setFilter({ levels: on ? state.filter.levels.filter((l) => l !== level) : [...state.filter.levels, level].sort() });
+          },
+        },
+        String(level),
+      ),
+    );
+  }
+  levels.append(
+    h(
+      "button",
+      { class: "level-toggle", id: "library-added", title: "Only the pieces you have added", onclick: () => setFilter({ addedOnly: !state.filter.addedOnly }) },
+      "Added",
+    ),
+  );
+  const tag = h(
+    "select",
+    { id: "library-tag", "aria-label": "Tag", onchange: (e: Event) => setFilter({ tag: (e.target as HTMLSelectElement).value || null }) },
+    h("option", { value: "" }, "Any tag"),
+    ...tagCounts(lib.pieces).map(({ tag, count }) => h("option", { value: tag }, `${tagLabel(tag)} (${count})`)),
+  );
+  const sort = h(
+    "select",
+    { id: "library-sort", "aria-label": "Order", onchange: (e: Event) => setFilter({ sort: (e.target as HTMLSelectElement).value as SortKey }) },
+    ...SORTS.map((o) => h("option", { value: o.key }, o.label)),
+  );
+  return h(
+    "div",
+    { class: "library-tools" },
+    search,
+    h("div", { class: "tools-row" }, h("span", { class: "muted small" }, "Level"), levels),
+    h("div", { class: "tools-row" }, tag, sort),
+    h("div", { id: "library-count", class: "muted small", "aria-live": "polite" }),
+  );
+}
+
+/** Show the filter's state on the controls. */
+function syncTools() {
+  const f = state.filter;
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".level-toggle[data-level]")) {
+    b.setAttribute("aria-pressed", String(f.levels.includes(Number(b.dataset.level))));
+  }
+  document.getElementById("library-added")?.setAttribute("aria-pressed", String(f.addedOnly));
+  const tag = document.getElementById("library-tag") as HTMLSelectElement | null;
+  if (tag) {
+    // A saved tag the library no longer has still filters: keep it visible.
+    if (f.tag && ![...tag.options].some((o) => o.value === f.tag)) tag.append(h("option", { value: f.tag }, `${tagLabel(f.tag)} (0)`));
+    tag.value = f.tag ?? "";
+  }
+  const sort = document.getElementById("library-sort") as HTMLSelectElement | null;
+  if (sort) sort.value = f.sort;
+  const search = document.getElementById("library-search") as HTMLInputElement | null;
+  if (search && search.value !== f.text) search.value = f.text;
+}
+
+function renderPieces() {
+  const lib = state.library;
+  const el = document.getElementById("library-list");
+  if (!lib || !el) return;
+  el.innerHTML = "";
+  const f = state.filter;
+  const shown = arrange(lib.pieces, f);
+  const count = document.getElementById("library-count");
+  if (count) {
+    count.innerHTML = "";
+    if (isFiltered(f)) {
+      count.append(
+        `${shown.length} of ${lib.pieces.length} pieces `,
+        h("button", { class: "link", onclick: () => setFilter({ ...NO_FILTER, sort: f.sort }) }, "Show all"),
+      );
+    }
+  }
+  if (!shown.length) el.append(h("p", { class: "muted small empty" }, "No piece matches."));
+  for (const p of shown) {
+    const facts = [p.composer, p.level ? `level ${p.level}` : null, p.bars ? `${p.bars} bars` : null, p.time].filter(Boolean).join(" · ");
     const head = h(
       "div",
       { class: "piece-head" },
       h("div", { class: "piece-title" }, p.title),
-      h("div", { class: "muted small" }, [p.composer, p.level ? `level ${p.level}` : null].filter(Boolean).join(" · ")),
+      h("div", { class: "muted small" }, facts),
     );
-    const piece = h("section", { class: "piece" }, head);
+    if (p.tags.length) {
+      head.append(
+        h(
+          "div",
+          { class: "tags" },
+          ...p.tags.map((t) =>
+            h(
+              "button",
+              {
+                class: "tag",
+                "aria-pressed": String(f.tag === t),
+                title: f.tag === t ? "Show every tag" : `Only pieces tagged ${tagLabel(t)}`,
+                onclick: () => setFilter({ tag: f.tag === t ? null : t }),
+              },
+              tagLabel(t),
+            ),
+          ),
+        ),
+      );
+    }
+    const previewing = state.phase.kind === "preview" && state.phase.piece.piece_id === p.id;
+    const piece = h("section", { class: `piece${previewing ? " previewing" : ""}` }, head);
     if (!p.added && p.id) {
+      const id = p.id;
       piece.append(
         h(
-          "button",
-          {
-            class: "ghost small",
-            onclick: async () => {
-              try {
-                await state.api.addPiece(p.id!);
-                await refreshLibrary();
-              } catch (e) {
-                fail(e);
-              }
+          "div",
+          { class: "piece-actions" },
+          h(
+            "button",
+            {
+              class: "ghost small",
+              "aria-pressed": String(previewing),
+              title: "See the score and its segments before adding it",
+              onclick: () => void previewPiece(id),
             },
-          },
-          "Add this piece",
+            "Preview",
+          ),
+          h("button", { class: "ghost small", onclick: () => void addPiece(id) }, "Add this piece"),
         ),
       );
     }
@@ -186,7 +343,6 @@ function renderLibrary() {
     if (p.segments.length) piece.append(list);
     el.append(piece);
   }
-  el.append(h("p", { class: "muted small log" }, "Event log: ", lib.db_path));
 }
 
 function barsLabel(spec: string): string {
@@ -251,6 +407,62 @@ function variantGrid(g: SegmentGroup): HTMLElement {
   return grid;
 }
 
+/** Show a repertoire piece that is not added yet: its score, and the
+ * segments adding it would define. */
+async function previewPiece(id: string) {
+  const p = state.phase.kind;
+  if (p === "starting" || p === "recording" || p === "saving") return;
+  if (p === "label" && !confirm("Leave this take without labelling it?")) return;
+  const before = state.phase;
+  try {
+    state.error = null;
+    const piece = await state.api.previewPiece(id);
+    // Something else was opened while the preview loaded: it stays.
+    if (state.phase !== before) return;
+    state.view = null;
+    state.takes = [];
+    setPhase({ kind: "preview", piece, segment: null });
+    renderLibrary();
+    renderHeading();
+    await score.show({ ...piece, bars: [], hands: "both" });
+  } catch (e) {
+    fail(e);
+  }
+}
+
+/** Shade one of the previewed piece's segments, or none. */
+function previewSegment(index: number | null) {
+  const p = state.phase;
+  if (p.kind !== "preview") return;
+  setPhase({ ...p, segment: index });
+  const bars = index === null ? [] : p.piece.segments[index].bars;
+  void score.show({ ...p.piece, bars, hands: "both" });
+}
+
+/** Add a repertoire piece. From its preview, go on to the segment shaded
+ * there (or the first one). */
+async function addPiece(id: string) {
+  const p = state.phase;
+  const from = p.kind === "preview" && p.piece.piece_id === id ? p : null;
+  try {
+    await state.api.addPiece(id);
+    await refreshLibrary();
+  } catch (e) {
+    fail(e);
+    return;
+  }
+  if (state.phase !== p || !from) return;
+  const added = state.library?.pieces.find((x) => x.id === id);
+  const spec = from.segment === null ? null : from.piece.segments[from.segment].spec;
+  const base = added?.segments.filter((s) => (s.hands ?? "both") === "both" && (s.tempo_percent ?? 100) === 100);
+  const next = base?.find((s) => s.spec === spec) ?? base?.[0];
+  if (next) await selectSegment(next.id);
+  else {
+    setPhase({ kind: "empty" });
+    renderHeading();
+  }
+}
+
 async function refreshLibrary() {
   state.library = await state.api.library();
   renderLibrary();
@@ -274,9 +486,11 @@ async function selectSegment(id: number) {
       state.piano.base = baseFor(state.view.cue.range);
     }
     await refreshTakes();
+    // The phase first: the sidebar and heading read it (a preview's are
+    // drawn differently).
+    setPhase({ kind: "ready" });
     renderLibrary();
     renderHeading();
-    setPhase({ kind: "ready" });
     await score.show(state.view);
   } catch (e) {
     fail(e);
@@ -286,6 +500,19 @@ async function selectSegment(id: number) {
 function renderHeading() {
   const el = $("heading");
   el.innerHTML = "";
+  if (state.phase.kind === "preview") {
+    const p = state.phase.piece;
+    el.append(
+      h("h2", {}, p.title),
+      h(
+        "div",
+        { class: "seg-line" },
+        h("span", {}, ["Preview", p.composer, `level ${p.level}`, p.time, `target ${p.tempo} quarter notes per minute`].join(" · ")),
+      ),
+      h("div", { class: "muted small" }, p.credit),
+    );
+    return;
+  }
   const v = state.view;
   if (!v) return;
   el.append(
@@ -329,7 +556,10 @@ function renderPanel() {
   const p = state.phase;
   switch (p.kind) {
     case "empty":
-      el.append(h("p", { class: "muted" }, "Pick a segment to practise. Each piece's bars are already split into short phrases."));
+      el.append(h("p", { class: "muted" }, "Pick a segment to practise. Each piece's bars are already split into short phrases. Preview a piece you have not added to see its score first."));
+      break;
+    case "preview":
+      el.append(...previewPanel(p));
       break;
     case "ready":
       el.append(...readyPanel());
@@ -351,6 +581,46 @@ function renderPanel() {
       break;
   }
   syncKeyboard();
+}
+
+function previewPanel(p: Extract<Phase, { kind: "preview" }>): Node[] {
+  const piece = p.piece;
+  const segs = piece.segments;
+  return [
+    h("p", {}, "Not in your practice yet. Adding it defines these segments, each with hand and tempo variants."),
+    h(
+      "button",
+      { class: "primary wide", onclick: () => void addPiece(piece.piece_id) },
+      p.segment === null ? "Add this piece" : `Add this piece and open ${barsLabel(segs[p.segment].spec).toLowerCase()}`,
+    ),
+    h("h3", {}, "Segments"),
+    h(
+      "ul",
+      { class: "segments preview-segments" },
+      ...segs.map((seg, i) =>
+        h(
+          "li",
+          {},
+          h(
+            "button",
+            {
+              class: `segment${p.segment === i ? " selected" : ""}`,
+              "aria-pressed": String(p.segment === i),
+              title: p.segment === i ? "Clear the shading" : `Shade ${seg.description} on the score`,
+              onclick: () => previewSegment(p.segment === i ? null : i),
+            },
+            h("span", { class: "seg-bars" }, barsLabel(seg.spec)),
+            h("span", { class: "seg-meta" }, `${seg.notes} notes`),
+          ),
+        ),
+      ),
+    ),
+    h(
+      "div",
+      { class: "tags" },
+      ...piece.tags.map((t) => h("span", { class: "tag static" }, tagLabel(t))),
+    ),
+  ];
 }
 
 function readyPanel(): Node[] {

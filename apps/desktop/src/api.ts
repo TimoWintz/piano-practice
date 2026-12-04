@@ -5,6 +5,7 @@
 import type {
   CaptureEvent,
   Library,
+  PieceView,
   Ports,
   Saved,
   SegmentView,
@@ -24,6 +25,8 @@ export interface TakeHandlers {
 export interface Backend {
   library(): Promise<Library>;
   addPiece(id: string): Promise<void>;
+  /** A repertoire piece's score and segments, before it is added. */
+  previewPiece(id: string): Promise<PieceView>;
   segment(id: number): Promise<SegmentView>;
   ports(): Promise<Ports>;
   startTake(req: TakeRequest): Promise<void>;
@@ -43,6 +46,7 @@ async function tauriBackend(): Promise<Backend> {
   return {
     library: () => invoke("library"),
     addPiece: (id) => invoke("add_piece", { id }),
+    previewPiece: (id) => invoke("preview_piece", { id }),
     segment: (id) => invoke("get_segment", { id }),
     ports: () => invoke("midi_ports"),
     startTake: (req) => invoke("start_take", { req }),

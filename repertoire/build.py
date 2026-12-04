@@ -6,8 +6,9 @@
 
 The LilyPond files are read as text by a small reader for the subset these
 pieces use (relative octaves, chords, ties, tuplets, volta repeats with
-alternatives, two-voice passages). Nothing in them is executed. Grace notes
-and ornaments are left out: these are plain practice editions.
+alternatives, two-voice passages, cross-staff notes, time changes). Nothing
+in them is executed. Grace notes and ornaments are left out: these are plain
+practice editions.
 
 Every piece is checked against the MIDI file Mutopia rendered with LilyPond
 from the same source: each note must match in pitch, onset and duration.
@@ -110,6 +111,9 @@ ZERO_ARG = {
     "sustainOn", "sustainOff", "laissezVibrer", "breathe", "startTrillSpan",
     "stopTrillSpan", "phrasingSlurUp", "phrasingSlurDown", "textLengthOn",
     "textLengthOff", "hideNotes", "unHideNotes", "shiftOn", "shiftOff",
+    "noBeam", "textSpannerDown", "textSpannerUp", "textSpannerNeutral",
+    "startTextSpan", "stopTextSpan", "phrasingSlurNeutral", "tieDotted",
+    "tieSolid", "slurDotted", "slurSolid", "stemBoth",
 }
 ORNAMENTS = {"mordent", "prall", "trill", "turn", "prallprall", "prallmordent",
              "upprall", "downprall", "reverseturn", "lineprall", "prallup", "pralldown"}
@@ -131,7 +135,8 @@ class Reader:
         self.repeats = []  # (start, body_len, [alt lens], count)
         self.times = []  # (t, n, d)
         self.key = None  # (tonic pitch class name, mode)
-        self.partial = None
+        self.partials = []  # (t, length): the bar that is open at t ends at t + length
+        self.staff = None  # set by \change Staff: the staff the notes are written on
         self.clef = None
         self.graces_dropped = 0
         self.ornaments_dropped = 0
@@ -174,7 +179,9 @@ class Reader:
     def simultaneous(self, t):
         self.expect("<<")
         longest = F(0)
+        staff = self.staff  # each voice starts on the staff it is entered from
         while self.peek()[0] != "simend":
+            self.staff = staff
             if self.peek()[0] == "voicesep":
                 self.take()
                 continue
@@ -188,6 +195,7 @@ class Reader:
                     length += self.element(t + length)
                 longest = max(longest, length)
         self.take()
+        self.staff = staff
         return longest
 
     def element(self, t):
@@ -290,7 +298,16 @@ class Reader:
                 self.key = (tonic, mode)
             return F(0)
         if name == "partial":
-            self.partial = self.duration()[0]
+            # Like a note, \partial sets the length of the notes after it.
+            length = self.duration()[0]
+            self.partials.append((t, length))
+            return F(0)
+        if name == "change":
+            # \change Staff = "lower": the notes that follow are written on
+            # that staff, and played by its hand.
+            self.take()
+            self.expect("=")
+            self.staff = self.take()[1].strip('"')
             return F(0)
         if name == "clef":
             c = self.take()[1].strip('"')
@@ -324,7 +341,9 @@ class Reader:
                 self.take()
                 self.skip_markup()
             if self.peek()[0] == "number":
+                saved = self.last_dur  # the beat unit is not a note length
                 self.duration()
+                self.last_dur = saved
                 self.expect("=")
                 self.take()
                 if self.peek()[1] == "-":
@@ -440,7 +459,7 @@ class Reader:
                     self.take()
                     for n in targets:
                         n.setdefault("fingering", v2)
-                elif v2 == ".":
+                elif v2 in (".", "|"):  # -| is staccatissimo
                     self.take()
                     for n in targets:
                         n["staccato"] = True
@@ -486,7 +505,7 @@ class Reader:
             self.take()
             self.post_event([])
             return dur
-        n = dict(t=t, dur=dur, pitch=self.midi(p), tie=False)
+        n = dict(t=t, dur=dur, pitch=self.midi(p), tie=False, staff=self.staff)
         self.notes.append(n)
         self.post_event([n])
         return dur
@@ -499,7 +518,7 @@ class Reader:
             p = self.pitch()
             if first is None:
                 first = p
-            n = dict(t=t, dur=None, pitch=self.midi(p), tie=False)
+            n = dict(t=t, dur=None, pitch=self.midi(p), tie=False, staff=self.staff)
             members.append(n)
             self.post_event([n])
         self.take()
@@ -735,27 +754,50 @@ def note_values(d):
     raise ValueError(f"cannot notate a duration of {d} quarters")
 
 
+def time_at(times, t):
+    """The time signature (beats, beat type) in force at t."""
+    current = times[0][1:]
+    for tt, n, d in times:
+        if tt <= t:
+            current = (n, d)
+    return current
+
+
+def barlines(length, times, partials):
+    """Bar lines in written time, from the time signatures and \\partial.
+
+    A \\partial at t says the bar open at t ends after the given length,
+    as in LilyPond: at the start it makes a pickup bar."""
+    partials = dict(partials)
+    lines = [F(0)]
+    t = F(0)
+    while t < length:
+        n, d = time_at(times, t)
+        end = t + partials[t] if t in partials else t + F(n, d)
+        inside = sorted(p for p in partials if t < p < end)
+        if inside:
+            end = inside[0] + partials[inside[0]]
+        t = min(end, length)
+        lines.append(t)
+    return lines
+
+
 def build_musicxml(piece, staves, repeats, length, meta):
     """staves: [(hand label, notes, clef)], times in whole notes."""
-    beats, beat_type = meta["time"]
-    measure_len = F(beats, beat_type)  # whole notes
-    partial = meta["partial"]
-    # Measure boundaries in written time.
-    bounds = [F(0)]
-    t = partial if partial else measure_len
-    while t < length:
-        bounds.append(t)
-        t += measure_len
-    bounds.append(length)
+    times = meta["times"]
+    # Measure boundaries in written time: the bar lines, and repeat signs
+    # that fall inside a bar, which split it in two.
+    grid = barlines(length, times, meta["partials"])
+    bounds = set(grid)
     for start, body, alts, _ in repeats:
         edges = [start, start + body]
         acc = start + body
         for a in alts:
             acc += a
             edges.append(acc)
-        for e in edges:
-            if e not in bounds:
-                raise ValueError(f"{piece['id']}: a repeat boundary at {e} falls inside a bar")
+        bounds.update(edges)
+    bounds = sorted(bounds)
+    on_grid = set(grid)
     nmeasures = len(bounds) - 1
     # Repeat barlines and endings per measure.
     forward = set()
@@ -836,6 +878,20 @@ def build_musicxml(piece, staves, repeats, length, meta):
                     ))
         return xml, dur_div((b - a) * 4)
 
+    # Bar numbers. A pickup bar is 0. The part of a bar after a repeat sign
+    # inside it keeps the bar's number with a letter: bar 8 then 8a.
+    labels = []
+    number = 0 if bounds[1] - bounds[0] < F(*time_at(times, F(0))) else 1
+    for m in range(nmeasures):
+        if m > 0 and bounds[m] not in on_grid:
+            base = labels[-1].rstrip("abcdefgh")
+            suffix = labels[-1][len(base):]
+            labels.append(base + ("a" if not suffix else chr(ord(suffix) + 1)))
+            continue
+        if m > 0:
+            number += 1
+        labels.append(str(number))
+
     title = piece["title"]
     rights = f"{piece['licence']}. {piece['credit']}"
     out = ['<?xml version="1.0" encoding="UTF-8"?>',
@@ -850,12 +906,11 @@ def build_musicxml(piece, staves, repeats, length, meta):
            "  </identification>",
            '  <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>',
            '  <part id="P1">']
-    number = 0 if partial else 1
     for m in range(nmeasures):
-        implicit = (m == 0 and partial) or (bounds[m + 1] - bounds[m] != measure_len)
+        beats, beat_type = time_at(times, bounds[m])
+        implicit = bounds[m + 1] - bounds[m] != F(beats, beat_type)
         attrs = ' implicit="yes"' if implicit else ""
-        out.append(f'    <measure number="{number}"{attrs}>')
-        number += 1
+        out.append(f'    <measure number="{labels[m]}"{attrs}>')
         left = []
         if m in forward:
             left.append('<repeat direction="forward"/>')
@@ -879,6 +934,8 @@ def build_musicxml(piece, staves, repeats, length, meta):
                 f'      <direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>'
                 f'<per-minute>{piece["tempo"]}</per-minute></metronome></direction-type><sound tempo="{piece["tempo"]}"/></direction>'
             )
+        elif (beats, beat_type) != time_at(times, bounds[m - 1]):
+            out.append(f"      <attributes><time><beats>{beats}</beats><beat-type>{beat_type}</beat-type></time></attributes>")
         for si, (_, notes, _) in enumerate(staves):
             xml, mlen = staff_measure(notes, si + 1, m)
             if si > 0:
@@ -889,8 +946,8 @@ def build_musicxml(piece, staves, repeats, length, meta):
             nums, kind = e["stop"]
             right.append(f'<ending number="{", ".join(map(str, nums))}" type="{kind}"/>')
         if m in backward:
-            times = backward[m]
-            right.append(f'<repeat direction="backward" times="{times}"/>')
+            count = backward[m]
+            right.append(f'<repeat direction="backward" times="{count}"/>')
         if m == nmeasures - 1:
             right.insert(0, "<bar-style>light-heavy</bar-style>")
         elif m in backward:
@@ -957,33 +1014,63 @@ def build(piece):
         staves.append((hand, notes, r.clef))
         readers.append(r)
         lengths.append(length)
+    # Notes written on the other staff with \change Staff go to that hand.
+    names = piece["staves"]
+    moved = [[], []]
+    for i, (_, notes, _) in enumerate(staves):
+        for n in notes:
+            k = names.index(n["staff"]) if n.get("staff") is not None else i
+            moved[k].append(n)
+    # Both hands striking the same key at once is one key press: keep the
+    # longer note, or the right hand's.
+    unisons = []
+    left_at = {(n["t"], n["pitch"]): n for n in moved[1]}
+    for n in list(moved[0]):
+        m = left_at.get((n["t"], n["pitch"]))
+        if m is not None:
+            drop = 0 if m["dur"] > n["dur"] else 1
+            gone = n if drop == 0 else m
+            moved[drop].remove(gone)
+            unisons.append((drop, gone))
+    staves = [(hand, sorted(ns, key=lambda n: (n["t"], n["pitch"])), clef)
+              for (hand, _, clef), ns in zip(staves, moved)]
     r0 = readers[0]
     if lengths[0] != lengths[1]:
-        raise ValueError(f"{piece['id']}: staves differ in length ({lengths})")
+        # One staff may leave out a closing rest; the MIDI check below still
+        # compares every note.
+        if abs(lengths[0] - lengths[1]) > F(1, 4):
+            raise ValueError(f"{piece['id']}: staves differ in length ({lengths})")
+        lengths = [max(lengths)] * 2
     # Repeats must agree between staves.
     reps = sorted(set(map(lambda x: (x[0], x[1], tuple(x[2]), x[3]), r0.repeats)))
     reps1 = sorted(set(map(lambda x: (x[0], x[1], tuple(x[2]), x[3]), readers[1].repeats)))
     if reps != reps1:
         raise ValueError(f"{piece['id']}: the staves repeat differently: {reps} vs {reps1}")
     reps = [(a, b, list(c), d) for a, b, c, d in reps]
-    times = r0.times or [(F(0), 4, 4)]
-    if any(t[1:] != times[0][1:] for t in times[1:]):
-        raise ValueError(f"{piece['id']}: time signature changes are not supported")
-    meta = dict(time=times[0][1:], key=r0.key, partial=r0.partial)
+    times = sorted(set(r0.times)) or [(F(0), 4, 4)]
+    if set(readers[1].times) - set(times):
+        raise ValueError(f"{piece['id']}: the staves change time differently")
+    partials = sorted(set(r0.partials) | set(readers[1].partials))
+    meta = dict(times=times, key=r0.key, partials=partials)
     xml = build_musicxml(piece, staves, reps, lengths[0], meta)
     info = dict(
         graces_dropped=sum(r.graces_dropped for r in readers),
         ornaments_dropped=sum(r.ornaments_dropped for r in readers),
+        unisons=unisons,
     )
     return xml, staves, reps, lengths[0], info
 
 
-def check_against_midi(piece, staves, reps, length):
+def check_against_midi(piece, staves, reps, length, unisons=()):
     """Compare with the MIDI Mutopia rendered from the same source.
 
-    Returns (problems, notes); no problems means every note matches."""
+    `unisons` are the notes left out because the other hand plays the same
+    key at the same time; the MIDI has them. Returns (problems, notes); no
+    problems means every note matches."""
     division, tracks = read_midi(HERE / "sources" / (piece["id"] + ".mid"))
     unfolded = piece["midi_unfolded"]
+    staves = [(hand, notes + [n for k, n in unisons if k == i], clef)
+              for i, (hand, notes, clef) in enumerate(staves)]
     parts = [(hand, unfold(notes, reps, length) if unfolded else notes) for hand, notes, _ in staves]
     other = piece.get("other_parts")
     if other:
@@ -1005,26 +1092,49 @@ def check_against_midi(piece, staves, reps, length):
     steal_max = division // 4
     for (hand, mine), track in zip(parts, tracks[: len(parts)]):
         want = sorted((int(n["t"] * 4 * division), int((n["t"] + n["dur"]) * 4 * division), n["pitch"]) for n in mine)
+        detached = {(int(n["t"] * 4 * division), n["pitch"]) for n in mine if n.get("staccato")}
         have = list(track)
+        # Exact matches first, so that short written notes (32nds) are not
+        # taken for grace notes.
+        left = []
+        for w in want:
+            if w in have:
+                have.remove(w)
+            else:
+                left.append(w)
+        # LilyPond (2.24 at least) shortens a staccato note in the MIDI.
+        shortened = 0
+        for w in [w for w in left if (w[0], w[2]) in detached]:
+            cut = next((h for h in have if h[0] == w[0] and h[2] == w[2] and h[1] < w[1]), None)
+            if cut is not None:
+                have.remove(cut)
+                left.remove(w)
+                shortened += 1
         graces = [h for h in have if h[1] - h[0] <= grace_max]
         for g in graces:
             have.remove(g)
         missing = []
-        shortened = 0
-        for w in want:
-            if w in have:
-                have.remove(w)
-                continue
+        unexplained = 0
+        for w in left:
             cut = next((h for h in have if h[0] == w[0] and h[2] == w[2] and 0 < w[1] - h[1] <= steal_max), None)
-            if cut is not None and graces:
+            if cut is None:
+                missing.append(w)
+            elif any(cut[1] <= g[0] < w[1] for g in graces):
+                # The grace note sounds in the time taken from the note.
                 have.remove(cut)
-                shortened += 1
+            elif w[1] - cut[1] <= grace_max and unexplained < len(graces):
+                # LilyPond sometimes shortens a note near a grace note in
+                # another voice by the grace note's length.
+                have.remove(cut)
+                unexplained += 1
             else:
                 missing.append(w)
-        if shortened > len(graces):
-            problems.append(f"{hand} hand: {shortened} notes end early but only {len(graces)} grace notes explain it")
         if graces:
             notes_info.append(f"{hand} hand: {len(graces)} rendered grace notes ignored")
+        if shortened:
+            notes_info.append(f"{hand} hand: {shortened} staccato notes shortened in the MIDI")
+        if unexplained:
+            notes_info.append(f"{hand} hand: {unexplained} notes end a grace note early")
         if missing:
             problems.append(f"{hand} hand: {len(missing)} notes not in the MIDI, first {missing[:3]}")
         if have:
@@ -1076,7 +1186,7 @@ def main():
     ok = True
     for piece in library["pieces"]:
         xml, staves, reps, length, info = build(piece)
-        problems, notes_info = check_against_midi(piece, staves, reps, length)
+        problems, notes_info = check_against_midi(piece, staves, reps, length, info["unisons"])
         target = HERE / "scores" / (piece["id"] + ".musicxml")
         notes = sum(len(s[1]) for s in staves)
         status = "ok"
@@ -1095,7 +1205,8 @@ def main():
                 ok = False
                 status = "MISMATCH"
         extra = [f"{n} {w}{'s' if n != 1 else ''} left out" for n, w in
-                 ((info["graces_dropped"], "grace note"), (info["ornaments_dropped"], "ornament")) if n]
+                 ((info["graces_dropped"], "grace note"), (info["ornaments_dropped"], "ornament"),
+                  (len(info["unisons"]), "unison between the hands")) if n]
         extra += notes_info
         print(f"{status:<11} {piece['id']:<22} {notes:>4} notes, {len(reps)} repeats{'; ' + ', '.join(extra) if extra else ''}")
         for p in problems:

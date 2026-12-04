@@ -5,7 +5,7 @@
 
 use practice::pipeline::{save_take, TakeSettings};
 use practice::report::{render, ReportContext};
-use practice::view::segment_view;
+use practice::view::{piece_view, segment_view};
 use practice::{pipeline, repertoire};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -40,7 +40,7 @@ fn define(st: &Store, score: &str, bars: &str, name: &str, bpm: f64) -> i64 {
 #[ignore]
 fn write_ui_fixtures() {
     let mut st = Store::open_in_memory().unwrap();
-    let piece = repertoire::pick(&["bach-anh114".into()], false).unwrap();
+    let piece = repertoire::pick(&["schumann-op68-18".into()], false).unwrap();
     let added = repertoire::add_piece(&st, &piece[0]).unwrap();
     let five_to_eight = added.iter().find(|s| s.bars == "5-8").unwrap().id;
     let five = define(
@@ -62,7 +62,7 @@ fn write_ui_fixtures() {
     for (segment, file, cold) in [
         (
             five_to_eight,
-            "apps/desktop/test/takes/bach-anh114-5-8.json",
+            "apps/desktop/test/takes/schumann-op68-18-5-8.json",
             true,
         ),
         (five, "corpus/takes/wrong_note.json", true),
@@ -146,10 +146,21 @@ fn write_ui_fixtures() {
             segments.push(v);
         }
     }
+    // Pieces the preview lists but has not added, as the window previews
+    // them.
+    let previews: serde_json::Map<_, _> = ["schumann-op68-1", "bartok-for-children-1"]
+        .iter()
+        .map(|id| {
+            (
+                id.to_string(),
+                serde_json::to_value(piece_view(id).unwrap()).unwrap(),
+            )
+        })
+        .collect();
     let out = root().join("apps/desktop/test/fixtures.json");
     std::fs::write(
         out,
-        serde_json::to_string(&json!({ "scores": scores, "segments": segments, "takes": takes }))
+        serde_json::to_string(&json!({ "scores": scores, "segments": segments, "takes": takes, "previews": previews }))
             .unwrap()
             + "\n",
     )

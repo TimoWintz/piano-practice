@@ -7,11 +7,12 @@
 //! given blind.
 
 use practice::capture::CaptureSettings;
+use practice::catalogue::{self, Entry};
 use practice::labels::{Annotated, KINDS};
 use practice::pipeline::{self, load_segment};
-use practice::repertoire::{self, Piece};
+use practice::repertoire;
 use practice::report::{self, ReportContext};
-use practice::view::{segment_view, SegmentView};
+use practice::view::{piece_view, segment_view, PieceView, SegmentView};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -25,8 +26,9 @@ type KeySender = mpsc::Sender<(Instant, Vec<u8>)>;
 pub struct AppState {
     pub store: Mutex<Store>,
     pub db_path: String,
-    /// The repertoire with each piece's score revision.
-    pub pieces: Vec<(Piece, String)>,
+    /// The repertoire, with what each score says about its piece and the
+    /// score's revision.
+    pub pieces: Vec<(Entry, String)>,
     /// Stop flag of the take being recorded, if any.
     pub running: Mutex<Option<Arc<AtomicBool>>>,
     /// Where the window's virtual piano sends its notes, while a take from
@@ -36,13 +38,13 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(store: Store, db_path: String) -> anyhow::Result<AppState> {
-        let pieces = repertoire::library()?
+        let pieces = catalogue::catalogue()?
             .into_iter()
-            .map(|p| {
-                let rev = repertoire::score_of(&p)?.0.revision;
-                Ok((p, rev))
+            .map(|e| {
+                let rev = e.revision.clone();
+                (e, rev)
             })
-            .collect::<anyhow::Result<_>>()?;
+            .collect();
         Ok(AppState {
             store: Mutex::new(store),
             db_path,
@@ -93,6 +95,15 @@ pub struct LibraryPiece {
     composer: Option<String>,
     level: Option<u8>,
     licence: Option<String>,
+    /// The set it comes from, for a repertoire piece that has one.
+    collection: Option<String>,
+    /// Curated and read from the score (see `practice::catalogue`).
+    tags: Vec<String>,
+    bars: Option<usize>,
+    /// `2/4`, or `3/4, 4/4` when it changes.
+    time: Option<String>,
+    /// Target tempo in quarter notes per minute.
+    tempo: Option<f64>,
     added: bool,
     segments: Vec<SegmentSummary>,
 }
@@ -141,7 +152,13 @@ pub fn library(state: State<AppState>) -> Res<Library> {
     let st = state.store.lock().map_err(err)?;
     let all = st.segments().map_err(anyhow_err)?;
     let mut pieces = Vec::new();
-    for (p, rev) in &state.pieces {
+    for (
+        Entry {
+            piece: p, facts, ..
+        },
+        rev,
+    ) in &state.pieces
+    {
         let rows: Vec<_> = all
             .iter()
             .filter(|s| &s.score_revision == rev)
@@ -153,6 +170,11 @@ pub fn library(state: State<AppState>) -> Res<Library> {
             composer: Some(p.composer.clone()),
             level: Some(p.level),
             licence: Some(p.licence.clone()),
+            collection: p.collection.clone(),
+            tags: facts.tags.clone(),
+            bars: Some(facts.bars),
+            time: Some(facts.time.clone()),
+            tempo: Some(p.tempo),
             added: !st.find_scores(rev).map_err(anyhow_err)?.is_empty(),
             segments: summaries(&st, rows).map_err(anyhow_err)?,
         });
@@ -184,6 +206,11 @@ pub fn library(state: State<AppState>) -> Res<Library> {
             composer: None,
             level: None,
             licence: None,
+            collection: None,
+            tags: Vec::new(),
+            bars: None,
+            time: None,
+            tempo: None,
             added: true,
             segments: summaries(&st, rows).map_err(anyhow_err)?,
         });
@@ -200,6 +227,12 @@ pub fn add_piece(state: State<AppState>, id: String) -> Res<()> {
     let p = repertoire::pick(&[id], false).map_err(anyhow_err)?;
     repertoire::add_piece(&st, &p[0]).map_err(anyhow_err)?;
     Ok(())
+}
+
+/// A repertoire piece's score and segments, before it is added.
+#[tauri::command]
+pub fn preview_piece(id: String) -> Res<PieceView> {
+    piece_view(&id).map_err(anyhow_err)
 }
 
 #[tauri::command]

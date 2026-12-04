@@ -449,10 +449,10 @@ fn every_repertoire_segment_grades_a_clean_take_as_good() {
             );
         }
     }
-    assert_eq!(id, 62);
-    let (ok, out) = piano(&db, &["repertoire", "add", "bach-anh114"]);
+    assert_eq!(id, 245);
+    let (ok, out) = piano(&db, &["repertoire", "add", "schumann-op68-18"]);
     assert!(
-        ok && out.contains("segment   23  1-4"),
+        ok && out.contains("segment  176  1-4"),
         "adding again reuses the segments: {out}"
     );
 }
@@ -461,7 +461,7 @@ fn every_repertoire_segment_grades_a_clean_take_as_good() {
 fn one_hand_variants_expect_that_hand_alone() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("log.sqlite3");
-    let (ok, out) = piano(&db, &["repertoire", "add", "bach-anh114"]);
+    let (ok, out) = piano(&db, &["repertoire", "add", "schumann-op68-18"]);
     assert!(ok, "{out}");
     let (ok, list) = piano(&db, &["segment", "list"]);
     assert!(ok, "{list}");
@@ -473,7 +473,7 @@ fn one_hand_variants_expect_that_hand_alone() {
     let words: Vec<&str> = row.split_whitespace().collect();
     let id = words[0];
     let bpm = words[words.iter().position(|w| *w == "bpm").unwrap() - 1];
-    let score = "repertoire/scores/bach-anh114.musicxml";
+    let score = "repertoire/scores/schumann-op68-18.musicxml";
     let take = |hands: &str| {
         let path = dir.path().join(format!("{hands}.json"));
         let (ok, out) = piano(
@@ -515,4 +515,93 @@ fn one_hand_variants_expect_that_hand_alone() {
         findings.iter().all(|f| f["kind"] == "extra_note"),
         "{findings:?}"
     );
+}
+
+#[test]
+fn repertoire_list_filters_sorts_and_adds_what_it_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(&db, &["repertoire", "list", "--tag", "Canon"]);
+    assert!(
+        ok && out.contains("frere-jacques") && out.contains("1 of "),
+        "{out}"
+    );
+    let (ok, out) = piano(
+        &db,
+        &[
+            "repertoire",
+            "list",
+            "--level",
+            "2",
+            "--search",
+            "BARTOK",
+            "--sort",
+            "tempo",
+        ],
+    );
+    assert!(ok, "{out}");
+    let ids: Vec<_> = out
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|w| w.starts_with("bartok-"))
+        .collect();
+    // 72, 76, then the two at 112 in library order.
+    assert_eq!(
+        ids,
+        [
+            "bartok-for-children-3",
+            "bartok-for-children-2",
+            "bartok-for-children-1",
+            "bartok-for-children-6"
+        ]
+    );
+    let (ok, out) = piano(&db, &["repertoire", "list", "--tag", "folksong"]);
+    assert!(!ok && out.contains("no tag"), "{out}");
+    let (ok, out) = piano(&db, &["repertoire", "add", "--level", "1"]);
+    assert!(!ok && out.contains("--all"), "{out}");
+    let (ok, out) = piano(&db, &["repertoire", "add", "--all", "--tag", "canon"]);
+    assert!(ok && out.contains("Frère Jacques"), "{out}");
+    let (ok, out) = piano(&db, &["repertoire", "list", "--added"]);
+    assert!(
+        ok && out.contains("frere-jacques") && out.contains("1 of "),
+        "{out}"
+    );
+    let (ok, out) = piano(&db, &["repertoire", "tags"]);
+    assert!(
+        ok && out.contains("left-hand-melody") && out.contains("read from the score"),
+        "{out}"
+    );
+}
+
+#[test]
+fn repertoire_show_previews_a_piece_without_adding_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(&db, &["repertoire", "show", "bartok-for-children-4"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("51 bars · 2/4"), "{out}");
+    assert!(out.contains("Segments it would define:"), "{out}");
+    assert!(out.contains("bars 47–51"), "{out}");
+    // Nothing was added.
+    let (ok, out) = piano(&db, &["segment", "list"]);
+    assert!(ok && !out.contains("Elvesztettem"), "{out}");
+
+    let xml = dir.path().join("no4.musicxml");
+    let (ok, out) = piano(
+        &db,
+        &[
+            "repertoire",
+            "show",
+            "bartok-for-children-4",
+            "--musicxml",
+            xml.to_str().unwrap(),
+        ],
+    );
+    assert!(ok, "{out}");
+    assert!(std::fs::read_to_string(&xml)
+        .unwrap()
+        .contains("<score-partwise"));
+
+    let (ok, out) = piano(&db, &["repertoire", "show", "no-such-piece"]);
+    assert!(!ok && out.contains("repertoire list"), "{out}");
 }

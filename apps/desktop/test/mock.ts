@@ -9,7 +9,7 @@
 import fixtures from "./fixtures.json";
 import { fixtureViews } from "./fixtureviews";
 import type { Backend, TakeHandlers } from "../src/api";
-import type { Label, Library, Saved, TakeResult, TakeSummary } from "../src/types";
+import type { Label, Library, PieceView, Saved, TakeResult, TakeSummary } from "../src/types";
 
 interface FixtureTake {
   segment: number;
@@ -24,7 +24,8 @@ export function mockBackend(): Backend {
   const labels = new Map<number, Label>();
   let handlers: TakeHandlers | null = null;
   let stop: (() => void) | null = null;
-  let added = new Set<string>(["Minuet in G major, BWV Anh. 114"]);
+  const bundled = "The Reaper's Song, Album for the Young op. 68 no. 18";
+  const added = new Set<string>([bundled]);
 
   const summary = (t: FixtureTake): TakeSummary => ({ ...t.result.take, labelled: labels.has(t.saved.take_id) });
 
@@ -35,12 +36,17 @@ export function mockBackend(): Backend {
         db_path: "(browser preview: nothing is saved)",
         pieces: [
           ...titles.map((title) => ({
-            id: title.startsWith("Minuet") ? "bach-anh114" : null,
+            id: title === bundled ? "schumann-op68-18" : null,
             title,
-            composer: title.startsWith("Minuet") ? "J. S. Bach (attr.)" : null,
-            level: title.startsWith("Minuet") ? 2 : null,
+            composer: title === bundled ? "Robert Schumann" : null,
+            level: title === bundled ? 3 : null,
             licence: null,
-            added: added.has(title) || !title.startsWith("Minuet"),
+            collection: title === bundled ? "Album for the Young op. 68" : null,
+            tags: title === bundled ? ["character-piece", "chords", "staccato", "repeats"] : [],
+            bars: title === bundled ? 36 : null,
+            time: title === bundled ? "6/8" : null,
+            tempo: title === bundled ? 100 : null,
+            added: added.has(title) || title !== bundled,
             segments: segments
               .filter((s) => s.title === title)
               .map((s) => {
@@ -60,12 +66,46 @@ export function mockBackend(): Backend {
                 };
               }),
           })),
-          { id: "schumann-op68-1", title: "Melodie, op. 68 no. 1", composer: "Robert Schumann", level: 2, licence: null, added: false, segments: [] },
+          {
+            id: "schumann-op68-1",
+            title: "Melody, Album for the Young op. 68 no. 1",
+            composer: "Robert Schumann",
+            level: 2,
+            licence: null,
+            collection: "Album for the Young op. 68",
+            tags: ["character-piece", "chords", "repeats"],
+            bars: 20,
+            time: "4/4",
+            tempo: 84,
+            added: added.has("schumann-op68-1"),
+            segments: [],
+          },
+          {
+            id: "bartok-for-children-1",
+            title: "Süssünk, süssünk valamit, For Children book 1 no. 1",
+            composer: "Béla Bartók",
+            level: 2,
+            licence: null,
+            collection: "For Children, book 1",
+            tags: ["folk-song", "staccato"],
+            bars: 24,
+            time: "2/4",
+            tempo: 112,
+            added: added.has("bartok-for-children-1"),
+            segments: [],
+          },
         ],
       };
     },
-    async addPiece() {
-      added = new Set([...added]);
+    async addPiece(id) {
+      // The fixtures have no segments for the other pieces: they show as
+      // added, with none.
+      added.add(id);
+    },
+    async previewPiece(id) {
+      const p = (fixtures.previews as unknown as Record<string, PieceView>)[id];
+      if (!p) throw new Error(`no piece ${JSON.stringify(id)} in the repertoire`);
+      return p;
     },
     async segment(id) {
       const s = segments.find((x) => x.segment_id === id);

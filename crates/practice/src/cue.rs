@@ -32,7 +32,7 @@ pub struct CueBar {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Cue {
-    /// `Segment 2: Minuet in G major, BWV Anh. 114, bars 5–8, first time`
+    /// `Segment 2: The Reaper's Song, Album for the Young op. 68 no. 18, bars 5–8, first time`
     pub heading: String,
     pub beats: u32,
     pub beat_type: u32,
@@ -193,24 +193,25 @@ mod tests {
     fn cue_names_the_first_notes_and_counts_one_bar() {
         let xml = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../repertoire/scores/bach-anh114.musicxml"
+            "/../../repertoire/scores/schumann-op68-18.musicxml"
         ))
         .unwrap();
         let l = loaded(&xml, "5-8");
         let c = cue(&l, 120.0, 1);
         let lines = c.lines();
-        assert_eq!(c.count_in_clicks, 3);
-        assert_eq!(c.beats_per_bar, 3);
-        assert_eq!(c.beat, Duration::from_millis(500));
+        // 6/8 counts in eighths: one bar is six clicks.
+        assert_eq!(c.count_in_clicks, 6);
+        assert_eq!(c.beats_per_bar, 6);
+        assert_eq!(c.beat, Duration::from_millis(250));
         assert!(lines[0].ends_with("bars 5–8, first time"), "{lines:?}");
         assert!(
             lines
                 .iter()
-                .any(|l| l == "First notes at bar 5 beat 1 (pass 1): RH C5 · LH A3"),
+                .any(|l| l == "First notes at bar 5 beat 1 (pass 1): RH D4 B4 · LH G3"),
             "{lines:?}"
         );
         assert_eq!(cue(&l, 120.0, 0).count_in_clicks, 0);
-        // Four 3/4 bars at 120: a bar every 1.5 s, 6 s in all.
+        // Four 6/8 bars at 120 quarters: a bar every 1.5 s, 6 s in all.
         let bars: Vec<_> = c
             .bars
             .iter()
@@ -222,7 +223,7 @@ mod tests {
         );
         assert_eq!(c.length, Duration::from_secs(6));
         assert_eq!(c.first_onset, Duration::ZERO);
-        assert_eq!(cue(&l, 120.0, 2).count_in_clicks, 6);
+        assert_eq!(cue(&l, 120.0, 2).count_in_clicks, 12);
 
         // The left hand alone: only its notes are named and ranged.
         let mut left = l;
@@ -236,7 +237,7 @@ mod tests {
         assert!(
             lines
                 .iter()
-                .any(|l| l == "First notes at bar 5 beat 1 (pass 1): LH A3"),
+                .any(|l| l == "First notes at bar 5 beat 1 (pass 1): LH G3"),
             "{lines:?}"
         );
         assert!(c.range.unwrap().1 < 72, "{:?}", c.range);

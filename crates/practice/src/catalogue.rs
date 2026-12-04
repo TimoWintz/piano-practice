@@ -1,0 +1,435 @@
+//! Finding a piece in the repertoire: tags, facts read from each score, and
+//! a query that filters and sorts the library.
+//!
+//! A piece's tags are the ones written for it in `library.json` (what it is
+//! and what it teaches) and the ones read from its score (chords, staccato,
+//! repeats, a pickup). Both come from [`TAGS`], so a tag means the same in
+//! every piece.
+
+use crate::repertoire::{library, score_of, Piece};
+use anyhow::{bail, Result};
+use score::{Hand, Score};
+use serde::Serialize;
+use std::collections::HashSet;
+
+/// A tag a piece can carry.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Tag {
+    pub name: &'static str,
+    pub about: &'static str,
+    /// Read from the score, never written in `library.json`.
+    pub derived: bool,
+}
+
+const fn curated(name: &'static str, about: &'static str) -> Tag {
+    Tag {
+        name,
+        about,
+        derived: false,
+    }
+}
+
+const fn derived(name: &'static str, about: &'static str) -> Tag {
+    Tag {
+        name,
+        about,
+        derived: true,
+    }
+}
+
+/// Every tag, in the order they are listed.
+pub const TAGS: &[Tag] = &[
+    curated("folk-song", "a traditional tune, or a setting of one"),
+    curated("classical-theme", "a famous theme from a larger work"),
+    curated("song", "a composed song"),
+    curated("character-piece", "a short piece with a title and a mood"),
+    curated("five-finger", "each hand stays in one five-finger position"),
+    curated("position-shifts", "a hand moves to a new position"),
+    curated(
+        "left-hand-melody",
+        "the left hand takes the tune for a while",
+    ),
+    curated(
+        "canon",
+        "the hands play the same tune, one behind the other",
+    ),
+    curated("ostinato", "the left hand repeats a short pattern"),
+    curated("two-voices", "one hand holds two voices"),
+    derived("chords", "a hand plays two or more keys at once"),
+    derived("staccato", "some notes are detached"),
+    derived("repeats", "a section is played twice"),
+    derived("pickup", "the piece starts before its first full bar"),
+];
+
+/// The tag named `name`, written with spaces or hyphens in any case
+/// (`folk song`, `Folk-Song`).
+pub fn tag(name: &str) -> Result<&'static Tag> {
+    let want = name.trim().to_lowercase().replace([' ', '_'], "-");
+    match TAGS.iter().find(|t| t.name == want) {
+        Some(t) => Ok(t),
+        None => bail!(
+            "no tag {name:?}; the tags are {}",
+            TAGS.iter().map(|t| t.name).collect::<Vec<_>>().join(", ")
+        ),
+    }
+}
+
+/// What the score says about a piece.
+#[derive(Clone, Debug, Serialize)]
+pub struct Facts {
+    /// Written bars, a pickup included.
+    pub bars: usize,
+    /// Time signatures in order of appearance: `2/4`, or `3/4, 4/4`.
+    pub time: String,
+    /// The piece's tags, curated then derived, in [`TAGS`] order.
+    pub tags: Vec<String>,
+}
+
+pub fn facts(piece: &Piece, score: &Score) -> Facts {
+    let mut times: Vec<String> = Vec::new();
+    for m in &score.measures {
+        let t = format!("{}/{}", m.time.beats, m.time.beat_type);
+        if times.last() != Some(&t) && !times.contains(&t) {
+            times.push(t);
+        }
+    }
+    let derived = derived_tags(score);
+    let tags = TAGS
+        .iter()
+        .filter(|t| piece.tags.iter().any(|p| p == t.name) || derived.contains(t.name))
+        .map(|t| t.name.to_string())
+        .collect();
+    Facts {
+        bars: score.measures.len(),
+        time: times.join(", "),
+        tags,
+    }
+}
+
+fn derived_tags(score: &Score) -> HashSet<&'static str> {
+    let mut out = HashSet::new();
+    let mut onsets = HashSet::new();
+    for n in &score.notes {
+        if n.pitch.is_none() || n.tied_from.is_some() {
+            continue;
+        }
+        let hand = matches!(n.hand, Hand::Right);
+        if !onsets.insert((hand, n.measure, n.offset)) {
+            out.insert("chords");
+        }
+        if n.staccato {
+            out.insert("staccato");
+        }
+    }
+    if score.unfolded.len() > score.measures.len() {
+        out.insert("repeats");
+    }
+    if let Some(first) = score.measures.first() {
+        if first.implicit && first.duration < first.time.measure_len() {
+            out.insert("pickup");
+        }
+    }
+    out
+}
+
+/// A piece with its facts.
+#[derive(Clone, Debug, Serialize)]
+pub struct Entry {
+    pub piece: Piece,
+    pub facts: Facts,
+    /// Its place in `library.json`.
+    pub order: usize,
+    /// Its score's revision.
+    pub revision: String,
+}
+
+/// The whole library with the facts of every piece, in library order.
+pub fn catalogue() -> Result<Vec<Entry>> {
+    library()?
+        .into_iter()
+        .enumerate()
+        .map(|(order, piece)| {
+            let (score, _) = score_of(&piece)?;
+            let facts = facts(&piece, &score);
+            Ok(Entry {
+                piece,
+                facts,
+                order,
+                revision: score.revision,
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    /// By level, then in library order: the order to learn them in.
+    #[default]
+    Level,
+    /// As `library.json` lists them, set by set.
+    Library,
+    Title,
+    /// By the composer's surname, then in library order.
+    Composer,
+    /// Slowest target tempo first.
+    Tempo,
+    /// Shortest first.
+    Bars,
+}
+
+impl Sort {
+    pub const NAMES: &'static [&'static str] =
+        &["level", "library", "title", "composer", "tempo", "bars"];
+
+    pub fn parse(s: &str) -> Result<Sort> {
+        Ok(match s.trim().to_lowercase().as_str() {
+            "level" => Sort::Level,
+            "library" => Sort::Library,
+            "title" => Sort::Title,
+            "composer" => Sort::Composer,
+            "tempo" => Sort::Tempo,
+            "bars" | "length" => Sort::Bars,
+            _ => bail!("no sort {s:?}; sort by {}", Sort::NAMES.join(", ")),
+        })
+    }
+}
+
+/// Which pieces to show, and in what order. Every condition must hold.
+#[derive(Clone, Debug, Default)]
+pub struct Query {
+    /// Lowest and highest level, inclusive.
+    pub levels: Option<(u8, u8)>,
+    /// Tag names (see [`tag`]); a piece must carry all of them.
+    pub tags: Vec<String>,
+    /// Words to find in the title, composer, collection, id or tags. Case
+    /// and accents do not matter: `bartok` finds Bartók.
+    pub text: Option<String>,
+    pub sort: Sort,
+}
+
+/// `2` or `2-3`.
+pub fn parse_levels(s: &str) -> Result<(u8, u8)> {
+    let (a, b) = s.split_once('-').unwrap_or((s, s));
+    match (a.trim().parse::<u8>(), b.trim().parse::<u8>()) {
+        (Ok(a), Ok(b)) if a <= b => Ok((a, b)),
+        _ => bail!("levels are a number or a range, like 2 or 2-3, not {s:?}"),
+    }
+}
+
+/// Lower case without accents, for matching typed text.
+pub fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a',
+            'é' | 'è' | 'ê' | 'ë' | 'ě' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ő' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' | 'ű' | 'ů' => 'u',
+            'ç' | 'č' => 'c',
+            'ř' => 'r',
+            'š' => 's',
+            'ž' => 'z',
+            'ñ' | 'ň' => 'n',
+            'ý' => 'y',
+            c => c,
+        })
+        .collect()
+}
+
+/// The composer's surname, for sorting: `Béla Bartók` → `Bartók`,
+/// `Traditional (French)` → `Traditional`.
+pub fn surname(composer: &str) -> &str {
+    composer
+        .split_whitespace()
+        .rev()
+        .find(|w| !w.starts_with('('))
+        .unwrap_or(composer)
+}
+
+impl Query {
+    /// Check the tags, so that a typo is an error rather than no pieces.
+    pub fn validate(&self) -> Result<()> {
+        for t in &self.tags {
+            tag(t)?;
+        }
+        Ok(())
+    }
+
+    pub fn matches(&self, e: &Entry) -> bool {
+        if let Some((lo, hi)) = self.levels {
+            if !(lo..=hi).contains(&e.piece.level) {
+                return false;
+            }
+        }
+        for t in &self.tags {
+            let Ok(t) = tag(t) else { return false };
+            if !e.facts.tags.iter().any(|have| have == t.name) {
+                return false;
+            }
+        }
+        if let Some(text) = &self.text {
+            // Tags both as printed (`folk-song`) and as words (`folk song`).
+            let tags = e.facts.tags.join(" ");
+            let hay = fold(&format!(
+                "{} {} {} {} {tags} {}",
+                e.piece.id,
+                e.piece.title,
+                e.piece.composer,
+                e.piece.collection.as_deref().unwrap_or(""),
+                tags.replace('-', " ")
+            ));
+            if !fold(text).split_whitespace().all(|w| hay.contains(w)) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The entries that match, sorted.
+    pub fn select(&self, entries: Vec<Entry>) -> Vec<Entry> {
+        let mut out: Vec<Entry> = entries.into_iter().filter(|e| self.matches(e)).collect();
+        match self.sort {
+            Sort::Library => out.sort_by_key(|e| e.order),
+            Sort::Level => out.sort_by_key(|e| (e.piece.level, e.order)),
+            Sort::Title => out.sort_by_key(|e| (fold(&e.piece.title), e.order)),
+            Sort::Composer => out.sort_by_key(|e| (fold(surname(&e.piece.composer)), e.order)),
+            Sort::Tempo => out.sort_by(|a, b| {
+                a.piece
+                    .tempo
+                    .total_cmp(&b.piece.tempo)
+                    .then(a.order.cmp(&b.order))
+            }),
+            Sort::Bars => out.sort_by_key(|e| (e.facts.bars, e.order)),
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(q: &Query) -> Vec<String> {
+        q.select(catalogue().unwrap())
+            .into_iter()
+            .map(|e| e.piece.id)
+            .collect()
+    }
+
+    #[test]
+    fn library_tags_are_known_and_not_derived() {
+        for e in catalogue().unwrap() {
+            for t in &e.piece.tags {
+                let known = TAGS.iter().find(|k| k.name == t);
+                let known = known.unwrap_or_else(|| panic!("{}: unknown tag {t:?}", e.piece.id));
+                assert!(
+                    !known.derived,
+                    "{}: {t:?} is read from the score; do not write it",
+                    e.piece.id
+                );
+            }
+            // Every piece says what it is.
+            assert!(
+                ["folk-song", "classical-theme", "song", "character-piece"]
+                    .iter()
+                    .any(|g| e.piece.tags.iter().any(|t| t == g)),
+                "{}: no genre tag",
+                e.piece.id
+            );
+        }
+    }
+
+    #[test]
+    fn tags_are_read_from_the_score() {
+        let by_id = |id: &str| {
+            catalogue()
+                .unwrap()
+                .into_iter()
+                .find(|e| e.piece.id == id)
+                .unwrap()
+                .facts
+        };
+        // A pickup, no chords: one note at a time in each hand.
+        let susanna = by_id("oh-susanna");
+        assert!(susanna.tags.contains(&"pickup".into()), "{susanna:?}");
+        assert!(!susanna.tags.contains(&"chords".into()), "{susanna:?}");
+        // Repeats and staccato chords.
+        let v = by_id("bartok-for-children-5");
+        for t in ["folk-song", "chords", "staccato", "repeats"] {
+            assert!(v.tags.contains(&t.into()), "{t}: {v:?}");
+        }
+        assert_eq!(v.time, "2/4");
+        assert_eq!(v.bars, 52);
+        // Curated tags come first, in TAGS order.
+        assert_eq!(
+            by_id("hot-cross-buns").tags[..2],
+            ["folk-song", "five-finger"]
+        );
+    }
+
+    #[test]
+    fn query_filters_and_sorts() {
+        let all = ids(&Query::default());
+        assert_eq!(all.len(), library().unwrap().len());
+        // Level order keeps the library order within a level.
+        assert_eq!(all[0], "hot-cross-buns");
+        let lib = ids(&Query {
+            sort: Sort::Library,
+            ..Query::default()
+        });
+        assert_eq!(lib.last().unwrap(), "bartok-for-children-7");
+
+        let q = Query {
+            levels: Some((2, 2)),
+            tags: vec!["Folk song".into()],
+            text: Some("bartok".into()),
+            sort: Sort::Tempo,
+        };
+        let got = ids(&q);
+        assert_eq!(got.first().unwrap(), "bartok-for-children-3"); // 72, the slowest
+        assert!(got.iter().all(|id| id.starts_with("bartok-")), "{got:?}");
+        assert_eq!(got.len(), 4);
+        // A tag found by the name `piano repertoire tags` prints.
+        let left = ids(&Query {
+            text: Some("left-hand-melody".into()),
+            ..Query::default()
+        });
+        assert!(left.contains(&"hot-cross-buns".to_string()), "{left:?}");
+
+        let shortest = ids(&Query {
+            sort: Sort::Bars,
+            ..Query::default()
+        });
+        let entries = catalogue().unwrap();
+        let bars = |id: &String| {
+            entries
+                .iter()
+                .find(|e| &e.piece.id == id)
+                .unwrap()
+                .facts
+                .bars
+        };
+        assert!(shortest.windows(2).all(|w| bars(&w[0]) <= bars(&w[1])));
+
+        let composers = ids(&Query {
+            sort: Sort::Composer,
+            ..Query::default()
+        });
+        // Bartók, then Beethoven, Dvořák, Foster, ...
+        assert_eq!(composers[0], "bartok-for-children-1");
+        assert_eq!(composers[7], "ode-to-joy");
+    }
+
+    #[test]
+    fn names_are_forgiving_but_typos_are_errors() {
+        assert_eq!(tag("Left hand melody").unwrap().name, "left-hand-melody");
+        assert!(tag("left-hand-tune").is_err());
+        assert_eq!(parse_levels("2-3").unwrap(), (2, 3));
+        assert_eq!(parse_levels("1").unwrap(), (1, 1));
+        assert!(parse_levels("3-2").is_err());
+        assert_eq!(Sort::parse("Composer").unwrap(), Sort::Composer);
+        assert_eq!(fold("Béla Bartók, Dvořák"), "bela bartok, dvorak");
+        assert_eq!(surname("Traditional (French)"), "Traditional");
+    }
+}

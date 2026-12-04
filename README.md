@@ -50,8 +50,9 @@ builds it with Vite first whenever its sources changed. Without the feature
 the binary loads the window from the Vite dev server, so run `npm run dev`
 in `apps/desktop` alongside.
 
-On first start every piece in the repertoire is listed. **Add this piece**
-defines its segments; pick one to see it on the score, with its bars
+On first start every piece in the repertoire is listed. **Preview** shows
+a piece's score and the segments adding it would define, each shaded on
+the score when picked; **Add this piece** defines them; pick one to see it on the score, with its bars
 shaded and the first notes named. The open segment shows a small grid of
 its **hand and tempo variants**: both hands, right hand or left hand, at
 60 %, 80 % or 100 % of the target tempo. Each variant is practised and
@@ -99,15 +100,29 @@ Chromium.
 
 ## Start with the included pieces
 
-Eight public-domain and openly licensed pieces at levels 1 and 2 (Diabelli
-op. 149, the Anna Magdalena minuets, Schumann op. 68 nos. 1–2) come with
-practice segments already defined:
+Fourteen tunes in simple arrangements (at level 1: Ode to Joy, Lightly Row,
+When the Saints and others; at level 2: Twinkle, Twinkle, Frère Jacques as a
+round, Oh! Susanna and others), sixteen pieces from Schumann's Album for the
+Young op. 68 (nos. 1–14, 16 and 18, levels 2 to 4) and the first seven
+pieces of Bartók's For Children, book 1, transcribed from the 1909 edition
+(levels 2 and 3), come with practice segments already defined:
 
 ```bash
 piano repertoire list
-piano repertoire add bach-anh114
+piano repertoire list --level 2 --tag folk-song --sort tempo
+piano repertoire show schumann-op68-1  # its segments; --musicxml FILE writes the score
+piano repertoire add schumann-op68-1
 piano record 1 --cold --label         # count-in, play, then answer two questions
 ```
+
+Every piece has a level and tags: what it is (folk song, character piece)
+and what it teaches (five-finger position, left-hand melody), and what its
+score holds (chords, staccato, repeats, a pickup). `piano repertoire tags`
+lists them. `list` filters by `--level 2` or `--level 2-3`, `--tag` (repeat
+it to need several), `--search` and `--added`/`--new`, and sorts by level,
+title, composer, tempo or length; `add --all` takes the same filters. In the
+desktop app the same search, level, tag and order controls sit above the
+pieces, and clicking a piece's tag shows the others that carry it.
 
 Each segment also gets its hand and tempo variants, numbered after all the
 segments; `piano segment list` shows them with their hands and tempo, and
@@ -162,11 +177,11 @@ piano export 7 take7.json
 come first:
 
 ```
-Segment 2: Minuet in G major, BWV Anh. 114, bars 5–8, first time
-3/4 at 104 quarter notes per minute; count-in: one bar (3 beats)
-First notes at bar 5 beat 1 (pass 1): RH C5 · LH A3
+Segment 2: The Reaper's Song, Album for the Young op. 68 no. 18, bars 5–8, first time
+6/8 at 100 quarter notes per minute; count-in: one bar (6 beats)
+First notes at bar 5 beat 1 (pass 1): RH D4 B4 · LH G3
 Recording starts now. It ends one beat after the last bar; press Enter to end it sooner, or stop playing for 4 s.
-  1 2 3  play!
+  1 2 3 4 5 6  play!
 End of the segment.
 ```
 

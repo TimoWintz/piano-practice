@@ -2,11 +2,12 @@
 //! engrave, the bars to highlight, the cue, and a table of written notes so
 //! the evaluator's note IDs can be found on the engraved page.
 
+use crate::catalogue::facts;
 use crate::cue::{cue, Cue};
 use crate::pipeline::load_segment;
 use crate::repertoire;
-use anyhow::Result;
-use score::{q_to_f64, Hand, Hands, Score};
+use anyhow::{anyhow, Result};
+use score::{q_to_f64, Hand, Hands, Score, Segment};
 use serde::Serialize;
 use store::Store;
 
@@ -120,22 +121,39 @@ pub fn note_table(score: &Score) -> Vec<NoteEntry> {
         .collect()
 }
 
-pub fn segment_view(st: &Store, id: i64) -> Result<SegmentView> {
-    let l = load_segment(st, id)?;
-    let score = &l.score;
+/// The written bars a segment plays, in playing order, each once.
+fn segment_bars(score: &Score, segment: &Segment) -> Vec<SegmentBar> {
     let mut bars: Vec<SegmentBar> = Vec::new();
-    for u in l.segment.start..=l.segment.end {
+    for u in segment.start..=segment.end {
         let um = score.unfolded[u];
-        let label = score.measure_label(um.measure);
         match bars.iter_mut().find(|b| b.measure == um.measure) {
             Some(b) => b.passes.push(um.pass),
             None => bars.push(SegmentBar {
-                bar: label.to_string(),
+                bar: score.measure_label(um.measure).to_string(),
                 measure: um.measure,
                 passes: vec![um.pass],
             }),
         }
     }
+    bars
+}
+
+fn score_bars(score: &Score) -> Vec<BarInfo> {
+    score
+        .measures
+        .iter()
+        .map(|m| BarInfo {
+            label: m.number.clone(),
+            beats: m.time.beats,
+            beat_type: m.time.beat_type,
+            length_q: q_to_f64(m.duration),
+        })
+        .collect()
+}
+
+pub fn segment_view(st: &Store, id: i64) -> Result<SegmentView> {
+    let l = load_segment(st, id)?;
+    let score = &l.score;
     let piece = repertoire::find(&l.row.score_revision)?;
     Ok(SegmentView {
         segment_id: l.row.id,
@@ -149,22 +167,88 @@ pub fn segment_view(st: &Store, id: i64) -> Result<SegmentView> {
         unfolded_start: l.row.unfolded_start,
         unfolded_end: l.row.unfolded_end,
         xml: st.score_xml(&l.row.score_revision)?,
-        bars,
+        bars: segment_bars(score, &l.segment),
         cue: cue(&l, l.row.target_bpm, 1),
         notes: note_table(&l.score),
-        score_bars: score
-            .measures
-            .iter()
-            .map(|m| BarInfo {
-                label: m.number.clone(),
-                beats: m.time.beats,
-                beat_type: m.time.beat_type,
-                length_q: q_to_f64(m.duration),
-            })
-            .collect(),
+        score_bars: score_bars(score),
         unfolded: score.unfolded.iter().map(|u| u.measure).collect(),
         pdf_url: piece.as_ref().and_then(|p| p.pdf_url.clone()),
-        credit: piece.map(|p| format!("{} {}", p.licence, p.credit)),
+        credit: piece.map(|p| p.credit_line()),
+    })
+}
+
+/// A segment a repertoire piece would bring.
+#[derive(Clone, Debug, Serialize)]
+pub struct PreviewSegment {
+    /// `5-8`, or `all`
+    pub spec: String,
+    pub name: String,
+    /// `bars 5–8, first time`
+    pub description: String,
+    /// Notes to play, both hands.
+    pub notes: usize,
+    pub bars: Vec<SegmentBar>,
+}
+
+/// A repertoire piece as it would be added, read from the library and
+/// its built score without touching the log: what the window shows before
+/// the player adds it.
+#[derive(Clone, Debug, Serialize)]
+pub struct PieceView {
+    pub piece_id: String,
+    pub title: String,
+    pub composer: String,
+    pub collection: Option<String>,
+    pub level: u8,
+    pub tags: Vec<String>,
+    /// Target tempo of the whole piece, quarter notes per minute.
+    pub tempo: f64,
+    /// Time signatures in order of appearance.
+    pub time: String,
+    pub xml: String,
+    pub notes: Vec<NoteEntry>,
+    pub score_bars: Vec<BarInfo>,
+    pub segments: Vec<PreviewSegment>,
+    pub pdf_url: Option<String>,
+    pub credit: String,
+}
+
+pub fn piece_view(piece_id: &str) -> Result<PieceView> {
+    let piece = repertoire::library()?
+        .into_iter()
+        .find(|p| p.id == piece_id)
+        .ok_or_else(|| anyhow!("no piece {piece_id:?} in the repertoire"))?;
+    let (score, xml) = repertoire::score_of(&piece)?;
+    let segments = piece
+        .segments
+        .iter()
+        .map(|def| {
+            let seg = Segment::resolve(&score, &def.bars)?;
+            Ok(PreviewSegment {
+                spec: def.bars.clone(),
+                name: repertoire::segment_name(&piece, def),
+                description: seg.describe(&score),
+                notes: seg.expected_notes(&score).len(),
+                bars: segment_bars(&score, &seg),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let f = facts(&piece, &score);
+    Ok(PieceView {
+        piece_id: piece.id.clone(),
+        title: piece.title.clone(),
+        composer: piece.composer.clone(),
+        collection: piece.collection.clone(),
+        level: piece.level,
+        tags: f.tags,
+        tempo: piece.tempo,
+        time: f.time,
+        xml: xml.to_string(),
+        notes: note_table(&score),
+        score_bars: score_bars(&score),
+        segments,
+        pdf_url: piece.pdf_url.clone(),
+        credit: piece.credit_line(),
     })
 }
 
@@ -175,7 +259,7 @@ mod tests {
     #[test]
     fn view_lists_the_segment_bars_once_with_their_passes() {
         let st = Store::open_in_memory().unwrap();
-        let p = repertoire::pick(&["bach-anh114".into()], false).unwrap();
+        let p = repertoire::pick(&["schumann-op68-18".into()], false).unwrap();
         let segs = repertoire::add_piece(&st, &p[0]).unwrap();
         let five_to_eight = segs.iter().find(|s| s.bars == "5-8").unwrap();
         let v = segment_view(&st, five_to_eight.id).unwrap();
@@ -183,22 +267,27 @@ mod tests {
         assert_eq!(bars, ["5", "6", "7", "8"]);
         assert!(v.bars.iter().all(|b| b.passes == [1]));
         assert_eq!(v.description, "bars 5–8, first time");
-        assert!(v.pdf_url.unwrap().contains("anna-magdalena-04-a4.pdf"));
+        assert!(v
+            .pdf_url
+            .unwrap()
+            .contains("schumann-op68-18-moissonneurs-a4.pdf"));
         assert!(v.cue.lines()[2].starts_with("First notes at bar 5 beat 1"));
 
-        // The whole piece: 32 written bars, the repeated ones with two passes.
+        // The whole piece: 36 written bars, the repeated ones (1-8) with two
+        // passes.
         let all = segs.iter().find(|s| s.bars == "all").unwrap();
         let v = segment_view(&st, all.id).unwrap();
-        assert_eq!(v.bars.len(), 32);
-        assert!(v.bars.iter().all(|b| b.passes == [1, 2]));
-        assert_eq!(v.score_bars.len(), 32);
+        assert_eq!(v.bars.len(), 36);
+        assert!(v.bars[..8].iter().all(|b| b.passes == [1, 2]));
+        assert!(v.bars[8..].iter().all(|b| b.passes == [1]));
+        assert_eq!(v.score_bars.len(), 36);
     }
 
     #[test]
     fn note_table_numbers_staves_and_beats() {
         let xml = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../repertoire/scores/bach-anh114.musicxml"
+            "/../../repertoire/scores/schumann-op68-18.musicxml"
         ))
         .unwrap();
         let t = note_table(&score::parse_musicxml(&xml).unwrap());
@@ -257,5 +346,37 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, json).unwrap();
         }
+    }
+
+    #[test]
+    fn a_piece_is_shown_before_it_is_added() {
+        let v = piece_view("schumann-op68-18").unwrap();
+        assert_eq!(
+            v.title,
+            "The Reaper's Song, Album for the Young op. 68 no. 18"
+        );
+        assert_eq!(v.score_bars.len(), 36);
+        assert!(!v.notes.is_empty());
+        assert!(v.xml.contains("<score-partwise"));
+        let five_to_eight = v.segments.iter().find(|s| s.spec == "5-8").unwrap();
+        assert_eq!(five_to_eight.description, "bars 5–8, first time");
+        let bars: Vec<&str> = five_to_eight.bars.iter().map(|b| b.bar.as_str()).collect();
+        assert_eq!(bars, ["5", "6", "7", "8"]);
+        let all = v.segments.iter().find(|s| s.spec == "all").unwrap();
+        assert_eq!(all.bars.len(), 36);
+
+        // The same segments, and notes, as adding the piece defines.
+        let st = Store::open_in_memory().unwrap();
+        let p = repertoire::pick(&["schumann-op68-18".into()], false).unwrap();
+        let added = repertoire::add_piece(&st, &p[0]).unwrap();
+        let specs: Vec<(&str, usize)> = added.iter().map(|a| (a.bars.as_str(), a.notes)).collect();
+        let shown: Vec<(&str, usize)> = v
+            .segments
+            .iter()
+            .map(|s| (s.spec.as_str(), s.notes))
+            .collect();
+        assert_eq!(shown, specs);
+
+        assert!(piece_view("no-such-piece").is_err());
     }
 }

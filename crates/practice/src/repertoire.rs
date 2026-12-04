@@ -8,6 +8,7 @@ use anyhow::{anyhow, bail, Result};
 use score::{parse_musicxml, Score, Segment};
 use serde::Deserialize;
 use serde::Serialize;
+use std::sync::OnceLock;
 
 use store::{NewSegment, SegmentRow, Store};
 
@@ -16,28 +17,60 @@ const LIBRARY: &str = include_str!("../../../repertoire/library.json");
 /// Every score the library names, by piece id.
 const SCORES: &[(&str, &str)] = &[
     (
-        "diabelli-op149-1",
-        include_str!("../../../repertoire/scores/diabelli-op149-1.musicxml"),
+        "hot-cross-buns",
+        include_str!("../../../repertoire/scores/hot-cross-buns.musicxml"),
     ),
     (
-        "diabelli-op149-2",
-        include_str!("../../../repertoire/scores/diabelli-op149-2.musicxml"),
+        "mary-had-a-little-lamb",
+        include_str!("../../../repertoire/scores/mary-had-a-little-lamb.musicxml"),
     ),
     (
-        "diabelli-op149-3",
-        include_str!("../../../repertoire/scores/diabelli-op149-3.musicxml"),
+        "lightly-row",
+        include_str!("../../../repertoire/scores/lightly-row.musicxml"),
     ),
     (
-        "bach-anh114",
-        include_str!("../../../repertoire/scores/bach-anh114.musicxml"),
+        "go-tell-aunt-rhody",
+        include_str!("../../../repertoire/scores/go-tell-aunt-rhody.musicxml"),
     ),
     (
-        "bach-anh115",
-        include_str!("../../../repertoire/scores/bach-anh115.musicxml"),
+        "ode-to-joy",
+        include_str!("../../../repertoire/scores/ode-to-joy.musicxml"),
     ),
     (
-        "bach-anh116",
-        include_str!("../../../repertoire/scores/bach-anh116.musicxml"),
+        "jingle-bells",
+        include_str!("../../../repertoire/scores/jingle-bells.musicxml"),
+    ),
+    (
+        "new-world-largo",
+        include_str!("../../../repertoire/scores/new-world-largo.musicxml"),
+    ),
+    (
+        "when-the-saints",
+        include_str!("../../../repertoire/scores/when-the-saints.musicxml"),
+    ),
+    (
+        "twinkle-twinkle",
+        include_str!("../../../repertoire/scores/twinkle-twinkle.musicxml"),
+    ),
+    (
+        "frere-jacques",
+        include_str!("../../../repertoire/scores/frere-jacques.musicxml"),
+    ),
+    (
+        "alle-meine-entchen",
+        include_str!("../../../repertoire/scores/alle-meine-entchen.musicxml"),
+    ),
+    (
+        "london-bridge",
+        include_str!("../../../repertoire/scores/london-bridge.musicxml"),
+    ),
+    (
+        "oh-susanna",
+        include_str!("../../../repertoire/scores/oh-susanna.musicxml"),
+    ),
+    (
+        "au-clair-de-la-lune",
+        include_str!("../../../repertoire/scores/au-clair-de-la-lune.musicxml"),
     ),
     (
         "schumann-op68-1",
@@ -46,6 +79,90 @@ const SCORES: &[(&str, &str)] = &[
     (
         "schumann-op68-2",
         include_str!("../../../repertoire/scores/schumann-op68-2.musicxml"),
+    ),
+    (
+        "schumann-op68-3",
+        include_str!("../../../repertoire/scores/schumann-op68-3.musicxml"),
+    ),
+    (
+        "schumann-op68-4",
+        include_str!("../../../repertoire/scores/schumann-op68-4.musicxml"),
+    ),
+    (
+        "schumann-op68-5",
+        include_str!("../../../repertoire/scores/schumann-op68-5.musicxml"),
+    ),
+    (
+        "schumann-op68-6",
+        include_str!("../../../repertoire/scores/schumann-op68-6.musicxml"),
+    ),
+    (
+        "schumann-op68-7",
+        include_str!("../../../repertoire/scores/schumann-op68-7.musicxml"),
+    ),
+    (
+        "schumann-op68-8",
+        include_str!("../../../repertoire/scores/schumann-op68-8.musicxml"),
+    ),
+    (
+        "schumann-op68-9",
+        include_str!("../../../repertoire/scores/schumann-op68-9.musicxml"),
+    ),
+    (
+        "schumann-op68-10",
+        include_str!("../../../repertoire/scores/schumann-op68-10.musicxml"),
+    ),
+    (
+        "schumann-op68-11",
+        include_str!("../../../repertoire/scores/schumann-op68-11.musicxml"),
+    ),
+    (
+        "schumann-op68-12",
+        include_str!("../../../repertoire/scores/schumann-op68-12.musicxml"),
+    ),
+    (
+        "schumann-op68-13",
+        include_str!("../../../repertoire/scores/schumann-op68-13.musicxml"),
+    ),
+    (
+        "schumann-op68-14",
+        include_str!("../../../repertoire/scores/schumann-op68-14.musicxml"),
+    ),
+    (
+        "schumann-op68-16",
+        include_str!("../../../repertoire/scores/schumann-op68-16.musicxml"),
+    ),
+    (
+        "schumann-op68-18",
+        include_str!("../../../repertoire/scores/schumann-op68-18.musicxml"),
+    ),
+    (
+        "bartok-for-children-1",
+        include_str!("../../../repertoire/scores/bartok-for-children-1.musicxml"),
+    ),
+    (
+        "bartok-for-children-2",
+        include_str!("../../../repertoire/scores/bartok-for-children-2.musicxml"),
+    ),
+    (
+        "bartok-for-children-3",
+        include_str!("../../../repertoire/scores/bartok-for-children-3.musicxml"),
+    ),
+    (
+        "bartok-for-children-4",
+        include_str!("../../../repertoire/scores/bartok-for-children-4.musicxml"),
+    ),
+    (
+        "bartok-for-children-5",
+        include_str!("../../../repertoire/scores/bartok-for-children-5.musicxml"),
+    ),
+    (
+        "bartok-for-children-6",
+        include_str!("../../../repertoire/scores/bartok-for-children-6.musicxml"),
+    ),
+    (
+        "bartok-for-children-7",
+        include_str!("../../../repertoire/scores/bartok-for-children-7.musicxml"),
     ),
 ];
 
@@ -59,7 +176,14 @@ pub struct Piece {
     pub id: String,
     pub title: String,
     pub composer: String,
+    /// The set it comes from: `Album for the Young op. 68`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
     pub level: u8,
+    /// What it is and what it teaches (see [`crate::catalogue::TAGS`]).
+    /// Tags read from the score are not written here.
+    #[serde(default)]
+    pub tags: Vec<String>,
     /// Target tempo of its segments, in quarter notes per minute.
     pub tempo: f64,
     pub licence: String,
@@ -76,6 +200,18 @@ pub struct SegmentDef {
     pub name: Option<String>,
 }
 
+impl Piece {
+    /// The licence and credit, for a heading: the credit alone when it
+    /// already names the licence.
+    pub fn credit_line(&self) -> String {
+        if self.credit.contains(&self.licence) {
+            self.credit.clone()
+        } else {
+            format!("{} {}", self.licence, self.credit)
+        }
+    }
+}
+
 pub fn library() -> Result<Vec<Piece>> {
     Ok(serde_json::from_str::<Library>(LIBRARY)?.pieces)
 }
@@ -89,14 +225,35 @@ pub fn score_of(piece: &Piece) -> Result<(Score, &'static str)> {
     Ok((parse_musicxml(xml)?, xml))
 }
 
+/// Each piece's id with its score's revision, worked out once: parsing
+/// every score takes a while, and the scores are compiled in.
+fn revisions() -> Result<&'static [(String, String)]> {
+    static INDEX: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    if let Some(index) = INDEX.get() {
+        return Ok(index);
+    }
+    let built = library()?
+        .iter()
+        .map(|p| Ok((p.id.clone(), score_of(p)?.0.revision)))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(INDEX.get_or_init(|| built))
+}
+
+/// The revision of a piece's score.
+pub fn revision_of(piece: &Piece) -> Result<String> {
+    revisions()?
+        .iter()
+        .find(|(id, _)| *id == piece.id)
+        .map(|(_, rev)| rev.clone())
+        .ok_or_else(|| anyhow!("no score built for {}", piece.id))
+}
+
 /// The repertoire piece whose score has this revision, if any.
 pub fn find(revision: &str) -> Result<Option<Piece>> {
-    for p in library()? {
-        if score_of(&p)?.0.revision == revision {
-            return Ok(Some(p));
-        }
-    }
-    Ok(None)
+    let Some((id, _)) = revisions()?.iter().find(|(_, rev)| rev == revision) else {
+        return Ok(None);
+    };
+    Ok(library()?.into_iter().find(|p| &p.id == id))
 }
 
 pub fn segment_name(piece: &Piece, def: &SegmentDef) -> String {
@@ -108,8 +265,7 @@ pub fn segment_name(piece: &Piece, def: &SegmentDef) -> String {
 
 /// Whether a piece's score is already in the log.
 pub fn is_added(st: &Store, piece: &Piece) -> Result<bool> {
-    let (score, _) = score_of(piece)?;
-    Ok(!st.find_scores(&score.revision)?.is_empty())
+    Ok(!st.find_scores(&revision_of(piece)?)?.is_empty())
 }
 
 /// A segment defined (or found already defined) by [`add_piece`].
@@ -274,7 +430,7 @@ mod add_tests {
     #[test]
     fn add_piece_numbers_segments_first_then_variants() {
         let st = Store::open_in_memory().unwrap();
-        let p = &pick(&["bach-anh114".into()], false).unwrap()[0];
+        let p = &pick(&["schumann-op68-18".into()], false).unwrap()[0];
         let added = add_piece(&st, p).unwrap();
         let n = p.segments.len() as i64;
         assert_eq!(

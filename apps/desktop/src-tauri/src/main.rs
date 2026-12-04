@@ -43,6 +43,7 @@ fn main() -> Result<()> {
         .invoke_handler(tauri::generate_handler![
             commands::library,
             commands::add_piece,
+            commands::preview_piece,
             commands::get_segment,
             commands::midi_ports,
             commands::start_take,
