@@ -114,14 +114,35 @@ enum Command {
 
 #[derive(Subcommand)]
 enum RepertoireCmd {
-    /// List the pieces
-    List,
-    /// Add pieces and their segments: `piano repertoire add schumann-op68-1`
+    /// List the pieces: `piano repertoire list --level 2 --tag folk-song`
+    List {
+        #[command(flatten)]
+        filter: repertoire::Filter,
+        /// Only pieces already added
+        #[arg(long, conflicts_with = "new")]
+        added: bool,
+        /// Only pieces not added yet
+        #[arg(long)]
+        new: bool,
+        /// Order: level (the default), library, title, composer, tempo or bars
+        #[arg(long, default_value = "level")]
+        sort: String,
+        /// Print JSON, with every field of the library and the facts read
+        /// from each score
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the tags, with how many pieces carry each
+    Tags,
+    /// Add pieces and their segments: `piano repertoire add schumann-op68-1`,
+    /// or `piano repertoire add --all --level 1`
     Add {
         ids: Vec<String>,
-        /// Add every piece
+        /// Add every piece, or every piece the filters match
         #[arg(long)]
         all: bool,
+        #[command(flatten)]
+        filter: repertoire::Filter,
     },
 }
 
@@ -204,10 +225,25 @@ fn run(cli: Cli) -> Result<()> {
             allow_unsupported,
         ),
         Command::Segment(SegmentCmd::List) => pipeline::segment_list(&open()?),
-        Command::Repertoire(RepertoireCmd::List) => repertoire::list(&open()?),
-        Command::Repertoire(RepertoireCmd::Add { ref ids, all }) => {
-            repertoire::add(&open()?, ids, all)
-        }
+        Command::Repertoire(RepertoireCmd::List {
+            ref filter,
+            added,
+            new,
+            ref sort,
+            json,
+        }) => repertoire::list(
+            &open()?,
+            filter,
+            (added || new).then_some(added),
+            sort,
+            json,
+        ),
+        Command::Repertoire(RepertoireCmd::Tags) => repertoire::tags(),
+        Command::Repertoire(RepertoireCmd::Add {
+            ref ids,
+            all,
+            ref filter,
+        }) => repertoire::add(&open()?, ids, all, filter),
         Command::Ports => ports(),
         Command::Record {
             segment,

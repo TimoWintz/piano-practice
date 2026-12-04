@@ -112,6 +112,15 @@ export interface LibraryPiece {
   composer: string | null;
   level: number | null;
   licence: string | null;
+  /** The set it comes from: "Album for the Young op. 68". */
+  collection: string | null;
+  /** Curated and read from the score (practice::catalogue). */
+  tags: string[];
+  bars: number | null;
+  /** "2/4", or "3/4, 4/4" when it changes. */
+  time: string | null;
+  /** Target tempo, quarter notes per minute. */
+  tempo: number | null;
   added: boolean;
   segments: SegmentSummary[];
 }

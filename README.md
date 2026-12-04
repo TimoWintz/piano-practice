@@ -108,9 +108,19 @@ pieces of Bartók's For Children, book 1, transcribed from the 1909 edition
 
 ```bash
 piano repertoire list
+piano repertoire list --level 2 --tag folk-song --sort tempo
 piano repertoire add schumann-op68-1
 piano record 1 --cold --label         # count-in, play, then answer two questions
 ```
+
+Every piece has a level and tags: what it is (folk song, character piece)
+and what it teaches (five-finger position, left-hand melody), and what its
+score holds (chords, staccato, repeats, a pickup). `piano repertoire tags`
+lists them. `list` filters by `--level 2` or `--level 2-3`, `--tag` (repeat
+it to need several), `--search` and `--added`/`--new`, and sorts by level,
+title, composer, tempo or length; `add --all` takes the same filters. In the
+desktop app the same search, level, tag and order controls sit above the
+pieces, and clicking a piece's tag shows the others that carry it.
 
 Each segment also gets its hand and tempo variants, numbered after all the
 segments; `piano segment list` shows them with their hands and tempo, and

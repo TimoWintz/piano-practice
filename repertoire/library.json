@@ -5,6 +5,11 @@
       "title": "Hot Cross Buns",
       "composer": "Traditional (English)",
       "level": 1,
+      "tags": [
+        "folk-song",
+        "five-finger",
+        "left-hand-melody"
+      ],
       "tempo": 80,
       "licence": "CC0 1.0",
       "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
@@ -32,6 +37,10 @@
       "title": "Mary Had a Little Lamb",
       "composer": "Traditional (American)",
       "level": 1,
+      "tags": [
+        "folk-song",
+        "five-finger"
+      ],
       "tempo": 92,
       "licence": "CC0 1.0",
       "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
@@ -59,6 +68,10 @@
       "title": "Lightly Row (Hänschen klein)",
       "composer": "Traditional (German)",
       "level": 1,
+      "tags": [
+        "folk-song",
+        "five-finger"
+      ],
       "tempo": 92,
       "licence": "CC0 1.0",
       "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
@@ -92,6 +105,10 @@
       "title": "Go Tell Aunt Rhody",
       "composer": "Traditional (American)",
       "level": 1,
+      "tags": [
+        "folk-song",
+        "five-finger"
+      ],
       "tempo": 84,
       "licence": "CC0 1.0",
       "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
@@ -119,6 +136,10 @@
       "title": "Ode to Joy, from Symphony no. 9",
       "composer": "Ludwig van Beethoven",
       "level": 1,
+      "tags": [
+        "classical-theme",
+        "five-finger"
+      ],
       "tempo": 84,
       "licence": "CC0 1.0",
       "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
@@ -152,6 +173,10 @@
       "title": "Jingle Bells (refrain)",
       "composer": "James Lord Pierpont",
       "level": 1,
+      "tags": [
+        "song",
+        "five-finger"
+      ],
       "tempo": 100,
       "licence": "CC0 1.0",
       "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
@@ -185,6 +210,10 @@
       "title": "Largo theme, from the New World Symphony",
       "composer": "Antonín Dvořák",
       "level": 1,
+      "tags": [
+        "classical-theme",
+        "five-finger"
+      ],
       "tempo": 60,
       "licence": "CC0 1.0",
       "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
@@ -212,6 +241,10 @@
       "title": "When the Saints Go Marching In",
       "composer": "Traditional (American)",
       "level": 1,
+      "tags": [
+        "folk-song",
+        "five-finger"
+      ],
       "tempo": 92,
       "licence": "CC0 1.0",
       "credit": "Melody in the public domain; five-finger arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
@@ -245,6 +278,10 @@
       "title": "Twinkle, Twinkle, Little Star",
       "composer": "Traditional (French)",
       "level": 2,
+      "tags": [
+        "folk-song",
+        "position-shifts"
+      ],
       "tempo": 92,
       "licence": "CC0 1.0",
       "credit": "Melody in the public domain; arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
@@ -275,6 +312,10 @@
       "title": "Frère Jacques, as a round",
       "composer": "Traditional (French)",
       "level": 2,
+      "tags": [
+        "folk-song",
+        "canon"
+      ],
       "tempo": 100,
       "licence": "CC0 1.0",
       "credit": "Melody in the public domain; arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
@@ -305,6 +346,10 @@
       "title": "Alle meine Entchen",
       "composer": "Traditional (German)",
       "level": 2,
+      "tags": [
+        "folk-song",
+        "position-shifts"
+      ],
       "tempo": 92,
       "licence": "CC0 1.0",
       "credit": "Melody in the public domain; arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
@@ -332,6 +377,10 @@
       "title": "London Bridge Is Falling Down",
       "composer": "Traditional (English)",
       "level": 2,
+      "tags": [
+        "folk-song",
+        "position-shifts"
+      ],
       "tempo": 100,
       "licence": "CC0 1.0",
       "credit": "Melody in the public domain; arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
@@ -359,6 +408,10 @@
       "title": "Oh! Susanna",
       "composer": "Stephen Foster",
       "level": 2,
+      "tags": [
+        "song",
+        "position-shifts"
+      ],
       "tempo": 100,
       "licence": "CC0 1.0",
       "credit": "Melody in the public domain; arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
@@ -392,6 +445,10 @@
       "title": "Au clair de la lune",
       "composer": "Traditional (French)",
       "level": 2,
+      "tags": [
+        "folk-song",
+        "position-shifts"
+      ],
       "tempo": 92,
       "licence": "CC0 1.0",
       "credit": "Melody in the public domain; arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
@@ -424,7 +481,11 @@
       "id": "schumann-op68-1",
       "title": "Melody, Album for the Young op. 68 no. 1",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 2,
+      "tags": [
+        "character-piece"
+      ],
       "tempo": 84,
       "licence": "CC BY-SA 2.5",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
@@ -461,7 +522,11 @@
       "id": "schumann-op68-2",
       "title": "Soldiers' March, Album for the Young op. 68 no. 2",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 2,
+      "tags": [
+        "character-piece"
+      ],
       "tempo": 100,
       "licence": "CC BY-SA 2.5",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
@@ -495,7 +560,11 @@
       "id": "schumann-op68-3",
       "title": "Humming Song, Album for the Young op. 68 no. 3",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 2,
+      "tags": [
+        "character-piece"
+      ],
       "tempo": 66,
       "licence": "CC BY-SA 3.0",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 3.0; converted to MusicXML for piano-practice under the same licence.",
@@ -535,7 +604,11 @@
       "id": "schumann-op68-4",
       "title": "Chorale, Album for the Young op. 68 no. 4",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 3,
+      "tags": [
+        "character-piece"
+      ],
       "tempo": 72,
       "licence": "CC BY-SA 2.5",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
@@ -581,7 +654,11 @@
       "id": "schumann-op68-5",
       "title": "Little Piece, Album for the Young op. 68 no. 5",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 2,
+      "tags": [
+        "character-piece"
+      ],
       "tempo": 66,
       "licence": "CC BY-SA 2.5",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
@@ -621,7 +698,11 @@
       "id": "schumann-op68-6",
       "title": "Poor Orphan Child, Album for the Young op. 68 no. 6",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 3,
+      "tags": [
+        "character-piece"
+      ],
       "tempo": 50,
       "licence": "CC BY-SA 2.5",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
@@ -658,7 +739,11 @@
       "id": "schumann-op68-7",
       "title": "Hunting Song, Album for the Young op. 68 no. 7",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 3,
+      "tags": [
+        "character-piece"
+      ],
       "tempo": 108,
       "licence": "CC BY-SA 3.0",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 3.0; converted to MusicXML for piano-practice under the same licence.",
@@ -701,7 +786,12 @@
       "id": "schumann-op68-8",
       "title": "The Wild Horseman, Album for the Young op. 68 no. 8",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 2,
+      "tags": [
+        "character-piece",
+        "left-hand-melody"
+      ],
       "tempo": 120,
       "licence": "CC BY-SA 2.5",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
@@ -741,7 +831,11 @@
       "id": "schumann-op68-9",
       "title": "Folk Song, Album for the Young op. 68 no. 9",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 3,
+      "tags": [
+        "character-piece"
+      ],
       "tempo": 60,
       "licence": "CC BY-SA 2.5",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
@@ -781,7 +875,12 @@
       "id": "schumann-op68-10",
       "title": "The Happy Farmer, Album for the Young op. 68 no. 10",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 3,
+      "tags": [
+        "character-piece",
+        "left-hand-melody"
+      ],
       "tempo": 84,
       "licence": "CC BY-SA 2.5",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
@@ -818,7 +917,11 @@
       "id": "schumann-op68-11",
       "title": "Sicilienne, Album for the Young op. 68 no. 11",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 3,
+      "tags": [
+        "character-piece"
+      ],
       "tempo": 92,
       "licence": "CC BY-SA 2.5",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
@@ -885,7 +988,12 @@
       "id": "schumann-op68-12",
       "title": "Knecht Ruprecht, Album for the Young op. 68 no. 12",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 4,
+      "tags": [
+        "character-piece",
+        "two-voices"
+      ],
       "tempo": 96,
       "licence": "CC BY-SA 2.5",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
@@ -934,7 +1042,12 @@
       "id": "schumann-op68-13",
       "title": "May, Dear May, Album for the Young op. 68 no. 13",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 4,
+      "tags": [
+        "character-piece",
+        "two-voices"
+      ],
       "tempo": 50,
       "licence": "CC BY-SA 2.5",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
@@ -974,7 +1087,11 @@
       "id": "schumann-op68-14",
       "title": "Little Study, Album for the Young op. 68 no. 14",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 3,
+      "tags": [
+        "character-piece"
+      ],
       "tempo": 120,
       "licence": "CC BY-SA 2.5",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
@@ -1020,7 +1137,11 @@
       "id": "schumann-op68-16",
       "title": "First Loss, Album for the Young op. 68 no. 16",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 3,
+      "tags": [
+        "character-piece"
+      ],
       "tempo": 60,
       "licence": "CC BY-SA 2.5",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
@@ -1066,7 +1187,11 @@
       "id": "schumann-op68-18",
       "title": "The Reaper's Song, Album for the Young op. 68 no. 18",
       "composer": "Robert Schumann",
+      "collection": "Album for the Young op. 68",
       "level": 3,
+      "tags": [
+        "character-piece"
+      ],
       "tempo": 100,
       "licence": "CC BY-SA 2.5",
       "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
@@ -1115,7 +1240,11 @@
       "id": "bartok-for-children-1",
       "title": "Süssünk, süssünk valamit, For Children book 1 no. 1",
       "composer": "Béla Bartók",
+      "collection": "For Children, book 1",
       "level": 2,
+      "tags": [
+        "folk-song"
+      ],
       "tempo": 112,
       "licence": "CC0 1.0",
       "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
@@ -1154,7 +1283,11 @@
       "id": "bartok-for-children-2",
       "title": "Süss fel nap, For Children book 1 no. 2",
       "composer": "Béla Bartók",
+      "collection": "For Children, book 1",
       "level": 2,
+      "tags": [
+        "folk-song"
+      ],
       "tempo": 76,
       "licence": "CC0 1.0",
       "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
@@ -1196,7 +1329,11 @@
       "id": "bartok-for-children-3",
       "title": "Elvesztettem páromat, For Children book 1 no. 3",
       "composer": "Béla Bartók",
+      "collection": "For Children, book 1",
       "level": 2,
+      "tags": [
+        "folk-song"
+      ],
       "tempo": 72,
       "licence": "CC0 1.0",
       "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
@@ -1235,7 +1372,12 @@
       "id": "bartok-for-children-4",
       "title": "Elvesztettem zsebkendőmet, For Children book 1 no. 4",
       "composer": "Béla Bartók",
+      "collection": "For Children, book 1",
       "level": 3,
+      "tags": [
+        "folk-song",
+        "ostinato"
+      ],
       "tempo": 112,
       "licence": "CC0 1.0",
       "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
@@ -1283,7 +1425,11 @@
       "id": "bartok-for-children-5",
       "title": "Cickom, cickom, For Children book 1 no. 5",
       "composer": "Béla Bartók",
+      "collection": "For Children, book 1",
       "level": 3,
+      "tags": [
+        "folk-song"
+      ],
       "tempo": 96,
       "licence": "CC0 1.0",
       "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
@@ -1340,7 +1486,12 @@
       "id": "bartok-for-children-6",
       "title": "Hej tulipán, tulipán, For Children book 1 no. 6",
       "composer": "Béla Bartók",
+      "collection": "For Children, book 1",
       "level": 2,
+      "tags": [
+        "folk-song",
+        "ostinato"
+      ],
       "tempo": 112,
       "licence": "CC0 1.0",
       "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
@@ -1388,7 +1539,11 @@
       "id": "bartok-for-children-7",
       "title": "Keresd meg a tűt, For Children book 1 no. 7",
       "composer": "Béla Bartók",
+      "collection": "For Children, book 1",
       "level": 3,
+      "tags": [
+        "folk-song"
+      ],
       "tempo": 66,
       "licence": "CC0 1.0",
       "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",

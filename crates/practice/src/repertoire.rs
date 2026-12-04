@@ -175,7 +175,14 @@ pub struct Piece {
     pub id: String,
     pub title: String,
     pub composer: String,
+    /// The set it comes from: `Album for the Young op. 68`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
     pub level: u8,
+    /// What it is and what it teaches (see [`crate::catalogue::TAGS`]).
+    /// Tags read from the score are not written here.
+    #[serde(default)]
+    pub tags: Vec<String>,
     /// Target tempo of its segments, in quarter notes per minute.
     pub tempo: f64,
     pub licence: String,

@@ -24,6 +24,7 @@ import type {
   TakeResult,
   TakeSummary,
 } from "./types";
+import { NO_FILTER, SORTS, arrange, isFiltered, levelsOf, loadFilter, tagCounts, tagLabel, type LibraryFilter, type SortKey } from "./catalogue";
 import { HAND_ROWS, TEMPO_COLUMNS, groupProgress, groupSegments, handName, handsOf, percentOf, variantAt, type SegmentGroup } from "./variants";
 
 // ---------------------------------------------------------------- helpers
@@ -71,6 +72,14 @@ function loadSettings(): Settings {
   }
 }
 
+function storageGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 function saveSettings(s: Settings) {
   try {
     localStorage.setItem("settings", JSON.stringify(s));
@@ -108,6 +117,8 @@ type Phase =
 const state = {
   api: null as unknown as Backend,
   library: null as Library | null,
+  /** What the library shows, and in what order; kept between runs. */
+  filter: loadFilter(storageGet("libraryView")),
   view: null as SegmentView | null,
   ports: null as Ports | null,
   portsError: null as string | null,
@@ -145,22 +156,163 @@ function fail(e: unknown) {
 
 // ---------------------------------------------------------------- library
 
+function setFilter(change: Partial<LibraryFilter>) {
+  state.filter = { ...state.filter, ...change };
+  try {
+    localStorage.setItem("libraryView", JSON.stringify(state.filter));
+  } catch {
+    // Like the settings, a convenience.
+  }
+  syncTools();
+  renderPieces();
+}
+
+/** The sidebar. The search, level, tag and order controls are made once
+ * (the library's tags and levels do not change while the app runs); after
+ * that only the list is redrawn, so the search box keeps its focus. */
 function renderLibrary() {
   const el = $("library");
-  el.innerHTML = "";
-  el.append(h("h1", {}, "Piano Practice"));
   const lib = state.library;
-  if (!lib) {
-    el.append(h("p", { class: "muted" }, "Loading…"));
-    return;
+  if (!lib || !document.getElementById("library-list")) {
+    el.innerHTML = "";
+    el.append(h("h1", {}, "Piano Practice"));
+    if (!lib) {
+      el.append(h("p", { class: "muted" }, "Loading…"));
+      return;
+    }
+    el.append(libraryTools(lib), h("div", { id: "library-list" }), h("p", { class: "muted small log" }, "Event log: ", lib.db_path));
+    syncTools();
   }
-  for (const p of lib.pieces) {
+  renderPieces();
+}
+
+function libraryTools(lib: Library): HTMLElement {
+  const f = state.filter;
+  const search = h("input", {
+    id: "library-search",
+    type: "search",
+    placeholder: "Search title, composer, tag…",
+    "aria-label": "Search pieces",
+    value: f.text,
+    oninput: (e: Event) => setFilter({ text: (e.target as HTMLInputElement).value }),
+    onkeydown: (e: KeyboardEvent) => {
+      if (e.key === "Escape" && (e.target as HTMLInputElement).value) {
+        (e.target as HTMLInputElement).value = "";
+        setFilter({ text: "" });
+      }
+    },
+  });
+  const levels = h("div", { class: "toggles", role: "group", "aria-label": "Levels" });
+  for (const level of levelsOf(lib.pieces)) {
+    levels.append(
+      h(
+        "button",
+        {
+          class: "toggle",
+          "data-level": String(level),
+          title: `Level ${level}`,
+          onclick: () => {
+            const on = state.filter.levels.includes(level);
+            setFilter({ levels: on ? state.filter.levels.filter((l) => l !== level) : [...state.filter.levels, level].sort() });
+          },
+        },
+        String(level),
+      ),
+    );
+  }
+  levels.append(
+    h(
+      "button",
+      { class: "toggle", id: "library-added", title: "Only the pieces you have added", onclick: () => setFilter({ addedOnly: !state.filter.addedOnly }) },
+      "Added",
+    ),
+  );
+  const tag = h(
+    "select",
+    { id: "library-tag", "aria-label": "Tag", onchange: (e: Event) => setFilter({ tag: (e.target as HTMLSelectElement).value || null }) },
+    h("option", { value: "" }, "Any tag"),
+    ...tagCounts(lib.pieces).map(({ tag, count }) => h("option", { value: tag }, `${tagLabel(tag)} (${count})`)),
+  );
+  const sort = h(
+    "select",
+    { id: "library-sort", "aria-label": "Order", onchange: (e: Event) => setFilter({ sort: (e.target as HTMLSelectElement).value as SortKey }) },
+    ...SORTS.map((o) => h("option", { value: o.key }, o.label)),
+  );
+  return h(
+    "div",
+    { class: "library-tools" },
+    search,
+    h("div", { class: "tools-row" }, h("span", { class: "muted small" }, "Level"), levels),
+    h("div", { class: "tools-row" }, tag, sort),
+    h("div", { id: "library-count", class: "muted small", "aria-live": "polite" }),
+  );
+}
+
+/** Show the filter's state on the controls. */
+function syncTools() {
+  const f = state.filter;
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".toggle[data-level]")) {
+    b.setAttribute("aria-pressed", String(f.levels.includes(Number(b.dataset.level))));
+  }
+  document.getElementById("library-added")?.setAttribute("aria-pressed", String(f.addedOnly));
+  const tag = document.getElementById("library-tag") as HTMLSelectElement | null;
+  if (tag) {
+    // A saved tag the library no longer has still filters: keep it visible.
+    if (f.tag && ![...tag.options].some((o) => o.value === f.tag)) tag.append(h("option", { value: f.tag }, `${tagLabel(f.tag)} (0)`));
+    tag.value = f.tag ?? "";
+  }
+  const sort = document.getElementById("library-sort") as HTMLSelectElement | null;
+  if (sort) sort.value = f.sort;
+  const search = document.getElementById("library-search") as HTMLInputElement | null;
+  if (search && search.value !== f.text) search.value = f.text;
+}
+
+function renderPieces() {
+  const lib = state.library;
+  const el = document.getElementById("library-list");
+  if (!lib || !el) return;
+  el.innerHTML = "";
+  const f = state.filter;
+  const shown = arrange(lib.pieces, f);
+  const count = document.getElementById("library-count");
+  if (count) {
+    count.innerHTML = "";
+    if (isFiltered(f)) {
+      count.append(
+        `${shown.length} of ${lib.pieces.length} pieces `,
+        h("button", { class: "link", onclick: () => setFilter({ ...NO_FILTER, sort: f.sort }) }, "Show all"),
+      );
+    }
+  }
+  if (!shown.length) el.append(h("p", { class: "muted small empty" }, "No piece matches."));
+  for (const p of shown) {
+    const facts = [p.composer, p.level ? `level ${p.level}` : null, p.bars ? `${p.bars} bars` : null, p.time].filter(Boolean).join(" · ");
     const head = h(
       "div",
       { class: "piece-head" },
       h("div", { class: "piece-title" }, p.title),
-      h("div", { class: "muted small" }, [p.composer, p.level ? `level ${p.level}` : null].filter(Boolean).join(" · ")),
+      h("div", { class: "muted small" }, facts),
     );
+    if (p.tags.length) {
+      head.append(
+        h(
+          "div",
+          { class: "tags" },
+          ...p.tags.map((t) =>
+            h(
+              "button",
+              {
+                class: "tag",
+                "aria-pressed": String(f.tag === t),
+                title: f.tag === t ? "Show every tag" : `Only pieces tagged ${tagLabel(t)}`,
+                onclick: () => setFilter({ tag: f.tag === t ? null : t }),
+              },
+              tagLabel(t),
+            ),
+          ),
+        ),
+      );
+    }
     const piece = h("section", { class: "piece" }, head);
     if (!p.added && p.id) {
       piece.append(
@@ -186,7 +338,6 @@ function renderLibrary() {
     if (p.segments.length) piece.append(list);
     el.append(piece);
   }
-  el.append(h("p", { class: "muted small log" }, "Event log: ", lib.db_path));
 }
 
 function barsLabel(spec: string): string {

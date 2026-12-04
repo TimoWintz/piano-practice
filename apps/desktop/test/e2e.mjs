@@ -168,5 +168,24 @@ check(staves[0][1] === 0 && staves[1][0] > 0 && staves[1][1] === staves[1][0], `
 check((await grid.getByRole("button", { name: /^Right hand at 60%/ }).getAttribute("aria-current")) === "true", "the grid marks the open variant");
 await shot("7-variant");
 
+// Finding a piece: search, a tag, a level; the choice survives a reload.
+const titles = () => page.locator("#library-list .piece-title").allTextContents();
+const search = page.getByRole("searchbox", { name: "Search pieces" });
+await search.fill("BARTOK");
+check((await titles()).join() === "Süssünk, süssünk valamit, For Children book 1 no. 1", "the search ignores case and accents");
+check((await page.locator("#library-count").textContent()).startsWith("1 of"), "the list says how many pieces match");
+await search.fill("");
+await page.locator(".tag", { hasText: "chords" }).first().click();
+await page.getByRole("button", { name: "2", exact: true }).click();
+check((await titles()).join() === "Melody, Album for the Young op. 68 no. 1", "a tag and a level narrow the list");
+await shot("8-filter");
+await page.reload();
+await page.waitForSelector("#library-list .piece");
+check((await titles()).length === 1 && (await page.getByRole("button", { name: "2", exact: true }).getAttribute("aria-pressed")) === "true", "the filter is kept");
+await page.getByRole("button", { name: "Show all" }).click();
+check((await titles()).length > 3, "Show all clears it");
+await page.getByLabel("Order").selectOption("title");
+check((await titles())[0].startsWith("Melody"), "the pieces sort by title");
+
 check(errors.length === 0, `no errors in the page ${errors.join("; ")}`);
 await browser.close();

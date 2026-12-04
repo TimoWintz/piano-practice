@@ -1,35 +1,158 @@
 //! `piano repertoire`: the starter pieces that come with the app (see
-//! `practice::repertoire`).
+//! `practice::repertoire`), found by level, tag or name (see
+//! `practice::catalogue`).
 
-use anyhow::{anyhow, Result};
-use practice::repertoire::{add_pieces, is_added, library, pick, score_of};
+use anyhow::{anyhow, bail, Result};
+use practice::catalogue::{catalogue, parse_levels, Entry, Query, Sort, TAGS};
+use practice::repertoire::{add_pieces, is_added, pick, Piece};
 use store::Store;
 
-pub fn list(st: &Store) -> Result<()> {
+/// Which pieces: every condition must hold.
+#[derive(clap::Args, Default)]
+pub struct Filter {
+    /// A level or a range of levels: `2` or `2-3`
+    #[arg(long, value_name = "LEVELS")]
+    pub level: Option<String>,
+    /// A tag the piece must carry (repeat for several); see `piano
+    /// repertoire tags`
+    #[arg(long = "tag", value_name = "TAG")]
+    pub tags: Vec<String>,
+    /// Words to find in the title, composer, collection, id or tags (case
+    /// and accents do not matter)
+    #[arg(long, value_name = "TEXT")]
+    pub search: Option<String>,
+}
+
+impl Filter {
+    fn is_empty(&self) -> bool {
+        self.level.is_none() && self.tags.is_empty() && self.search.is_none()
+    }
+
+    fn query(&self, sort: Sort) -> Result<Query> {
+        let q = Query {
+            levels: self.level.as_deref().map(parse_levels).transpose()?,
+            tags: self.tags.clone(),
+            text: self.search.clone(),
+            sort,
+        };
+        q.validate()?;
+        Ok(q)
+    }
+}
+
+pub fn list(
+    st: &Store,
+    filter: &Filter,
+    added: Option<bool>,
+    sort: &str,
+    json: bool,
+) -> Result<()> {
+    let all = catalogue()?;
+    let total = all.len();
+    let mut shown = Vec::new();
+    for e in filter.query(Sort::parse(sort)?)?.select(all) {
+        let is = is_added(st, &e.piece)?;
+        if added.is_none_or(|want| want == is) {
+            shown.push((e, is));
+        }
+    }
+    if json {
+        let rows: Vec<_> = shown
+            .iter()
+            .map(|(e, is)| {
+                serde_json::json!({
+                    "piece": e.piece,
+                    "bars": e.facts.bars,
+                    "time": e.facts.time,
+                    "tags": e.facts.tags,
+                    "added": is,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+        return Ok(());
+    }
+    if shown.is_empty() {
+        println!("No piece matches; `piano repertoire list` shows them all.");
+        return Ok(());
+    }
     println!(
-        "{:<18} {:>5}  {:>4}  {:>8}  {:<14} piece",
-        "id", "level", "bars", "segments", "licence"
+        "{:<24} {:>5}  {:>4}  {:<5} piece",
+        "id", "level", "bars", "time"
     );
-    for p in library()? {
-        let (score, _) = score_of(&p)?;
+    for (e, is) in &shown {
         println!(
-            "{:<18} {:>5}  {:>4}  {:>8}  {:<14} {} — {}{}",
-            p.id,
-            p.level,
-            score.measures.len(),
-            p.segments.len(),
-            p.licence,
-            p.title,
-            p.composer,
-            if is_added(st, &p)? { "  (added)" } else { "" }
+            "{:<24} {:>5}  {:>4}  {:<5} {}{}",
+            e.piece.id,
+            e.piece.level,
+            e.facts.bars,
+            e.facts.time,
+            describe(&e.piece),
+            if *is { "  (added)" } else { "" }
+        );
+        println!(
+            "{:<24} {:>5}  {:>4}  {:<5} {}",
+            "",
+            "",
+            "",
+            "",
+            e.facts.tags.join(", ")
         );
     }
-    println!("\nAdd a piece and its segments with `piano repertoire add ID`, or all of them with `--all`.");
+    if shown.len() < total {
+        println!("\n{} of {total} pieces.", shown.len());
+    }
+    println!("\nAdd a piece and its segments with `piano repertoire add ID`, or all of these with `--all` and the same filters.");
     Ok(())
 }
 
-pub fn add(st: &Store, ids: &[String], all: bool) -> Result<()> {
-    let pieces = pick(ids, all).map_err(|e| anyhow!("{e}; see `piano repertoire list`"))?;
+fn describe(p: &Piece) -> String {
+    format!("{} — {}", p.title, p.composer)
+}
+
+pub fn tags() -> Result<()> {
+    let all = catalogue()?;
+    let count = |name: &str| {
+        all.iter()
+            .filter(|e| e.facts.tags.iter().any(|t| t == name))
+            .count()
+    };
+    println!("{:<18} {:>6}  meaning", "tag", "pieces");
+    for t in TAGS {
+        println!(
+            "{:<18} {:>6}  {}{}",
+            t.name,
+            count(t.name),
+            t.about,
+            if t.derived {
+                " (read from the score)"
+            } else {
+                ""
+            }
+        );
+    }
+    println!("\nFilter with `piano repertoire list --tag NAME`; repeat `--tag` to need several.");
+    Ok(())
+}
+
+pub fn add(st: &Store, ids: &[String], all: bool, filter: &Filter) -> Result<()> {
+    let pieces = if filter.is_empty() {
+        pick(ids, all).map_err(|e| anyhow!("{e}; see `piano repertoire list`"))?
+    } else {
+        if !ids.is_empty() || !all {
+            bail!("filters choose among all the pieces: pass `--all` with them, and no ids");
+        }
+        let found: Vec<Piece> = filter
+            .query(Sort::Library)?
+            .select(catalogue()?)
+            .into_iter()
+            .map(|e: Entry| e.piece)
+            .collect();
+        if found.is_empty() {
+            bail!("no piece matches; see `piano repertoire list` with the same filters");
+        }
+        found
+    };
     for (p, added) in pieces.iter().zip(add_pieces(st, &pieces)?) {
         println!("{} — {} (target {} bpm)", p.title, p.composer, p.tempo);
         for s in added {

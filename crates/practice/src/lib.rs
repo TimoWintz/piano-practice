@@ -3,6 +3,7 @@
 //! the player's own judgement.
 
 pub mod capture;
+pub mod catalogue;
 pub mod cue;
 pub mod labels;
 pub mod pipeline;

@@ -16,8 +16,9 @@ Four sets, with practice segments already defined:
   edition of 1909.
 
 ```bash
-piano repertoire list
-piano repertoire add ode-to-joy             # or --all
+piano repertoire list                       # by level; --sort title, composer, tempo, bars
+piano repertoire list --level 1-2 --tag left-hand-melody
+piano repertoire add ode-to-joy             # or --all, with the same filters as list
 piano segment list
 ```
 
@@ -84,6 +85,22 @@ places.
 Levels follow the ladder in [docs/DESIGN.md](../docs/DESIGN.md): 2 for
 melody and accompaniment with position shifts, 3 for chords, articulation and
 faster tempos, 4 where one hand holds two voices. They are a starting guess.
+
+## Tags
+
+Each piece in `library.json` has a `collection` (where it has one) and
+`tags` from a fixed list in `crates/practice/src/catalogue.rs`, shown with
+their meaning by `piano repertoire tags`:
+
+- **What it is:** `folk-song`, `classical-theme`, `song`,
+  `character-piece`. Every piece has one.
+- **What it asks of the hands:** `five-finger`, `position-shifts`,
+  `left-hand-melody`, `canon`, `ostinato`, `two-voices`.
+- **Read from the score**, never written in `library.json`: `chords` (a hand
+  strikes two keys at once), `staccato`, `repeats`, `pickup`.
+
+A test checks that every written tag is on the list and that none of the
+tags read from the score is written by hand.
 
 ## Segments
 

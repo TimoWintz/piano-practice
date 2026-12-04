@@ -516,3 +516,59 @@ fn one_hand_variants_expect_that_hand_alone() {
         "{findings:?}"
     );
 }
+
+#[test]
+fn repertoire_list_filters_sorts_and_adds_what_it_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(&db, &["repertoire", "list", "--tag", "Canon"]);
+    assert!(
+        ok && out.contains("frere-jacques") && out.contains("1 of "),
+        "{out}"
+    );
+    let (ok, out) = piano(
+        &db,
+        &[
+            "repertoire",
+            "list",
+            "--level",
+            "2",
+            "--search",
+            "BARTOK",
+            "--sort",
+            "tempo",
+        ],
+    );
+    assert!(ok, "{out}");
+    let ids: Vec<_> = out
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|w| w.starts_with("bartok-"))
+        .collect();
+    // 72, 76, then the two at 112 in library order.
+    assert_eq!(
+        ids,
+        [
+            "bartok-for-children-3",
+            "bartok-for-children-2",
+            "bartok-for-children-1",
+            "bartok-for-children-6"
+        ]
+    );
+    let (ok, out) = piano(&db, &["repertoire", "list", "--tag", "folksong"]);
+    assert!(!ok && out.contains("no tag"), "{out}");
+    let (ok, out) = piano(&db, &["repertoire", "add", "--level", "1"]);
+    assert!(!ok && out.contains("--all"), "{out}");
+    let (ok, out) = piano(&db, &["repertoire", "add", "--all", "--tag", "canon"]);
+    assert!(ok && out.contains("Frère Jacques"), "{out}");
+    let (ok, out) = piano(&db, &["repertoire", "list", "--added"]);
+    assert!(
+        ok && out.contains("frere-jacques") && out.contains("1 of "),
+        "{out}"
+    );
+    let (ok, out) = piano(&db, &["repertoire", "tags"]);
+    assert!(
+        ok && out.contains("left-hand-melody") && out.contains("read from the score"),
+        "{out}"
+    );
+}
