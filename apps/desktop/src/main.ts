@@ -6,7 +6,7 @@ import "@fontsource-variable/nunito";
 import "./style.css";
 import { backend, type Backend } from "./api";
 import { ScoreView } from "./score";
-import { RATINGS, SLIP_KINDS, addSlip, describeSlip, hasRepeats, slipAt, type ScoreSpot } from "./label";
+import { RATINGS, SLIP_KINDS, addSlip, describeSlip, hasRepeats, slipAt, toSaved, type PlacedSlip, type ScoreSpot } from "./label";
 import { VirtualPiano, baseFor, codesAt, keyLabels, keyOffset, pitchName, SPAN } from "./keys";
 import { PianoView } from "./pianoview";
 import { Synth, parseNote } from "./synth";
@@ -20,7 +20,6 @@ import type {
   Rating,
   Saved,
   SegmentView,
-  Slip,
   SlipKind,
   TakeResult,
   TakeSummary,
@@ -114,7 +113,7 @@ type Phase =
       notices: string[];
     }
   | { kind: "saving"; notices: string[] }
-  | { kind: "label"; saved: Saved; rating: Rating | null; slips: Slip[]; slipKind: SlipKind; pass: number; message: string | null }
+  | { kind: "label"; saved: Saved; rating: Rating | null; slips: PlacedSlip[]; slipKind: SlipKind; pass: number; message: string | null }
   | { kind: "report"; result: TakeResult; saved: Saved | null; heldOut: boolean | null };
 
 const state = {
@@ -1072,7 +1071,7 @@ function onSpot(spot: ScoreSpot) {
 async function submitLabel(p: Extract<Phase, { kind: "label" }>) {
   if (!p.rating) return;
   try {
-    const held = await state.api.saveLabel(p.saved.take_id, p.rating, p.slips);
+    const held = await state.api.saveLabel(p.saved.take_id, p.rating, p.slips.map(toSaved));
     await showReport(p.saved.take_id, p.saved, held);
   } catch (e) {
     fail(e);

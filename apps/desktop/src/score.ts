@@ -343,7 +343,7 @@ export class ScoreView {
     const noteId = note ? this.map?.toNote.get(note.id) : undefined;
     const n = noteId !== undefined ? this.notesById.get(noteId) : undefined;
     if (n) {
-      this.onSpot({ bar: n.bar, beat: n.beat });
+      this.onSpot({ bar: n.bar, beat: n.beat, note: { id: n.id, pitch: n.pitch, hand: n.hand } });
       return;
     }
     if (!m) return;

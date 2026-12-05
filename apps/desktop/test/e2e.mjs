@@ -64,6 +64,12 @@ const bar6 = page.locator("#score g.measure").nth(5);
 const head = await bar6.locator("g.staff").first().locator("g.note").first().boundingBox();
 await page.mouse.click(head.x + head.width / 2, head.y + head.height * 0.8);
 check(await page.getByText("Wrong note, bar 6 beat 1").isVisible(), "a clicked note becomes a slip at its bar and beat");
+// The other hand on the same beat is a second slip.
+const lhHead = await bar6.locator("g.staff").nth(1).locator("g.note").first().boundingBox();
+await page.mouse.click(lhHead.x + lhHead.width / 2, lhHead.y + lhHead.height * 0.8);
+check((await page.locator("ul.slips li", { hasText: "Wrong note, bar 6 beat 1" }).count()) === 2, "a second note on the same beat is a second slip");
+await page.mouse.click(lhHead.x + lhHead.width / 2, lhHead.y + lhHead.height * 0.8);
+check((await page.locator("ul.slips li").count()) === 2, "the same note twice is one slip");
 await page.getByRole("radio", { name: "Hesitation", exact: true }).click();
 const bar8 = page.locator("#score g.measure").nth(7);
 const box = await bar8.boundingBox();
