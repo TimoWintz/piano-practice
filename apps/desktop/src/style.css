@@ -612,6 +612,11 @@ input[type="checkbox"]:checked::after {
   background: var(--easy);
 }
 
+/* On the chosen hands or speed, a ring sets the dot off the accent colour. */
+.segmented > button[aria-checked="true"] .dot-grade {
+  box-shadow: 0 0 0 1.5px var(--accent-ink);
+}
+
 #score {
   flex: 1;
   overflow-y: auto;
@@ -1393,11 +1398,14 @@ button:disabled {
   gap: 16px;
 }
 
+/* Bounded, so a long segment's track shrinks its marks instead of pushing
+   Stop out of the window. */
 .bar-side {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 120px;
+  max-width: min(260px, 30vw);
 }
 
 .bar-label {
@@ -1416,6 +1424,7 @@ button:disabled {
 .bar-track {
   display: flex;
   gap: 3px;
+  min-width: 0;
 }
 
 .bar-track span {

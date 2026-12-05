@@ -219,8 +219,11 @@ export class ScoreView {
     const v = this.el.getBoundingClientRect();
     if (this.large) {
       // While playing, the line being played stays at the top, with the
-      // next one below it to read ahead.
-      if (s.top < v.top || s.top - v.top > v.height * 0.3) this.scrollToTop(m, "smooth");
+      // next one below it to read ahead. By the line, not the bar, whose
+      // top moves with its highest note: no scrolling within a line.
+      const line = m.closest("g.system") ?? m;
+      const top = line.getBoundingClientRect().top;
+      if (top < v.top || top - v.top > v.height * 0.3) this.scrollToTop(line, "smooth");
     } else if (s.top < v.top || s.bottom > v.bottom) m.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 
@@ -247,7 +250,7 @@ export class ScoreView {
   private scrollToSegment() {
     const first = this.view && this.measures()[this.view.bars[0]?.measure ?? -1];
     if (!first) return;
-    if (this.large) this.scrollToTop(first, "auto");
+    if (this.large) this.scrollToTop(first.closest("g.system") ?? first, "auto");
     else first.scrollIntoView({ block: "center" });
   }
 

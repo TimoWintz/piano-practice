@@ -54,6 +54,19 @@ check(await page.getByText("RH D4 B4 · LH G3").isVisible(), "the cue names the 
 check(!(await page.locator("#library").isVisible()), "a piece's practice hides the pieces");
 await shot("1-ready");
 
+// Stop at once, while the score is still being engraved large: no take.
+const takesAsked = await page.evaluate(() => {
+  const before = window.lastTake;
+  document.querySelector("#panel .record").click();
+  document.querySelector("#panel .stop").click();
+  return before;
+});
+await page.waitForTimeout(1500);
+check(
+  (await page.locator("#panel .record").isVisible()) && !(await page.locator(".count .beat").count()) && (await page.evaluate(() => window.lastTake)) === takesAsked,
+  "Stop before the take starts goes back without recording",
+);
+
 // Record: count-in, then the take ends by itself.
 const scoreWidth = await page.locator("#score").evaluate((e) => e.clientWidth);
 const staffHeight = () => page.locator("#score g.measure").nth(4).evaluate((m) => m.querySelector("g.staff").getBoundingClientRect().height);
@@ -76,10 +89,12 @@ await page.waitForSelector("text=How did that go?", { timeout: 15000 });
 check(!(await page.locator("#score .now-bar").count()), "the mark is gone once the take ends");
 check(await page.locator("#topbar").isVisible(), "and the top bar is back");
 check(!(await page.getByRole("radio", { name: "Wrong note", exact: true }).count()), "the slips come once a grade is chosen");
+check(!(await page.locator("#score.picking").count()), "and the score takes none before");
 check(!(await page.locator("#score g.note.n-wrong").count()), "no results are shown before the label");
 
 // Label: Hard, a wrong note clicked on bar 6, a hesitation on bar 8.
 await page.getByRole("radio", { name: /Hard/ }).click();
+check((await page.locator("#score.picking").count()) === 1, "with a grade, the score takes slips");
 await page.getByRole("radio", { name: "Wrong note", exact: true }).click();
 const bar6 = page.locator("#score g.measure").nth(5);
 const head = await bar6.locator("g.staff").first().locator("g.note").first().boundingBox();

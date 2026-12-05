@@ -170,7 +170,6 @@ function isFocus(p: Phase): boolean {
 function setPhase(p: Phase) {
   state.phase = p;
   if (p.kind !== "starting" && p.kind !== "recording") state.keyTake = false;
-  score.picking = p.kind === "label";
   if (p.kind !== "recording") score.setNow(null);
   clearInterval(ticker);
   if (p.kind === "recording") ticker = window.setInterval(renderPanel, 250);
@@ -408,12 +407,16 @@ function renderPieces() {
     }
   }
   if (!shown.length) el.append(h("p", { class: "muted small empty" }, "No piece matches."));
-  const openTitle = state.phase.kind === "preview" ? state.phase.piece.title : state.view?.title;
+  const ph = state.phase;
+  const current = ph.kind === "preview" ? null : currentPiece();
   for (const p of shown) {
+    const open = ph.kind === "preview" ? p.id === ph.piece.piece_id : p === current;
     const facts = [p.composer, p.level ? `level ${p.level}` : null, p.bars ? `${p.bars} bars` : null, p.time].filter(Boolean).join(" · ");
     const progress = pieceProgress(p);
     const groups = groupSegments(p.segments).length;
-    const status = p.added
+    const status = p.added && !groups
+      ? h("span", { class: "piece-status small" }, "No segments yet: add some with piano segment add")
+      : p.added
       ? h(
           "span",
           { class: "piece-status small" },
@@ -427,8 +430,10 @@ function renderPieces() {
       h(
         "button",
         {
-          class: `piece${p.added ? "" : " previewable"}${p.title === openTitle ? " open" : ""}`,
+          class: `piece${p.added ? "" : " previewable"}${open ? " open" : ""}`,
           "aria-label": p.added ? `Open ${p.title}` : `Preview ${p.title}`,
+          // Nothing to practise in it yet.
+          disabled: p.added && !groups,
           onclick: () => void (p.added || !id ? openPiece(p) : previewPiece(id)),
         },
         h("span", { class: "piece-title" }, p.title),
@@ -655,6 +660,9 @@ function renderPanel() {
   const el = $("panel");
   el.innerHTML = "";
   const p = state.phase;
+  // The score takes slips (crosshair, notes lit under the mouse) once the
+  // grade is chosen: the slips come after it.
+  score.picking = p.kind === "label" && p.rating !== null;
   switch (p.kind) {
     case "empty":
       el.append(h("p", { class: "muted" }, "Choose a piece."));
@@ -945,7 +953,11 @@ function segmented(label: string, options: [string, string][], value: string, on
 
 // --------------------------------------------------------------- settings
 
+/** What had the focus when Settings opened, to give it back on closing. */
+let settingsOpener: HTMLElement | null = null;
+
 function openSettings() {
+  settingsOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   state.settingsShown = true;
   renderSettings();
   document.querySelector<HTMLElement>("#settings .sheet-close")?.focus();
@@ -954,12 +966,25 @@ function openSettings() {
 function closeSettings() {
   state.settingsShown = false;
   renderSettings();
+  // The opener may have been redrawn or hidden since: then the Settings
+  // button on the screen shown.
+  const shown = (b: HTMLElement | null): b is HTMLElement => !!b?.isConnected && b.offsetParent !== null;
+  (shown(settingsOpener) ? settingsOpener : [...document.querySelectorAll<HTMLElement>("#app .settings-open")].find(shown))?.focus();
+  settingsOpener = null;
+}
+
+/** A control in the sheet, named so that it can be found again once the
+ * sheet is redrawn: its kind, its group, and its text or label. */
+function controlKey(el: Element): string {
+  return [el.tagName, el.closest("[role=radiogroup]")?.getAttribute("aria-label") ?? "", (el.closest("label") ?? el).textContent].join("|");
 }
 
 /** The piano, the clicks and the computer keyboard: set once, so kept out
  * of the way in a sheet over the window. */
 function renderSettings() {
   const el = $("settings");
+  // Redrawn on every change: the control that had the focus keeps it.
+  const focused = el.contains(document.activeElement) ? controlKey(document.activeElement!) : null;
   el.hidden = !state.settingsShown;
   el.innerHTML = "";
   if (!state.settingsShown) return;
@@ -1011,6 +1036,7 @@ function renderSettings() {
     state.library ? h("p", { class: "muted small log" }, "Event log: ", state.library.db_path) : null,
   );
   el.append(sheet);
+  if (focused) [...sheet.querySelectorAll<HTMLElement>("button, input")].find((c) => controlKey(c) === focused)?.focus();
 }
 
 async function loadPorts() {
@@ -1027,8 +1053,22 @@ async function loadPorts() {
 
 // -------------------------------------------------------------- recording
 
+/** The take has been asked of the backend (startTake has called it). */
+let takeAsked = false;
+
+/** Stop (or Space) during a take. Before the take is asked for, while the
+ * score is still being engraved large, there is nothing to stop yet: go
+ * back instead, and startTake sees it and does not ask. */
+function stopTake() {
+  if (state.phase.kind === "starting" && !takeAsked) {
+    setPhase({ kind: "ready" });
+    return;
+  }
+  void state.api.stopTake();
+}
+
 function stopButton(): HTMLElement {
-  return h("button", { class: "stop", onclick: () => void state.api.stopTake(), title: "Space" }, h("span", { class: "square" }), "Stop");
+  return h("button", { class: "stop", onclick: stopTake, title: "Space" }, h("span", { class: "square" }), "Stop");
 }
 
 /** During a take, a strip above the score: how long and how many notes,
@@ -1090,6 +1130,7 @@ async function startTake() {
   if (!v || state.phase.kind !== "ready" && state.phase.kind !== "report") return;
   const s = state.settings;
   score.setResults([], []);
+  takeAsked = false;
   setPhase({ kind: "starting" });
   if (s.keyboard) {
     // Notes held from before the take are not part of it.
@@ -1102,6 +1143,7 @@ async function startTake() {
   await score.setLarge(true);
   // Stopped (Space) before it started.
   if ((state.phase as Phase).kind !== "starting") return;
+  takeAsked = true;
   try {
     await state.api.startTake({
       segment: v.segment_id,
@@ -1311,6 +1353,9 @@ async function showReport(takeId: number, saved: Saved | null, heldOut: boolean 
     await refreshTakes();
     await refreshLibrary();
   } catch (e) {
+    // An ungraded take goes from "Grading…" straight here: without a
+    // report, back to the segment rather than stuck in the take's view.
+    if (state.phase.kind === "saving") setPhase({ kind: "ready" });
     fail(e);
   }
 }
@@ -1494,7 +1539,7 @@ function onKey(e: KeyboardEvent) {
     void startTake();
   } else if (p === "recording" || p === "starting") {
     e.preventDefault();
-    void state.api.stopTake();
+    stopTake();
   }
 }
 
