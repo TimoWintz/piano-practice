@@ -355,9 +355,12 @@ export class ScoreView {
   /** A tap on a coloured note or a marker, or near enough to one. */
   private clickMark(target: Element, x: number, y: number) {
     if (!this.onMark || (!this.marks.length && !this.markers.length)) return;
+    // A marker's line runs the bar's height, past the notes: near a
+    // coloured note, the note wins.
     const hit =
       target.closest(".marker, g.note.n-wrong, g.note.n-missed") ??
-      nearest(this.el.querySelectorAll(".marker, g.note.n-wrong, g.note.n-missed"), x, y, this.reach);
+      nearest(this.el.querySelectorAll("g.note.n-wrong, g.note.n-missed"), x, y, this.reach) ??
+      nearest(this.el.querySelectorAll(".marker"), x, y, this.reach);
     if (!hit) return;
     if (hit.classList.contains("marker")) {
       this.onMark({ markerKey: (hit as SVGGElement).dataset.key });

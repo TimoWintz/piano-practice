@@ -532,6 +532,8 @@ function capitalize(s: string): string {
 // ------------------------------------------------------------------ panel
 
 function renderPanel() {
+  // A held − or + is about to be removed with the rest of the panel.
+  stopHold();
   const el = $("panel");
   el.innerHTML = "";
   if (state.error) {
@@ -704,7 +706,7 @@ function tempoStepper(target: number): HTMLElement {
   const reset = h("button", { class: "ghost stepper-reset", onclick: () => setTempo(target) }, `Back to ${target}`);
   const show = () => {
     const t = state.tempo ?? target;
-    value.replaceChildren(h("strong", {}, String(t)), h("small", {}, " ♩ per minute"));
+    value.replaceChildren(h("strong", {}, String(t)), h("small", {}, "♩ per minute"));
     reset.hidden = state.tempo === null;
     down.disabled = t <= TEMPO_MIN;
     up.disabled = t >= TEMPO_MAX;
@@ -729,6 +731,7 @@ let holdTimer = 0;
 function stopHold() {
   clearTimeout(holdTimer);
   clearInterval(holdTimer);
+  holdTimer = 0;
 }
 window.addEventListener("pointerup", stopHold);
 window.addEventListener("pointercancel", stopHold);
@@ -743,8 +746,13 @@ function holdButton(text: string, label: string, act: () => void): HTMLButtonEle
       if (e.button !== 0) return;
       stopHold();
       act();
+      // At the end of the range already: nothing to repeat.
+      if (b.disabled) return;
+      // A button the panel no longer shows (it was redrawn) stops too: a
+      // removed node gets no pointerleave.
+      const live = () => b.isConnected && !b.disabled;
       holdTimer = window.setTimeout(() => {
-        holdTimer = window.setInterval(() => (b.disabled ? stopHold() : act()), 90);
+        holdTimer = window.setInterval(() => (live() ? act() : stopHold()), 90);
       }, 450);
     },
     onpointerleave: stopHold,
@@ -1177,17 +1185,19 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
 function onMark(target: { noteId?: number; markerKey?: string }) {
   const p = state.phase;
   if (p.kind !== "report") return;
-  const i = p.result.evaluation.findings.findIndex((f, i) => {
+  // In repeated bars a written note can have a finding on each pass: light them all.
+  const els = p.result.evaluation.findings.flatMap((f, i) => {
     const t = findingTarget(f, i);
-    return target.noteId !== undefined ? t.noteId === target.noteId : t.markerKey === target.markerKey;
+    const hit = target.noteId !== undefined ? t.noteId === target.noteId : t.markerKey === target.markerKey;
+    const el = hit ? document.querySelector<HTMLElement>(`#panel .finding[data-finding="${i}"]`) : null;
+    return el ? [el] : [];
   });
-  const el = document.querySelector<HTMLElement>(`#panel .finding[data-finding="${i}"]`);
-  if (i < 0 || !el) return;
+  if (!els.length) return;
   for (const lit of document.querySelectorAll("#panel .finding.lit")) lit.classList.remove("lit");
-  el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  els[0].scrollIntoView({ block: "nearest", behavior: "smooth" });
   // Restart the animation.
-  void el.offsetWidth;
-  el.classList.add("lit");
+  void els[0].offsetWidth;
+  for (const el of els) el.classList.add("lit");
 }
 
 // ------------------------------------------------------------------- start

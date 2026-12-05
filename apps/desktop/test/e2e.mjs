@@ -22,7 +22,7 @@ const check = (ok, what) => {
   if (!ok) throw new Error(`failed: ${what}`);
   console.log(`ok   ${what}`);
 };
-const shot = async (name) => shots && (await page.screenshot({ path: `${shots}/${name}.png` }));
+const shot = async (name, p = page) => shots && (await p.screenshot({ path: `${shots}/${name}.png` }));
 
 // Log every sound the window starts: [time, frequency].
 const logSounds = () => {
@@ -304,7 +304,7 @@ await tap(touch.getByRole("button", { name: "Done" }));
 await tap(touch.getByText("Piano and clicks"));
 await tap(touch.getByText("Computer keyboard instead of the piano"));
 check(await touch.locator("#keyboard").isVisible(), "a tap on the switch's label turns keyboard mode on");
-await touch.screenshot({ path: shots ? `${shots}/10-touch.png` : "/dev/null" });
+await shot("10-touch", touch);
 await touch.evaluate(() => (window.sounds = []));
 await tap(touch.locator('#keyboard .pkey[data-pitch="69"]'));
 check(Math.abs((await touch.evaluate(() => window.sounds.at(-1)?.[1])) - 440) < 0.01, "a tap on a key sounds it");
@@ -338,6 +338,20 @@ check(fingers.both.join() === "60,64", `two fingers hold two keys (${fingers.bot
 check(fingers.slid.join() === "60,65", `a finger slides onto the next key (${fingers.slid})`);
 check(fingers.shared.join() === "60,65", `a key two fingers hold sounds on when one of them lifts (${fingers.shared})`);
 check(fingers.none.length === 0 && fingers.sounds === 3, `all keys lift, and three notes sounded (${fingers.sounds})`);
+// The C labels on the keys keep their small size beside the octave buttons,
+// and Piano and clicks still shows its disclosure triangle.
+check((await touch.locator('#keyboard .pkey[data-pitch="60"] .octave').evaluate((e) => getComputedStyle(e).fontSize)) === "12px", "the keys' C labels stay small");
+check((await touch.locator(".settings summary").evaluate((e) => getComputedStyle(e).display)) === "list-item", "the settings summary keeps its triangle");
+// In a narrower window the panel narrows, and the tempo still fits.
+await touch.setViewportSize({ width: 1024, height: 768 });
+await touch.waitForFunction(() => document.querySelector("#panel").clientWidth < 340);
+const fit = await touch.evaluate(() => {
+  const panel = document.querySelector("#panel");
+  const stepper = document.querySelector(".stepper").getBoundingClientRect();
+  return { scroll: panel.scrollWidth, width: panel.clientWidth, right: stepper.right, edge: panel.getBoundingClientRect().right };
+});
+check(fit.scroll <= fit.width && fit.right <= fit.edge, `the tempo stepper fits a narrow panel (${JSON.stringify(fit)})`);
+await shot("11-narrow", touch);
 await touch.close();
 
 check(errors.length === 0, `no errors in the page ${errors.join("; ")}`);
