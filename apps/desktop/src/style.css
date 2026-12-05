@@ -28,6 +28,8 @@
   --extra: #8e24aa;
   --hesitation: #f9a825;
   --focus: #0f7c8c;
+  /* The smallest thing a finger should have to hit. */
+  --tap: 44px;
   color-scheme: light;
 }
 
@@ -82,6 +84,59 @@ input[type="radio"] {
   accent-color: var(--accent);
 }
 
+/* For a finger: no double-tap zoom or tap delay, no grey flash, and a long
+   press does not select the label. */
+button,
+summary,
+label {
+  touch-action: manipulation;
+}
+
+button,
+summary,
+label,
+.pkey {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Checkboxes as switches, big enough for a finger. */
+input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  position: relative;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--thumb);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform 0.15s;
+}
+
+input[type="checkbox"]:checked {
+  background: var(--accent);
+}
+
+input[type="checkbox"]:checked::after {
+  transform: translateX(18px);
+}
+
 /* Thin, quiet scrollbars instead of the system ones with arrow buttons. */
 ::-webkit-scrollbar {
   width: 10px;
@@ -100,10 +155,12 @@ input[type="radio"] {
   background-clip: padding-box;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: var(--thumb-hover);
-  border: 2px solid transparent;
-  background-clip: padding-box;
+@media (hover: hover) {
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--thumb-hover);
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
 }
 
 @supports not selector(::-webkit-scrollbar) {
@@ -120,14 +177,14 @@ input[type="radio"] {
 
 #app {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr) 360px;
+  grid-template-columns: 300px minmax(0, 1fr) 380px;
   grid-template-rows: minmax(0, 1fr) auto;
   height: 100vh;
 }
 
 @media (max-width: 1080px) {
   #app {
-    grid-template-columns: 210px minmax(0, 1fr) 310px;
+    grid-template-columns: 250px minmax(0, 1fr) 330px;
   }
 }
 
@@ -153,61 +210,90 @@ input[type="radio"] {
   margin: 0 4px 14px;
 }
 
-.library-tools input[type="search"],
-.library-tools select {
-  min-width: 0;
-  padding: 4px 8px;
-  font-size: 0.85rem;
+.search-box {
+  position: relative;
+}
+
+.search-box input[type="search"] {
+  width: 100%;
+  min-height: var(--tap);
+  padding: 8px 44px 8px 12px;
+  font-size: 1rem;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--field);
   color: var(--ink);
 }
 
-.tools-row {
+/* Our own clear button replaces the small built-in one. */
+.search-box input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+.search-clear {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: var(--tap);
+  height: var(--tap);
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 1.4rem;
+  line-height: 1;
+}
+
+.search-clear[hidden] {
+  display: none;
+}
+
+.tools-label {
+  margin-top: 4px;
+}
+
+.chips {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
-.tools-row select {
-  flex: 1 1 0;
-}
-
-.level-toggles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.level-toggle {
-  min-width: 28px;
-  padding: 2px 8px;
+.chip-toggle {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 4px 12px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--surface);
-  font-size: 0.8rem;
-  cursor: pointer;
+  font-size: 0.9rem;
 }
 
-.level-toggle[aria-pressed="true"],
-.tag[aria-pressed="true"] {
+.chip-toggle .tag-count {
+  margin-left: 6px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.chip-toggle[aria-pressed="true"],
+.chip-toggle[aria-checked="true"] {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--accent-ink);
 }
 
-#library-count:empty {
-  display: none;
+.chip-toggle[aria-pressed="true"] .tag-count {
+  color: inherit;
 }
 
-.link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  text-decoration: underline;
-  cursor: pointer;
+#library-count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+#library-count:empty {
+  display: none;
 }
 
 .tags {
@@ -221,14 +307,8 @@ input[type="radio"] {
   padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: none;
   color: var(--muted);
   font-size: 0.72rem;
-  cursor: pointer;
-}
-
-button.tag:hover {
-  color: var(--ink);
 }
 
 .empty {
@@ -239,19 +319,34 @@ button.tag:hover {
   margin-bottom: 14px;
 }
 
-.piece.previewing .piece-head {
-  border-left: 3px solid var(--accent);
-  padding-left: 6px;
-}
-
-.piece-actions {
-  display: flex;
-  gap: 6px;
-  padding: 0 4px;
-}
-
 .piece-head {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   padding: 0 4px 4px;
+}
+
+/* A piece not added yet: the whole head is the button that previews it. */
+button.piece-head {
+  width: 100%;
+  min-height: var(--tap);
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+}
+
+button.piece-head[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--tint);
+}
+
+.piece-hint {
+  margin-top: 4px;
+  color: var(--accent);
+  font-weight: 700;
 }
 
 .piece-title {
@@ -271,16 +366,19 @@ button.tag:hover {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 5px 8px;
+  min-height: var(--tap);
+  padding: 6px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: none;
   text-align: left;
   cursor: pointer;
 }
 
-.segment:hover {
-  background: var(--surface);
+@media (hover: hover) {
+  .segment:hover {
+    background: var(--surface);
+  }
 }
 
 .segment.selected {
@@ -302,11 +400,11 @@ button.tag:hover {
 .variants {
   display: grid;
   grid-template-columns: auto repeat(3, minmax(0, 1fr));
-  gap: 3px;
+  gap: 4px;
   align-items: center;
   margin: 4px 0 8px;
   padding: 0 8px;
-  font-size: 0.78rem;
+  font-size: 0.85rem;
 }
 
 .variants-head {
@@ -320,17 +418,19 @@ button.tag:hover {
 }
 
 .variant {
-  height: 24px;
+  height: 40px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--surface);
-  font-size: 0.75rem;
-  font-weight: 600;
+  font-size: 0.9rem;
+  font-weight: 700;
   cursor: pointer;
 }
 
-.variant:hover {
-  border-color: var(--accent);
+@media (hover: hover) {
+  .variant:hover {
+    border-color: var(--accent);
+  }
 }
 
 .variant.grade-again {
@@ -444,9 +544,23 @@ button.tag:hover {
   cursor: crosshair;
 }
 
-#score.picking g.note:hover {
-  fill: var(--focus);
-  color: var(--focus);
+/* In a report, coloured notes and markers find their finding. */
+#score:not(.picking) .marker,
+#score:not(.picking) g.note.n-wrong,
+#score:not(.picking) g.note.n-missed {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  #score.picking g.note:hover {
+    fill: var(--focus);
+    color: var(--focus);
+  }
+}
+
+/* A finger cannot hover: the score lets it tap, and scroll, freely. */
+#score {
+  touch-action: pan-x pan-y pinch-zoom;
 }
 
 #score .status {
@@ -576,9 +690,117 @@ button.tag:hover {
 
 .field {
   display: grid;
-  grid-template-columns: 90px 1fr auto;
+  grid-template-columns: 80px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
+}
+
+.field.stacked {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+/* A choice among a few options: a row, or a column, of buttons. */
+.segmented {
+  display: flex;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--field);
+}
+
+.segmented > button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: var(--tap);
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  font-size: 0.9rem;
+  line-height: 1.2;
+}
+
+.segmented > button + button {
+  border-left: 1px solid var(--line);
+}
+
+.segmented.column {
+  flex-direction: column;
+}
+
+.segmented.column > button {
+  text-align: left;
+  padding: 6px 12px;
+  overflow-wrap: anywhere;
+}
+
+.segmented.column > button + button {
+  border-left: 0;
+  border-top: 1px solid var(--line);
+}
+
+.segmented > button[aria-checked="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+/* The tempo: − value + , no typing. */
+.stepper-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.stepper {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 260px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+}
+
+.stepper-button {
+  flex: none;
+  width: 48px;
+  height: var(--tap);
+  border: 0;
+  background: none;
+  font-size: 1.4rem;
+  font-weight: 700;
+  line-height: 1;
+  touch-action: none;
+}
+
+.stepper-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.stepper-value strong {
+  font-size: 1.15rem;
+}
+
+.stepper-value small {
+  display: block;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.stepper-reset {
+  min-height: var(--tap);
+}
+
+.stepper-reset[hidden] {
+  display: none;
 }
 
 .field > span {
@@ -589,25 +811,18 @@ button.tag:hover {
   color: var(--muted);
 }
 
-.field input,
-.field select {
-  min-width: 0;
-  padding: 5px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--field);
-  color: var(--ink);
-}
-
 .toggle {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 8px;
+  gap: 12px;
   align-items: start;
+  min-height: var(--tap);
+  padding: 6px 0;
+  cursor: pointer;
 }
 
 .toggle input {
-  margin-top: 4px;
+  margin-top: 0;
 }
 
 .toggle small {
@@ -625,15 +840,19 @@ button:disabled {
 }
 
 .ghost {
+  min-height: var(--tap);
   border: 1px solid var(--line);
   background: none;
-  border-radius: 6px;
-  padding: 6px 12px;
+  border-radius: 8px;
+  padding: 6px 14px;
 }
 
-.ghost.small {
-  padding: 2px 8px;
-  font-size: 0.85rem;
+.ghost.remove {
+  flex: none;
+  width: var(--tap);
+  padding: 0;
+  font-size: 1.3rem;
+  line-height: 1;
 }
 
 .primary.wide {
@@ -641,13 +860,11 @@ button:disabled {
   margin-bottom: 4px;
 }
 
-.tag.static {
-  cursor: default;
-}
 
 .primary {
+  min-height: var(--tap);
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 8px 14px;
   background: var(--accent);
   color: var(--accent-ink);
@@ -661,6 +878,7 @@ button:disabled {
   justify-content: center;
   gap: 10px;
   width: 100%;
+  min-height: 56px;
   padding: 12px;
   border: 0;
   border-radius: 10px;
@@ -694,8 +912,13 @@ button:disabled {
 
 .row .record {
   flex: 1;
+  min-height: var(--tap);
   font-size: 1rem;
   padding: 8px;
+}
+
+.row .primary {
+  flex: 1;
 }
 
 .settings {
@@ -704,7 +927,11 @@ button:disabled {
   padding-top: 10px;
 }
 
-.settings summary {
+/* Still a list item, so the disclosure triangle stays; the padding makes
+   the row 44px tall. */
+.settings summary,
+.full summary {
+  padding: 10px 0;
   cursor: pointer;
   color: var(--muted);
 }
@@ -726,18 +953,21 @@ button:disabled {
 .finding {
   display: flex;
   gap: 8px;
-  align-items: baseline;
+  align-items: center;
   width: 100%;
-  padding: 5px 6px;
+  min-height: var(--tap);
+  padding: 6px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: none;
   text-align: left;
 }
 
-.take:hover,
-.finding:hover {
-  background: var(--bg);
+@media (hover: hover) {
+  .take:hover,
+  .finding:hover {
+    background: var(--bg);
+  }
 }
 
 .take .chip {
@@ -746,6 +976,8 @@ button:disabled {
 
 .finding {
   flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
   gap: 0;
   border-left: 3px solid var(--line);
   border-radius: 0 6px 6px 0;
@@ -776,6 +1008,18 @@ button:disabled {
 .finding-stop,
 .finding-restart {
   border-left-color: var(--wrong);
+}
+
+/* The finding of a note or marker tapped on the score. */
+.finding.lit {
+  animation: lit 1.6s ease-out;
+}
+
+@keyframes lit {
+  0%,
+  40% {
+    background: var(--band);
+  }
 }
 
 .plain li {
@@ -977,6 +1221,7 @@ button:disabled {
   flex-direction: column;
   align-items: start;
   text-align: left;
+  min-height: 64px;
   padding: 8px 10px;
   border: 2px solid var(--line);
   border-radius: 8px;
@@ -1022,11 +1267,17 @@ button:disabled {
 }
 
 .kind {
+  min-width: 40px;
+  min-height: 40px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  padding: 3px 10px;
+  padding: 4px 14px;
   background: var(--bg);
-  font-size: 0.85rem;
+  font-size: 0.9rem;
+}
+
+.kind-hint {
+  margin: 6px 0 0;
 }
 
 .kind.chosen {
@@ -1043,7 +1294,8 @@ button:disabled {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 4px 0;
+  gap: 8px;
+  padding: 2px 0;
   border-bottom: 1px solid var(--line);
 }
 
@@ -1051,10 +1303,6 @@ button:disabled {
   margin-top: 16px;
 }
 
-.full summary {
-  cursor: pointer;
-  color: var(--muted);
-}
 
 .full pre {
   font-size: 0.72rem;
@@ -1079,14 +1327,26 @@ button:disabled {
 
 .keyboard-bar {
   display: flex;
-  gap: 16px;
-  font-size: 12px;
-  padding: 0 2px 4px;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  padding: 0 2px 6px;
+}
+
+.keyboard-bar .muted {
+  margin-left: 12px;
+}
+
+.keyboard-bar .octave {
+  width: var(--tap);
+  padding: 0;
+  font-size: 1.3rem;
+  line-height: 1;
 }
 
 .piano-keys {
   position: relative;
-  height: 96px;
+  height: 150px;
   touch-action: none;
 }
 
@@ -1098,7 +1358,7 @@ button:disabled {
   justify-content: flex-end;
   align-items: center;
   overflow: hidden;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.1;
   white-space: pre;
   text-align: center;

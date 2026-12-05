@@ -1,7 +1,8 @@
 // The score pane: Verovio engraves the whole piece with every bar numbered,
 // the segment's bars are shaded, the hand a one-hand segment leaves out is
 // greyed, the bar being played is marked during a take, and a take's
-// results are drawn on the notes. Clicking a note or a bar reports where, for labelling.
+// results are drawn on the notes. Tapping a note or a bar reports where, for
+// labelling; tapping a coloured note or a marker reports which, for the report.
 
 import createVerovioModule from "verovio/wasm";
 import { VerovioToolkit } from "verovio/esm";
@@ -50,6 +51,10 @@ export class ScoreView {
   private resizeTimer = 0;
   /** Called with the bar (and beat, for a note) the player clicked. */
   onSpot: ((spot: ScoreSpot) => void) | null = null;
+  /** Called, outside labelling, with a take's mark the player tapped. */
+  onMark: ((target: { noteId?: number; markerKey?: string }) => void) | null = null;
+  /** How far from a note a tap still hits it: wider for a finger. */
+  private reach = 14;
 
   constructor(private el: HTMLElement) {
     new ResizeObserver(() => {
@@ -58,12 +63,17 @@ export class ScoreView {
         if (this.view && Math.abs(this.el.clientWidth - this.width) >= 24) void this.render();
       }, 200);
     }).observe(el);
+    el.addEventListener("pointerdown", (e) => (this.reach = e.pointerType === "mouse" ? 14 : 32));
     el.addEventListener("click", (e) => this.click(e));
   }
 
   /** Whether clicks on the score place slips (changes the cursor). */
   set picking(on: boolean) {
     this.el.classList.toggle("picking", on);
+  }
+
+  get picking(): boolean {
+    return this.el.classList.contains("picking");
   }
 
   private status(text: string) {
@@ -312,8 +322,13 @@ export class ScoreView {
   }
 
   private click(e: MouseEvent) {
-    if (!this.onSpot || !this.view) return;
+    if (!this.view) return;
     const target = e.target as Element;
+    if (!this.picking) {
+      this.clickMark(target, e.clientX, e.clientY);
+      return;
+    }
+    if (!this.onSpot) return;
     // Blank paper between the staff lines belongs to the bar around it.
     const m =
       target.closest("g.measure") ??
@@ -324,7 +339,7 @@ export class ScoreView {
       null;
     // A click on a note, or close enough to one in the same bar.
     let note = target.closest("g.note");
-    if (!note && m) note = nearest(m.querySelectorAll("g.note"), e.clientX, e.clientY, 14);
+    if (!note && m) note = nearest(m.querySelectorAll("g.note"), e.clientX, e.clientY, this.reach);
     const noteId = note ? this.map?.toNote.get(note.id) : undefined;
     const n = noteId !== undefined ? this.notesById.get(noteId) : undefined;
     if (n) {
@@ -335,6 +350,24 @@ export class ScoreView {
     const index = this.measures().indexOf(m as SVGGElement);
     const info = this.view.score_bars[index];
     if (info) this.onSpot({ bar: info.label });
+  }
+
+  /** A tap on a coloured note or a marker, or near enough to one. */
+  private clickMark(target: Element, x: number, y: number) {
+    if (!this.onMark || (!this.marks.length && !this.markers.length)) return;
+    // A marker's line runs the bar's height, past the notes: near a
+    // coloured note, the note wins.
+    const hit =
+      target.closest(".marker, g.note.n-wrong, g.note.n-missed") ??
+      nearest(this.el.querySelectorAll("g.note.n-wrong, g.note.n-missed"), x, y, this.reach) ??
+      nearest(this.el.querySelectorAll(".marker"), x, y, this.reach);
+    if (!hit) return;
+    if (hit.classList.contains("marker")) {
+      this.onMark({ markerKey: (hit as SVGGElement).dataset.key });
+      return;
+    }
+    const noteId = this.map?.toNote.get(hit.id);
+    if (noteId !== undefined) this.onMark({ noteId });
   }
 }
 

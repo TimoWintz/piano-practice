@@ -50,9 +50,14 @@ builds it with Vite first whenever its sources changed. Without the feature
 the binary loads the window from the Vite dev server, so run `npm run dev`
 in `apps/desktop` alongside.
 
-On first start every piece in the repertoire is listed. **Preview** shows
-a piece's score and the segments adding it would define, each shaded on
-the score when picked; **Add this piece** defines them; pick one to see it on the score, with its bars
+The window is made for a touchscreen as much as for a mouse: large
+buttons, no typing except in the optional search box, and several fingers
+at once on the on-screen piano.
+
+On first start every piece in the repertoire is listed. Tapping a piece not
+added yet previews it: its score and the segments adding it would define,
+each shaded on the score when picked; **Add this piece** in the panel
+defines them; pick one to see it on the score, with its bars
 shaded and the first notes named. The open segment shows a small grid of
 its **hand and tempo variants**: both hands, right hand or left hand, at
 60 %, 80 % or 100 % of the target tempo. Each variant is practised and
@@ -64,25 +69,28 @@ and does not expect it (see *Hand and tempo variants* in
    to the piano, and records while you play. The bar you should be at, by
    the tempo, is marked on the score and named in the panel. The take ends
    by itself one beat after the segment's last bar, or sooner when you press
-   Stop (or Space) or stop playing for 4 s. *Cold attempt*, the tempo, the count-in, the MIDI ports,
-   the click sound and a metronome are set in the panel.
+   Stop (or Space) or stop playing for 4 s. *Cold attempt*, the tempo (− and +, held to
+   step on), the count-in, the MIDI ports, the click sound and a metronome
+   are set in the panel.
 2. **How did that go?** Before seeing anything, choose your grade, then add
-   the slips you noticed: pick what happened and click the note (or the bar)
+   the slips you noticed: pick what happened and tap the note (or the bar)
    on the score. In repeated bars, choose the pass first. This is the
    `--label` step of the command line, and `piano validate` uses it.
 3. **The report** colours wrong notes red and missed ones orange, marks
    extra notes, pauses, stops and restarts above the bar, and lists every
-   finding; click one to find it on the score. Earlier takes reopen from
-   the panel.
+   finding; tap one to find it on the score, or tap a coloured note or
+   marker to find its finding. Earlier takes reopen from the panel.
 
 **Without a piano**, tick *Computer keyboard instead of the piano* under
 *Piano and clicks*. A full piano appears along the bottom of the window,
-playable at any time with the mouse or the computer keyboard. The keys
+playable at any time by touch (several fingers at once, sliding from key
+to key), with the mouse or with the computer keyboard. The keys
 the computer keyboard reaches are tinted and carry their letter, by place
 on the keyboard whatever its layout: the bottom letter row is the white
 keys from C (Z/W, X, C…) with the row above as black keys, and the top
 letter row continues an octave higher with the number row as black keys.
-They start on the segment's lowest C; ←/→ move them by an octave. Notes
+They start on the segment's lowest C; ←/→, or the ‹ › buttons above the
+piano, move them by an octave. Notes
 sound in the window itself, without the delay of a MIDI software synth.
 During a take they are also recorded, and the count-in clicks sound too;
 choose an output under *Clicks to* to hear a take on a MIDI device (such
@@ -122,7 +130,7 @@ lists them. `list` filters by `--level 2` or `--level 2-3`, `--tag` (repeat
 it to need several), `--search` and `--added`/`--new`, and sorts by level,
 title, composer, tempo or length; `add --all` takes the same filters. In the
 desktop app the same search, level, tag and order controls sit above the
-pieces, and clicking a piece's tag shows the others that carry it.
+pieces, as rows of buttons; tap a tag to show the pieces that carry it.
 
 Each segment also gets its hand and tempo variants, numbered after all the
 segments; `piano segment list` shows them with their hands and tempo, and
