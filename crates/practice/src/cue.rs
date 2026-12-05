@@ -30,6 +30,14 @@ pub struct CueBar {
     pub start: Duration,
 }
 
+/// A moment of the segment where notes start, and the pitches struck then.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CueOnset {
+    /// After the segment's first beat, at the target tempo.
+    pub at: Duration,
+    pub pitches: Vec<u8>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Cue {
     /// `Segment 2: The Reaper's Song, Album for the Young op. 68 no. 18, bars 5–8, first time`
@@ -56,6 +64,9 @@ pub struct Cue {
     /// than the beat if the segment opens with a rest).
     #[serde(with = "secs")]
     pub first_onset: Duration,
+    /// The segment's onsets in order, for following the player.
+    #[serde(skip)]
+    pub onsets: Vec<CueOnset>,
 }
 
 mod secs {
@@ -181,7 +192,26 @@ pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
         bars,
         length,
         first_onset: expected.first().map_or(Duration::ZERO, |n| at(n.onset)),
+        onsets: onsets(&expected, at),
     }
+}
+
+/// The expected notes grouped by onset, in order.
+fn onsets(expected: &[score::ExpectedNote], at: impl Fn(Q) -> Duration) -> Vec<CueOnset> {
+    let mut out: Vec<(Q, CueOnset)> = Vec::new();
+    for n in expected {
+        match out.last_mut() {
+            Some((q, o)) if *q == n.onset => o.pitches.push(n.pitch),
+            _ => out.push((
+                n.onset,
+                CueOnset {
+                    at: at(n.onset),
+                    pitches: vec![n.pitch],
+                },
+            )),
+        }
+    }
+    out.into_iter().map(|(_, o)| o).collect()
 }
 
 #[cfg(test)]

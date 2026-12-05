@@ -66,10 +66,12 @@ and does not expect it (see *Hand and tempo variants* in
 [docs/DESIGN.md](docs/DESIGN.md)). Then:
 
 1. **Record** (or Space) counts in one bar, on screen and with clicks sent
-   to the piano, and records while you play. The bar you should be at, by
-   the tempo, is marked on the score and named in the panel. The take ends
-   by itself one beat after the segment's last bar, or sooner when you press
-   Stop (or Space) or stop playing for 4 s. *Cold attempt*, the tempo (− and +, held to
+   to the piano, and records while you play. The bar you are at is marked
+   on the score and named in the panel. It follows your playing at your own
+   speed, without stalling on a wrong note and waiting while you pause; with
+   the metronome on, it keeps to the tempo instead. The take ends by itself
+   one beat after the segment's last bar, at your speed, or sooner when you
+   press Stop (or Space) or stop playing for 4 s. *Cold attempt*, the tempo (− and +, held to
    step on), the count-in, the MIDI ports, the click sound and a metronome
    are set in the panel.
 2. **How did that go?** Before seeing anything, choose your grade, then add
