@@ -294,39 +294,39 @@ notation the levels 1–3 evaluator does not handle.
 ## Validating milestone 1
 
 Milestone 1 is done when grading from MIDI agrees with your own judgement.
-Two commands cover it:
+You only speak up when the evaluator is wrong:
 
-```bash
-piano record 1 --cold --label     # play, then answer two questions before the report
-piano validate                    # every check at once, run from the repository
-```
+1. Record takes in the desktop app. The report appears straight after each
+   take, and a report you leave alone counts as agreeing with the evaluator.
+2. When something in the report is wrong, correct it there. Each change is
+   saved at once.
+   - **Not the right grade?** Pick the grade you would give.
+   - **✗** beside a finding means it was not a mistake.
+   - **Missed a slip?** Choose what happened, then tap the note, or the bar,
+     on the score.
+3. Run `piano validate` from the repository.
 
-**`--label`** (on `record` or `grade`) asks, right after the take and before
-the report:
+Reviews go into the event log, and every fourth reviewed take is held out
+for the final check automatically. You can reopen an older take from the
+list and correct it the same way.
 
-```
-Your grade: [a]gain, [h]ard, [g]ood, [e]asy, or [s]kip labelling: h
-Slips you noticed, one per line; an empty line when done.
-  > 5 wrong
-  > 6:1 hes
-  >
-```
-
-A slip is the bar, an optional `:beat`, and what happened: `wrong`,
-`missed`, `extra`, `pitch` (any of those three, if you are not sure which),
-`hes`, `stop` or `restart`. Write `5.2` for bar 5 on its second pass. A bar
-alone is enough, and a beat matches within half a beat. Labels go into the
-event log, and every fourth labelled take is held out for the final check
-automatically.
+The CLI still has the older, blind flow. **`--label`** on `record` or
+`grade` asks for your grade and the slips you noticed before the report:
+`5 wrong`, `6:1 hes`, `5.2 missed` (bar 5 on its second pass). Those
+labels count too, unless the take also has a review.
 
 **`piano validate`** prints one summary:
 
 - the controlled corpus (`corpus/`, 19 synthetic cases)
 - the replay of every stored take, which must reproduce its stored
   evaluation exactly
-- agreement on the tuning takes: grades that match yours, the slips you
-  noted that were found, and findings you did not note per take, each
-  against its acceptance threshold
+- agreement on the tuning takes, each figure against its acceptance
+  threshold:
+  - grades that match yours;
+  - your slips that were found (the findings you kept, plus the ones you
+    added);
+  - false alarms per take (findings you marked as not a mistake, or that are
+    not among your slips)
 - every take where you and the evaluator differ, and what to do next
 
 Try other grading thresholds on the tuning takes with
@@ -336,8 +336,8 @@ held-out takes and gives the verdict for moving on to scheduling. Every run
 is recorded, and a later final check says it is no longer blind.
 
 The default acceptance thresholds: at least 8 tuning and 3 held-out takes,
-80% grade agreement, 85% of noted slips found, and at most 0.5 unnoted
-findings per take. Change them with `--acceptance a.json` (fields
+80% grade agreement, 85% of your slips found, and at most 0.5 false alarms
+per take. Change them with `--acceptance a.json` (fields
 `min_tuning_takes`, `min_held_out_takes`, `grade_agreement`, `event_recall`,
 `unnoted_findings_per_take`, `beat_tolerance`), but before the final check.
 

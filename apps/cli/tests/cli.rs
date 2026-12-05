@@ -331,7 +331,7 @@ fn labelled_takes_validate_and_the_final_check_opens_held_out_takes_once() {
         "{out}"
     );
     assert!(
-        out.contains("9 labelled, need 8; 3 held out, not opened"),
+        out.contains("9 judged, need 8; 3 held out, not opened"),
         "{out}"
     );
     assert!(out.contains("9 of 9 agree"), "{out}");
@@ -345,6 +345,75 @@ fn labelled_takes_validate_and_the_final_check_opens_held_out_takes_once() {
     assert!(!out.contains("no longer blind"), "{out}");
     let (_, out) = piano(&db, &["validate", "--final"]);
     assert!(out.contains("no longer blind"), "{out}");
+}
+
+/// Save a review of a take as the desktop app does: the findings shown, less
+/// those at `disputed`, plus `missed`.
+fn review(db: &Path, take_id: i64, rating: Option<&str>, disputed: &[usize], missed: &[&str]) {
+    let st = store::Store::open(db).unwrap();
+    let evals = st.evaluations(take_id).unwrap();
+    let latest = evals.last().unwrap();
+    let e = practice::pipeline::from_record(&latest.record).unwrap();
+    let missed: Vec<_> = missed
+        .iter()
+        .map(|m| practice::labels::parse_player_event(m).unwrap())
+        .collect();
+    let (events, not) = practice::labels::review_events(&e.findings, disputed, &missed).unwrap();
+    st.insert_review(&store::ReviewRow {
+        take_id,
+        evaluation_id: latest.id,
+        created_at: "now".into(),
+        rating: rating
+            .map(String::from)
+            .unwrap_or_else(|| latest.record.rating.clone().unwrap()),
+        events: serde_json::to_string(&events).unwrap(),
+        disputed: serde_json::to_string(&not).unwrap(),
+        missed: serde_json::to_string(&missed).unwrap(),
+        held_out: false,
+    })
+    .unwrap();
+}
+
+#[test]
+fn reviewed_takes_validate_with_their_corrections() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(
+        &db,
+        &[
+            "segment",
+            "add",
+            "corpus/scores/five_finger_c.musicxml",
+            "all",
+        ],
+    );
+    assert!(ok, "{out}");
+    for take in ["clean", "wrong_note", "hesitation", "slower"] {
+        let (ok, out) = piano(&db, &["grade", "1", &format!("corpus/takes/{take}.json")]);
+        assert!(ok, "{out}");
+    }
+    // Left alone: agrees.
+    review(&db, 1, None, &[], &[]);
+    // The wrong note was not a mistake.
+    review(&db, 2, None, &[], &[]);
+    review(&db, 2, None, &[0], &[]);
+    // A stop the evaluator did not find, and another grade.
+    review(&db, 3, Some("again"), &[], &["4 stop"]);
+    // Take 4 is not reviewed: it does not count.
+    let (ok, out) = piano(&db, &["validate", "--corpus", "does-not-exist"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("3 judged, need 8"), "{out}");
+    assert!(out.contains("2 of 3 agree"), "{out}");
+    assert!(out.contains("you said again, the evaluator hard"), "{out}");
+    assert!(
+        out.contains("found wrong note at bar 3 beat 2, which you marked as not a mistake"),
+        "{out}"
+    );
+    assert!(out.contains("your slip stop at bar 4, not found"), "{out}");
+    assert!(
+        out.contains("record more takes in the desktop app"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -383,12 +452,12 @@ fn disagreements_are_listed_and_block_the_verdict() {
     assert!(out.contains("Controlled corpus   skipped"), "{out}");
     assert!(out.contains("1 of 2 agree"), "{out}");
     assert!(
-        out.contains("you noted hesitation at bar 4, not found"),
+        out.contains("your slip hesitation at bar 4, not found"),
         "{out}"
     );
     assert!(out.contains("you said good, the evaluator hard"), "{out}");
     assert!(
-        out.contains("found wrong note at bar 3 beat 2, which you did not note"),
+        out.contains("found wrong note at bar 3 beat 2, which is not one of your slips"),
         "{out}"
     );
 }

@@ -289,7 +289,7 @@ export type SlipKind =
   | "stop"
   | "restart";
 
-/** A slip the player noticed (practice::labels::Annotated). */
+/** A slip on the score (practice::labels::Annotated). */
 export interface Slip {
   kind: SlipKind;
   bar: string;
@@ -297,9 +297,23 @@ export interface Slip {
   pass?: number;
 }
 
+/** A label from before reviews: a grade and slips, given blind. */
 export interface Label {
   rating: Rating;
   events: Slip[];
+  held_out: boolean;
+}
+
+/** The player's review of a take's report. Leaving the report alone is a
+ * review with nothing corrected. */
+export interface Review {
+  /** The player's grade: the evaluator's unless corrected. */
+  rating: Rating;
+  corrected: boolean;
+  /** Findings marked as not a mistake, as indices into the evaluation's. */
+  disputed: number[];
+  /** Slips the evaluator did not find. */
+  missed: Slip[];
   held_out: boolean;
 }
 
@@ -322,4 +336,5 @@ export interface TakeResult {
   evaluation: Evaluation;
   report: string;
   label: Label | null;
+  review: Review | null;
 }

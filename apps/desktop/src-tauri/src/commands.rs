@@ -2,13 +2,13 @@
 //!
 //! A take runs on its own thread: the count-in and capture events go to the
 //! window as `take:event`, then the take is evaluated and saved, and the
-//! window gets `take:saved` (or `take:error`). The window asks for the
-//! result only after the player has labelled the take, so the label is
-//! given blind.
+//! window gets `take:saved` (or `take:error`). The window shows the report
+//! straight away; leaving it alone counts as agreeing with the evaluator, and
+//! the player can correct the grade or the findings (`review_take`).
 
 use practice::capture::CaptureSettings;
 use practice::catalogue::{self, Entry};
-use practice::labels::{Annotated, KINDS};
+use practice::labels::{review_events, Annotated, KINDS};
 use practice::pipeline::{self, load_segment};
 use practice::repertoire;
 use practice::report::{self, ReportContext};
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
-use store::Store;
+use store::{ReviewRow, Store};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Sends the virtual piano's MIDI messages, with when each was played.
@@ -459,7 +459,7 @@ fn summary(st: &Store, t: &store::TakeRow) -> anyhow::Result<TakeSummary> {
         target_bpm: t.target_bpm,
         grade: latest.map(|e| e.record.rating.clone().unwrap_or_else(|| "ungraded".into())),
         cold_review: latest.is_some_and(|e| e.record.cold_review),
-        labelled: st.label(t.id)?.is_some(),
+        labelled: st.label(t.id)?.is_some() || st.review(t.id)?.is_some(),
     })
 }
 
@@ -489,7 +489,9 @@ pub struct TakeResult {
     evaluation: eval::Evaluation,
     /// The plain-text report, as `piano show` prints it.
     report: String,
+    /// A label from before reviews, given blind.
     label: Option<Label>,
+    review: Option<Review>,
 }
 
 #[tauri::command]
@@ -532,39 +534,102 @@ pub fn take_result(state: State<AppState>, take_id: i64) -> Res<TakeResult> {
         }),
         None => None,
     };
+    let review = match st.review(take_id).map_err(anyhow_err)? {
+        Some(row) => Some(review_of(
+            row,
+            latest.record.rating.as_deref(),
+            &e.findings,
+        )?),
+        None => None,
+    };
     Ok(TakeResult {
         take: summary(&st, &row).map_err(anyhow_err)?,
         headline,
         evaluation: e,
         report,
         label,
+        review,
     })
 }
 
-/// The player's own grade and slips, given before seeing the report.
-/// Returns whether the take is held out for the final check.
+const RATINGS: [&str; 4] = ["again", "hard", "good", "easy"];
+
+/// The player's review of a take's report: their grade, the findings they
+/// marked as not a mistake (indices into the evaluation's findings) and the
+/// slips the evaluator missed.
+#[derive(Serialize)]
+pub struct Review {
+    rating: String,
+    /// Whether the player changed anything: grade, findings or missed slips.
+    corrected: bool,
+    disputed: Vec<usize>,
+    missed: Vec<Annotated>,
+    held_out: bool,
+}
+
+/// The findings `disputed` points at, by matching each to one finding.
+fn disputed_indices(disputed: &[Annotated], findings: &[eval::Finding]) -> Vec<usize> {
+    let mut used = vec![false; findings.len()];
+    for a in disputed {
+        if let Some(i) = (0..findings.len()).find(|&i| !used[i] && a.matches(&findings[i], 0.0)) {
+            used[i] = true;
+        }
+    }
+    (0..findings.len()).filter(|&i| used[i]).collect()
+}
+
+fn review_of(row: ReviewRow, shown: Option<&str>, findings: &[eval::Finding]) -> Res<Review> {
+    let disputed: Vec<Annotated> = serde_json::from_str(&row.disputed).map_err(err)?;
+    let missed: Vec<Annotated> = serde_json::from_str(&row.missed).map_err(err)?;
+    let disputed = disputed_indices(&disputed, findings);
+    Ok(Review {
+        corrected: shown != Some(row.rating.as_str()) || !disputed.is_empty() || !missed.is_empty(),
+        rating: row.rating,
+        disputed,
+        missed,
+        held_out: row.held_out,
+    })
+}
+
+/// Save the player's review of a take's report, as a new snapshot. With no
+/// corrections (no rating, nothing disputed or missed) it records that the
+/// player saw the report and agrees with it.
 #[tauri::command]
-pub fn save_label(
+pub fn review_take(
     state: State<AppState>,
     take_id: i64,
-    rating: String,
-    events: Vec<Annotated>,
-) -> Res<bool> {
-    if !["again", "hard", "good", "easy"].contains(&rating.as_str()) {
-        return Err(format!("unknown grade {rating:?}"));
+    rating: Option<String>,
+    disputed: Vec<usize>,
+    missed: Vec<Annotated>,
+) -> Res<Review> {
+    if let Some(r) = rating.as_deref().filter(|r| !RATINGS.contains(r)) {
+        return Err(format!("unknown grade {r:?}"));
     }
-    if let Some(e) = events.iter().find(|e| !KINDS.contains(&e.kind.as_str())) {
+    if let Some(e) = missed.iter().find(|e| !KINDS.contains(&e.kind.as_str())) {
         return Err(format!("unknown slip {:?}", e.kind));
     }
     let st = state.store.lock().map_err(err)?;
-    if st.label(take_id).map_err(anyhow_err)?.is_some() {
-        return Err(format!("take {take_id} is already labelled"));
-    }
-    st.insert_label(
+    let evals = st.evaluations(take_id).map_err(anyhow_err)?;
+    let latest = evals
+        .last()
+        .ok_or_else(|| format!("take {take_id} has no evaluation"))?;
+    let Some(shown) = latest.record.rating.clone() else {
+        return Err(format!(
+            "take {take_id} is ungraded, so there is nothing to review"
+        ));
+    };
+    let e = pipeline::from_record(&latest.record).map_err(anyhow_err)?;
+    let (events, not) = review_events(&e.findings, &disputed, &missed).map_err(anyhow_err)?;
+    let row = ReviewRow {
         take_id,
-        &rating,
-        &serde_json::to_string(&events).map_err(err)?,
-        &pipeline::now(),
-    )
-    .map_err(anyhow_err)
+        evaluation_id: latest.id,
+        created_at: pipeline::now(),
+        rating: rating.unwrap_or_else(|| shown.clone()),
+        events: serde_json::to_string(&events).map_err(err)?,
+        disputed: serde_json::to_string(&not).map_err(err)?,
+        missed: serde_json::to_string(&missed).map_err(err)?,
+        held_out: false,
+    };
+    let held_out = st.insert_review(&row).map_err(anyhow_err)?;
+    review_of(ReviewRow { held_out, ..row }, Some(&shown), &e.findings)
 }

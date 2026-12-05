@@ -51,7 +51,7 @@ fn main() -> Result<()> {
             commands::virtual_midi,
             commands::takes,
             commands::take_result,
-            commands::save_label,
+            commands::review_take,
         ])
         .run(tauri::generate_context!())
         .context("running the window")?;

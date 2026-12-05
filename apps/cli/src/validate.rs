@@ -1,9 +1,12 @@
-//! Milestone 1 validation with as little typing as possible.
+//! Milestone 1 validation with as little work as possible.
 //!
-//! - `--label` on `record` and `grade` asks for the player's grade and the
-//!   slips they noticed right after the take, before the report is shown,
-//!   and keeps them in the event log. Every fourth labelled take is held out
+//! - In the desktop app, a take's report counts as agreeing with the
+//!   evaluator unless the player corrects it: another grade, a finding that
+//!   was not a mistake, or a slip the evaluator missed. Each change is kept
+//!   in the event log as a review. Every fourth reviewed take is held out
 //!   automatically.
+//! - `--label` on `record` and `grade` still asks for the player's grade and
+//!   slips before the report, blind; those labels count too.
 //! - `piano validate` runs every check at once: the controlled corpus, the
 //!   replay of every stored take, and agreement with the player on the
 //!   tuning takes. `piano validate --final` opens the held-out takes once
@@ -20,6 +23,48 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
 use store::{Store, ValidationRun};
+
+/// The player's view of a take: from a review of its report, or from a
+/// label given before it.
+struct Judgement {
+    take_id: i64,
+    rating: String,
+    events: Vec<Annotated>,
+    /// Findings the player marked as not a mistake (reviews only).
+    disputed: Vec<Annotated>,
+    held_out: bool,
+}
+
+/// Every judged take: the latest review of each, then the labels of takes
+/// that have no review.
+fn judgements(st: &Store) -> Result<Vec<Judgement>> {
+    let parse = |json: &str, take_id: i64| -> Result<Vec<Annotated>> {
+        serde_json::from_str(json).with_context(|| format!("judgement of take {take_id}"))
+    };
+    let mut out = Vec::new();
+    for r in st.reviews()? {
+        out.push(Judgement {
+            take_id: r.take_id,
+            events: parse(&r.events, r.take_id)?,
+            disputed: parse(&r.disputed, r.take_id)?,
+            rating: r.rating,
+            held_out: r.held_out,
+        });
+    }
+    for l in st.labels()? {
+        if out.iter().any(|j| j.take_id == l.take_id) {
+            continue;
+        }
+        out.push(Judgement {
+            take_id: l.take_id,
+            events: parse(&l.events, l.take_id)?,
+            disputed: Vec::new(),
+            rating: l.rating,
+            held_out: l.held_out,
+        });
+    }
+    Ok(out)
+}
 
 /// Ask the player for their own judgement of a take, before the report.
 pub fn ask_label(st: &Store, take_id: i64, e: &Evaluation) -> Result<()> {
@@ -90,9 +135,10 @@ pub struct Acceptance {
     pub min_held_out_takes: usize,
     /// Fraction of takes where the evaluator's grade equals the player's.
     pub grade_agreement: f64,
-    /// Fraction of the player's noted slips the evaluator also found.
+    /// Fraction of the player's slips the evaluator also found.
     pub event_recall: f64,
-    /// Evaluator findings the player did not note, per take.
+    /// Evaluator findings that are not the player's slips (false alarms),
+    /// per take.
     pub unnoted_findings_per_take: f64,
     /// How far off a noted beat may be and still match.
     pub beat_tolerance: f64,
@@ -165,9 +211,15 @@ impl Agreement {
     }
 }
 
-fn agreement(st: &Store, held_out: bool, th: &Thresholds, acc: &Acceptance) -> Result<Agreement> {
+fn agreement(
+    st: &Store,
+    judged: &[Judgement],
+    held_out: bool,
+    th: &Thresholds,
+    acc: &Acceptance,
+) -> Result<Agreement> {
     let mut a = Agreement::default();
-    for label in st.labels()?.into_iter().filter(|l| l.held_out == held_out) {
+    for label in judged.iter().filter(|l| l.held_out == held_out) {
         a.takes += 1;
         let (row, raw) = st.take(label.take_id)?;
         let l = load_segment(st, row.segment_id)?;
@@ -177,8 +229,7 @@ fn agreement(st: &Store, held_out: bool, th: &Thresholds, acc: &Acceptance) -> R
             a.ungraded += 1;
             continue;
         }
-        let events: Vec<Annotated> = serde_json::from_str(&label.events)
-            .with_context(|| format!("label of take {}", label.take_id))?;
+        let events = &label.events;
         let mut lines = Vec::new();
         if got == label.rating {
             a.grade_agree += 1;
@@ -188,11 +239,11 @@ fn agreement(st: &Store, held_out: bool, th: &Thresholds, acc: &Acceptance) -> R
                 .or_default() += 1;
             lines.push(format!("you said {}, the evaluator {got}", label.rating));
         }
-        let (missing, unnoted) = match_events(&events, &e.findings, acc.beat_tolerance);
+        let (missing, unnoted) = match_events(events, &e.findings, acc.beat_tolerance);
         a.noted += events.len();
         a.found += events.len() - missing.len();
         a.unnoted += unnoted.len();
-        for ev in &events {
+        for ev in events {
             let k = a.by_kind.entry(ev.kind.clone()).or_default();
             k.0 += 1;
             if !missing.iter().any(|m| std::ptr::eq(*m, ev)) {
@@ -200,13 +251,24 @@ fn agreement(st: &Store, held_out: bool, th: &Thresholds, acc: &Acceptance) -> R
             }
         }
         for m in &missing {
-            lines.push(format!("you noted {}, not found", m.describe()));
+            lines.push(format!("your slip {}, not found", m.describe()));
         }
         for f in &unnoted {
-            lines.push(format!(
-                "found {}, which you did not note",
-                describe_finding(f)
-            ));
+            let disputed = label
+                .disputed
+                .iter()
+                .any(|d| d.matches(f, acc.beat_tolerance));
+            lines.push(if disputed {
+                format!(
+                    "found {}, which you marked as not a mistake",
+                    describe_finding(f)
+                )
+            } else {
+                format!(
+                    "found {}, which is not one of your slips",
+                    describe_finding(f)
+                )
+            });
         }
         if !lines.is_empty() {
             let mut d = format!(
@@ -254,7 +316,7 @@ fn print_agreement(a: &Agreement, acc: &Acceptance) {
     match a.recall() {
         Some(r) => {
             println!(
-                "    slips you noted    {} of {} found ({}, need {})  {}",
+                "    your slips         {} of {} found ({}, need {})  {}",
                 a.found,
                 a.noted,
                 pct(r),
@@ -271,11 +333,11 @@ fn print_agreement(a: &Agreement, acc: &Acceptance) {
                 .collect();
             println!("                       {}", kinds.join(", "));
         }
-        None => println!("    slips you noted    none yet"),
+        None => println!("    your slips         none yet"),
     }
     if let Some(r) = a.unnoted_rate() {
         println!(
-            "    findings you did not note  {:.2} per take (at most {})  {}",
+            "    false alarms       {:.2} per take (at most {})  {}",
             r,
             acc.unnoted_findings_per_take,
             mark(r <= acc.unnoted_findings_per_take)
@@ -301,12 +363,12 @@ pub fn run(st: &Store, args: &ValidateArgs) -> Result<bool> {
         )
         .with_context(|| format!("parsing acceptance thresholds {}", p.display()))?,
     };
-    let labels = st.labels()?;
-    let held_count = labels.iter().filter(|l| l.held_out).count();
-    let tuning_count = labels.len() - held_count;
+    let judged = judgements(st)?;
+    let held_count = judged.iter().filter(|l| l.held_out).count();
+    let tuning_count = judged.len() - held_count;
     if args.final_check && held_count < acc.min_held_out_takes {
         bail!(
-            "the final check needs at least {} held-out takes and there are {held_count}; keep labelling takes with `--label` (every fourth one is held out)",
+            "the final check needs at least {} held-out takes and there are {held_count}; keep recording takes in the desktop app (every fourth one is held out)",
             acc.min_held_out_takes
         );
     }
@@ -362,9 +424,9 @@ pub fn run(st: &Store, args: &ValidateArgs) -> Result<bool> {
     }
 
     // 3. Agreement with the player.
-    let tuning = agreement(st, false, &th, &acc)?;
+    let tuning = agreement(st, &judged, false, &th, &acc)?;
     println!(
-        "\nPlayer agreement, tuning takes ({tuning_count} labelled, need {}; {held_count} held out{})",
+        "\nPlayer agreement, tuning takes ({tuning_count} judged, need {}; {held_count} held out{})",
         acc.min_tuning_takes,
         if args.final_check { "" } else { ", not opened" }
     );
@@ -380,7 +442,7 @@ pub fn run(st: &Store, args: &ValidateArgs) -> Result<bool> {
                 previous.len()
             );
         }
-        let h = agreement(st, true, &th, &acc)?;
+        let h = agreement(st, &judged, true, &th, &acc)?;
         println!("\nPlayer agreement, held-out takes ({held_count})");
         print_agreement(&h, &acc);
         held = Some(h);
@@ -407,7 +469,7 @@ pub fn run(st: &Store, args: &ValidateArgs) -> Result<bool> {
                 if passed {
                     "milestone 1 passes; grading is reliable enough to schedule on."
                 } else {
-                    "not yet. Improve the evaluator or the thresholds on the tuning takes, label new takes, and run the final check again once there are new held-out takes."
+                    "not yet. Improve the evaluator or the thresholds on the tuning takes, record new takes, and run the final check again once there are new held-out takes."
                 }
             );
             passed
@@ -418,11 +480,11 @@ pub fn run(st: &Store, args: &ValidateArgs) -> Result<bool> {
                 if !all_ok {
                     "fix the failing checks above."
                 } else if tuning_count < acc.min_tuning_takes {
-                    "label more takes: `piano record SEGMENT --cold --label`."
+                    "record more takes in the desktop app, and correct any report that is wrong."
                 } else if !tuning.meets(&acc) {
                     "tune the evaluator or try other thresholds with `--thresholds`, on the tuning takes only."
                 } else if held_count < acc.min_held_out_takes {
-                    "the tuning takes pass; keep labelling until there are enough held-out takes."
+                    "the tuning takes pass; keep recording until there are enough held-out takes."
                 } else {
                     "the tuning takes pass; run `piano validate --final` once."
                 }

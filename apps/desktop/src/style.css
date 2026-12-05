@@ -1281,6 +1281,42 @@ button:disabled {
   border-left-color: var(--wrong);
 }
 
+/* A finding with its "not a mistake" toggle beside it. */
+.findings li {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.findings li .finding {
+  flex: 1;
+  min-width: 0;
+}
+
+.ghost.dispute {
+  flex: none;
+  width: var(--tap);
+  padding: 0;
+  margin-bottom: 4px;
+  color: var(--muted);
+}
+
+.ghost.dispute[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+/* Marked by the player as not a mistake. */
+.findings li.disputed .finding {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
+.review-status {
+  margin: 6px 0;
+}
+
 /* The finding of a note or marker tapped on the score. */
 .finding.lit {
   animation: lit 1.6s ease-out;
