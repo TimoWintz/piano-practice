@@ -107,7 +107,7 @@ type Phase =
       kind: "recording";
       count: { n: number; i: number; of: number } | null;
       playing: boolean;
-      /** The bar the segment is at, by the target tempo: an index into cue.bars. */
+      /** The bar the player is at (by the target tempo with the metronome): an index into cue.bars. */
       bar: number | null;
       notes: number;
       since: number;

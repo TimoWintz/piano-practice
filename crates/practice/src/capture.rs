@@ -3,12 +3,14 @@
 //! Once the input port is open, a count-in (one bar by default) runs at the
 //! target tempo, with clicks sent to the piano over MIDI. A metronome keeps
 //! clicking during the take; that is guidance, so such a take is not a cold
-//! review. From the segment's first beat the take follows the score bar by
-//! bar at the target tempo, and ends one beat after the last bar. What
+//! review. From the segment's first beat the take follows the player bar by
+//! bar, at their own speed (see [`crate::follower`]), and ends one beat
+//! after the last bar; with the metronome it keeps to the target tempo. What
 //! happens is reported to a sink, which the CLI prints and the desktop app
 //! turns into events for the window.
 
 use crate::cue::Cue;
+use crate::follower::Follower;
 use midi_io::{RawTake, TimedMessage};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,8 +50,8 @@ pub struct CaptureSettings {
     /// Stop after this many seconds without input, once playing started
     /// (0 to wait for the stop flag).
     pub silence: f64,
-    /// End the take one beat after the segment's last bar, at the target
-    /// tempo.
+    /// End the take one beat after the segment's last bar, at the player's
+    /// speed (at the target tempo with the metronome).
     pub stop_at_end: bool,
     /// Keep clicking while the player plays.
     pub metronome: bool,
@@ -103,9 +105,10 @@ pub enum CaptureEvent {
     Tick {
         n: u32,
     },
-    /// The segment's `index`-th bar (0-based, in playing order) starts, at
-    /// the target tempo: written measure `measure`, visit `pass`. Timed from
-    /// the beat after the count-in, or without one from the first note.
+    /// The player reached the segment's `index`-th bar (0-based, in playing
+    /// order): written measure `measure`, visit `pass`. Followed from the
+    /// beat after the count-in, or without one from the first note; with
+    /// the metronome, timed at the target tempo instead.
     Bar {
         index: u32,
         measure: usize,
@@ -263,44 +266,62 @@ fn count_in(
     log
 }
 
-/// Follow the segment bar by bar from its first beat: `play_at`, or
-/// without a count-in the first note played (less the rest before it, if
-/// the segment opens with one). With `stop_at_end`, set `stop` one beat
-/// after the last bar.
+/// Follow the segment bar by bar from its first beat, `play_at` (without
+/// a count-in, the follower starts from the first note). With the
+/// metronome the bars keep to the target tempo; otherwise to the player,
+/// as `follower` hears them. With `stop_at_end`, set `stop` one beat after
+/// the last bar.
 fn follow(
     cue: &Cue,
     args: &CaptureSettings,
     play_at: Option<Instant>,
-    first_note: &Mutex<Option<Instant>>,
+    follower: &Mutex<Follower>,
     stop: &AtomicBool,
     done: &AtomicBool,
     sink: &Sink,
 ) {
-    let start = match play_at {
-        Some(t) => t,
-        None => loop {
-            if stop.load(Ordering::SeqCst) || done.load(Ordering::SeqCst) {
-                return;
-            }
-            if let Some(t) = *first_note.lock().unwrap() {
-                break t.checked_sub(cue.first_onset).unwrap_or(t);
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        },
-    };
-    for (index, b) in cue.bars.iter().enumerate() {
-        if !wait_until(start + b.start, stop, done) {
-            return;
-        }
+    let bar = |index: usize| {
+        let b = &cue.bars[index];
         sink(CaptureEvent::Bar {
             index: index as u32,
             measure: b.measure,
             pass: b.pass,
         });
+    };
+    if let (true, Some(start)) = (args.metronome, play_at) {
+        for (index, b) in cue.bars.iter().enumerate() {
+            if !wait_until(start + b.start, stop, done) {
+                return;
+            }
+            bar(index);
+        }
+        if args.stop_at_end && wait_until(start + cue.length + cue.beat, stop, done) {
+            sink(CaptureEvent::End);
+            stop.store(true, Ordering::SeqCst);
+        }
+        return;
     }
-    if args.stop_at_end && wait_until(start + cue.length + cue.beat, stop, done) {
-        sink(CaptureEvent::End);
-        stop.store(true, Ordering::SeqCst);
+    let mut shown: Option<usize> = None;
+    loop {
+        if stop.load(Ordering::SeqCst) || done.load(Ordering::SeqCst) {
+            return;
+        }
+        let now = Instant::now();
+        let (at, ended) = {
+            let f = follower.lock().unwrap();
+            (f.bar(now), f.ended(now))
+        };
+        // The bar only moves on: say the latest one reached.
+        if let Some(b) = at.filter(|&b| shown.is_none_or(|s| b > s)) {
+            bar(b);
+            shown = Some(b);
+        }
+        if args.stop_at_end && ended {
+            sink(CaptureEvent::End);
+            stop.store(true, Ordering::SeqCst);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -312,7 +333,7 @@ fn guide(
     args: &CaptureSettings,
     start: Instant,
     out: &Mutex<Option<Out>>,
-    first_note: &Mutex<Option<Instant>>,
+    follower: &Mutex<Follower>,
     stop: &AtomicBool,
     done: &AtomicBool,
     sink: &Sink,
@@ -320,8 +341,11 @@ fn guide(
     let t0 = Instant::now() + Duration::from_millis(400);
     let play_at =
         (cue.count_in_clicks > 0 || args.metronome).then(|| t0 + cue.beat * cue.count_in_clicks);
+    if let Some(t) = play_at {
+        follower.lock().unwrap().start_at(t);
+    }
     std::thread::scope(|s| {
-        s.spawn(|| follow(cue, args, play_at, first_note, stop, done, sink));
+        s.spawn(|| follow(cue, args, play_at, follower, stop, done, sink));
         count_in(cue, args, t0, start, out, stop, done, sink)
     })
 }
@@ -333,6 +357,7 @@ pub use live::record;
 mod live {
     use super::{guide, is_note_on, open_told, CaptureEvent, CaptureSettings, Sink};
     use crate::cue::Cue;
+    use crate::follower::Follower;
     use anyhow::Result;
     use midi_io::live::CaptureOptions;
     use midi_io::RawTake;
@@ -350,13 +375,13 @@ mod live {
         sink: Sink,
     ) -> Result<RawTake> {
         let done = Arc::new(AtomicBool::new(false));
-        let first_note = Arc::new(Mutex::new(None));
+        let follower = Arc::new(Mutex::new(Follower::new(cue)));
         // The count-in starts once the input is open, so an early start is
         // still recorded. Clicks are logged on the take's clock.
         let (tx, rx) = mpsc::channel::<(Instant, String)>();
         let clicker = {
             let (stop, done, sink) = (stop.clone(), done.clone(), sink.clone());
-            let first_note = first_note.clone();
+            let follower = follower.clone();
             let (cue, args) = (cue.clone(), args.clone());
             std::thread::spawn(move || -> Vec<(u64, u8, u8)> {
                 let Ok((start, input_name)) = rx.recv() else {
@@ -382,7 +407,7 @@ mod live {
                     &args,
                     start,
                     &Mutex::new(out),
-                    &first_note,
+                    &follower,
                     &stop,
                     &done,
                     &sink,
@@ -395,7 +420,7 @@ mod live {
             let (sink, played) = (sink.clone(), played.clone());
             Arc::new(move |bytes: &[u8]| {
                 if is_note_on(bytes) {
-                    first_note.lock().unwrap().get_or_insert_with(Instant::now);
+                    follower.lock().unwrap().note_on(Instant::now(), bytes[1]);
                     let count = played.fetch_add(1, Ordering::SeqCst) + 1;
                     sink(CaptureEvent::Note { count });
                 }
@@ -461,14 +486,12 @@ pub fn record_virtual(
     };
     let out = Arc::new(Mutex::new(out));
     let done = Arc::new(AtomicBool::new(false));
-    let first_note = Arc::new(Mutex::new(None));
+    let follower = Arc::new(Mutex::new(Follower::new(cue)));
     let clicker = {
         let (cue, args) = (cue.clone(), args.clone());
         let (out, stop, done, sink) = (out.clone(), stop.clone(), done.clone(), sink.clone());
-        let first_note = first_note.clone();
-        std::thread::spawn(move || {
-            guide(&cue, &args, start, &out, &first_note, &stop, &done, &sink)
-        })
+        let follower = follower.clone();
+        std::thread::spawn(move || guide(&cue, &args, start, &out, &follower, &stop, &done, &sink))
     };
 
     let mut messages = Vec::new();
@@ -491,7 +514,7 @@ pub fn record_virtual(
                     o(&bytes);
                 }
                 if is_note_on(&bytes) {
-                    first_note.lock().unwrap().get_or_insert(at);
+                    follower.lock().unwrap().note_on(at, bytes[1]);
                     played += 1;
                     sink(CaptureEvent::Note { count: played });
                 }
@@ -642,8 +665,14 @@ mod tests {
             .unwrap()
             .iter()
             .any(|e| matches!(e, CaptureEvent::Bar { .. })));
+        // Play the segment through, at the set tempo.
         let played = Instant::now();
-        tx.send((played, vec![0x90, 60, 80])).unwrap();
+        for o in &cue.onsets {
+            std::thread::sleep((played + o.at).saturating_duration_since(Instant::now()));
+            for &p in &o.pitches {
+                tx.send((played + o.at, vec![0x90, p, 80])).unwrap();
+            }
+        }
         // Nobody presses Stop and the silence timeout is longer: the end of
         // the segment ends the take.
         let raw = t.join().unwrap().unwrap();
@@ -654,7 +683,10 @@ mod tests {
             "{took:?} for a segment of {:?}",
             cue.length
         );
-        assert_eq!(raw.notes_and_pedal().0.len(), 1);
+        assert_eq!(
+            raw.notes_and_pedal().0.len(),
+            cue.onsets.iter().map(|o| o.pitches.len()).sum::<usize>()
+        );
         let events = events.lock().unwrap();
         let bars: Vec<_> = events
             .iter()

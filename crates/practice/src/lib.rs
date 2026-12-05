@@ -5,6 +5,7 @@
 pub mod capture;
 pub mod catalogue;
 pub mod cue;
+pub mod follower;
 pub mod labels;
 pub mod pipeline;
 pub mod repertoire;
