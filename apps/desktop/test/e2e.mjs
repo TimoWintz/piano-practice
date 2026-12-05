@@ -33,17 +33,49 @@ const logSounds = () => {
     return start.apply(this, args);
   };
 };
+// Open a piece from the pieces screen, and one of its segments from the tabs.
+const openSegment = async (p, piece, bars, click = (l) => l.click()) => {
+  if (await p.locator("#topbar .back").isVisible()) await click(p.getByRole("button", { name: "‹ Pieces" }));
+  await click(p.getByRole("button", { name: new RegExp(`^Open ${piece}`) }));
+  await p.waitForSelector("#topbar h2");
+  if (bars) {
+    const tab = p.locator("#topbar .tab", { hasText: bars });
+    if ((await tab.getAttribute("aria-pressed")) !== "true") await click(tab);
+    await p.waitForFunction((b) => document.querySelector("#topbar .seg-line")?.textContent.startsWith(b), bars);
+  }
+  await p.waitForSelector("#score g.measure");
+};
 await page.addInitScript(logSounds);
 await page.goto(url);
-await page.getByRole("button", { name: /Bars 5–8/ }).click();
-await page.waitForSelector("#score g.measure");
+check(!(await page.locator("#score").isVisible()), "the window opens on the pieces, without a score");
+await openSegment(page, "The Reaper", "Bars 5–8");
 check((await page.locator("#score .band").count()) === 4, "bars 5–8 are shaded");
 check(await page.getByText("RH D4 B4 · LH G3").isVisible(), "the cue names the first notes");
+check(!(await page.locator("#library").isVisible()), "a piece's practice hides the pieces");
 await shot("1-ready");
 
+// Stop at once, while the score is still being engraved large: no take.
+const takesAsked = await page.evaluate(() => {
+  const before = window.lastTake;
+  document.querySelector("#panel .record").click();
+  document.querySelector("#panel .stop").click();
+  return before;
+});
+await page.waitForTimeout(1500);
+check(
+  (await page.locator("#panel .record").isVisible()) && !(await page.locator(".count .beat").count()) && (await page.evaluate(() => window.lastTake)) === takesAsked,
+  "Stop before the take starts goes back without recording",
+);
+
 // Record: count-in, then the take ends by itself.
+const scoreWidth = await page.locator("#score").evaluate((e) => e.clientWidth);
+const staffHeight = () => page.locator("#score g.measure").nth(4).evaluate((m) => m.querySelector("g.staff").getBoundingClientRect().height);
+const normalStaff = await staffHeight();
 await page.keyboard.press("Space");
 await page.waitForSelector(".count .beat.now");
+check(!(await page.locator("#topbar").isVisible()), "during a take the top bar is hidden");
+check((await page.locator("#score").evaluate((e) => e.clientWidth)) > scoreWidth + 300, "and the score takes the window's width");
+check((await staffHeight()) > normalStaff * 1.4, "engraved larger");
 await shot("2-count-in");
 // The bar being played is marked on the score and named in the panel.
 const nowBar = () => page.locator("#score .now-bar").evaluate((r) => r.closest("g.measure").getAttribute("data-n"));
@@ -55,10 +87,14 @@ check((await nowBar()) === "6" && (await page.locator("#score .now-bar").count()
 // Nobody presses Stop: the take ends after bar 8.
 await page.waitForSelector("text=How did that go?", { timeout: 15000 });
 check(!(await page.locator("#score .now-bar").count()), "the mark is gone once the take ends");
+check(await page.locator("#topbar").isVisible(), "and the top bar is back");
+check(!(await page.getByRole("radio", { name: "Wrong note", exact: true }).count()), "the slips come once a grade is chosen");
+check(!(await page.locator("#score.picking").count()), "and the score takes none before");
 check(!(await page.locator("#score g.note.n-wrong").count()), "no results are shown before the label");
 
 // Label: Hard, a wrong note clicked on bar 6, a hesitation on bar 8.
 await page.getByRole("radio", { name: /Hard/ }).click();
+check((await page.locator("#score.picking").count()) === 1, "with a grade, the score takes slips");
 await page.getByRole("radio", { name: "Wrong note", exact: true }).click();
 const bar6 = page.locator("#score g.measure").nth(5);
 const head = await bar6.locator("g.staff").first().locator("g.note").first().boundingBox();
@@ -93,9 +129,12 @@ await page.locator(".finding-hesitation").click();
 await shot("4-report");
 
 // A repeat: the error on the second pass is coloured and says which pass.
-await page.getByRole("button", { name: "Whole piece" }).last().click();
+await openSegment(page, "Repeat study");
 await page.waitForSelector("#score .band");
+check(!(await page.getByLabel("Cold attempt").isVisible()), "the take's options are folded away");
+await page.getByText("Take options").click();
 await page.getByLabel("Cold attempt").uncheck();
+check((await page.locator("#options-summary").textContent()).includes("practice"), "the folded options say what they are");
 // The tempo has no field to type in: − and + step it, and it can go back.
 const tempo = page.getByRole("group", { name: "Tempo" });
 const target = Number(await tempo.locator("strong").textContent());
@@ -104,6 +143,7 @@ await tempo.getByRole("button", { name: "Faster" }).click();
 await tempo.getByRole("button", { name: "Faster" }).click();
 await tempo.getByRole("button", { name: "Slower" }).click();
 check(Number(await tempo.locator("strong").textContent()) === target + 2, `the tempo steps by 2 (${target} → ${target + 2})`);
+check((await page.locator("#options-summary").textContent()).startsWith(`${target + 2} bpm (target ${target})`), "and the summary follows it");
 await page.getByRole("button", { name: `Back to ${target}` }).click();
 check(Number(await tempo.locator("strong").textContent()) === target, "and goes back to the target");
 await tempo.getByRole("button", { name: "Faster" }).click({ delay: 1000 });
@@ -132,12 +172,15 @@ await shot("5-repeat");
 // whose notes are recorded only during a take.
 const lastSound = () => page.evaluate(() => window.sounds[window.sounds.length - 1]?.[1]);
 const hz = (p) => 440 * 2 ** ((p - 69) / 12);
-await page.getByRole("button", { name: /Bars 5–8/ }).click();
-await page.getByText("Piano and clicks").click();
+await openSegment(page, "The Reaper", "Bars 5–8");
+check(!(await page.getByRole("radiogroup", { name: "MIDI input" }).count()), "the piano's settings are out of the way");
+await page.getByRole("button", { name: "Settings" }).click();
 check(!(await page.locator("#keyboard").isVisible()), "no piano at the bottom before keyboard mode");
-check(await page.getByRole("radiogroup", { name: "MIDI input" }).getByRole("radio", { name: "Digital Piano MIDI 1" }).isVisible(), "the MIDI ports are buttons");
+check(await page.getByRole("radiogroup", { name: "MIDI input" }).getByRole("radio", { name: "Digital Piano MIDI 1" }).isVisible(), "the MIDI ports are buttons in Settings");
 await page.getByLabel("Computer keyboard instead of the piano").check();
 check(await page.locator("#keyboard").isVisible(), "keyboard mode shows a piano at the bottom");
+await page.keyboard.press("Escape");
+check(!(await page.locator("#settings").isVisible()), "Escape closes Settings");
 check((await page.locator("#keyboard .pkey").count()) === 88, "it has 88 keys");
 check((await page.locator("#keyboard .pkey.reach").count()) === 29, "29 of them are on the computer keyboard");
 const range = await page.locator("#keyboard-range").textContent();
@@ -182,24 +225,37 @@ await page.keyboard.down("z");
 await page.keyboard.up("z");
 check((await page.evaluate(() => window.playedKeys.length)) === 2, "after the take keys are heard but not recorded");
 
-// Hand and tempo variants: the open segment shows a grid; the right hand at
-// 60% greys the left hand's notes and names itself in the heading.
-const grid = page.getByRole("group", { name: "Hands and tempo for bars 5–8" });
-check((await grid.getByRole("button").count()) === 9, "bars 5–8 come in nine hand and tempo variants");
+// Hand and tempo variants: two rows of buttons; the right hand at 60%
+// greys the left hand's notes and names itself in the heading.
+const handsRow = page.getByRole("radiogroup", { name: "Hands" });
+const speedRow = page.getByRole("radiogroup", { name: "Speed" });
+check((await handsRow.getByRole("radio").count()) === 3 && (await speedRow.getByRole("radio").count()) === 3, "bars 5–8 come in three hands by three speeds");
 check((await page.locator("#score g.other-hand").count()) === 0, "both hands: no notes are greyed");
-await grid.getByRole("button", { name: /^Right hand at 60%/ }).click();
+await handsRow.getByRole("radio", { name: "Right hand" }).click();
+await page.waitForFunction(() => document.querySelector(".seg-line")?.textContent.includes("Right hand"));
+await speedRow.getByRole("radio", { name: "60%" }).click();
+await page.waitForFunction(() => document.querySelector(".seg-line")?.textContent.includes("60%"));
 await page.waitForSelector("#score g.note.other-hand");
 const heading = await page.locator(".seg-line").textContent();
-check(heading.includes("Right hand · 60% tempo · 6/8 · target 60 quarter notes"), `the heading names the variant (${heading})`);
+check(heading.includes("Right hand · 60% tempo · 6/8 · target 60 bpm"), `the heading names the variant (${heading})`);
 check(await page.getByText("RH D4 B4", { exact: true }).isVisible(), "the cue names the right hand's first notes only");
 const staves = await page.locator("#score g.measure").nth(5).evaluate((m) =>
   [...m.querySelectorAll("g.staff")].map((s) => [s.querySelectorAll("g.note").length, s.querySelectorAll("g.note.other-hand").length]),
 );
 check(staves[0][1] === 0 && staves[1][0] > 0 && staves[1][1] === staves[1][0], `the left hand's notes are greyed, the right's are not (${JSON.stringify(staves)})`);
-check((await grid.getByRole("button", { name: /^Right hand at 60%/ }).getAttribute("aria-current")) === "true", "the grid marks the open variant");
+check(
+  (await handsRow.getByRole("radio", { name: "Right hand" }).getAttribute("aria-checked")) === "true" &&
+    (await speedRow.getByRole("radio", { name: "60%" }).getAttribute("aria-checked")) === "true",
+  "the rows mark the open variant",
+);
+await page.locator("#topbar .tab", { hasText: "Bars 1–4" }).click();
+await page.waitForFunction(() => document.querySelector(".seg-line")?.textContent.startsWith("Bars 1–4"));
+check((await page.locator(".seg-line").textContent()).includes("Right hand · 60% tempo"), "another segment's tab keeps the hands and speed");
 await shot("7-variant");
 
 // Finding a piece: search, a tag, a level; the choice survives a reload.
+await page.getByRole("button", { name: "‹ Pieces" }).click();
+check(await page.getByRole("button", { name: /^Back to The Reaper/ }).isVisible(), "the pieces offer the way back to the open one");
 const titles = () => page.locator("#library-list .piece-title").allTextContents();
 const search = page.getByRole("searchbox", { name: "Search pieces" });
 await search.fill("BARTOK");
@@ -208,42 +264,46 @@ check((await page.locator("#library-count").textContent()).startsWith("1 of"), "
 await page.getByRole("button", { name: "Clear the search" }).click();
 check((await search.inputValue()) === "" && (await titles()).length > 3, "a button clears the search");
 check(!(await page.getByRole("button", { name: "Clear the search" }).isVisible()), "and hides with nothing to clear");
+check(!(await page.locator("#library-tags").isVisible()), "the filters are folded away");
+await page.getByRole("button", { name: "Filters" }).click();
 await page.locator("#library-tags .tag-toggle", { hasText: "chords" }).click();
 await page.getByRole("button", { name: "Level 2", exact: true }).click();
 check((await titles()).join() === "Melody, Album for the Young op. 68 no. 1", "a tag and a level narrow the list");
+check((await page.locator("#library-filters-count").textContent()) === "2", "the Filters button counts them");
 await shot("8-filter");
 await page.reload();
 await page.waitForSelector("#library-list .piece");
-check((await titles()).length === 1 && (await page.getByRole("button", { name: "Level 2", exact: true }).getAttribute("aria-pressed")) === "true", "the filter is kept");
+check((await titles()).length === 1 && (await page.locator('.level-toggle[data-level="2"]').getAttribute("aria-pressed")) === "true", "the filter is kept");
 await page.getByRole("button", { name: "Show all" }).click();
 check((await titles()).length > 3, "Show all clears it");
+await page.getByRole("button", { name: "Filters" }).click();
 await page.getByRole("radiogroup", { name: "Order" }).getByRole("radio", { name: "Title" }).click();
 check((await titles())[0].startsWith("Melody"), "the pieces sort by title");
 
 // Previewing a piece before adding it: its score, its segments, then add.
-const bartok = page.locator("#library-list .piece", { hasText: "Süssünk" });
-await bartok.getByRole("button", { name: /^Preview Süssünk/ }).click();
+await page.getByRole("button", { name: /^Preview Süssünk/ }).click();
 await page.waitForFunction(() => document.querySelectorAll("#score g.measure").length === 24);
-check((await page.locator("#heading h2").textContent()).startsWith("Süssünk"), "the preview shows the piece's score");
-check((await page.locator("#heading").textContent()).includes("Preview · Béla Bartók · level 2 · 2/4"), "the heading says it is a preview");
+check((await page.locator("#topbar h2").textContent()).startsWith("Süssünk"), "the preview shows the piece's score");
+check((await page.locator("#topbar").textContent()).includes("Preview · Béla Bartók · level 2 · 2/4"), "the heading says it is a preview");
 check(!(await page.locator("#score .band").count()), "nothing is shaded at first");
 check(!(await page.locator("#panel .record").count()), "a preview cannot be recorded");
-await page.locator("#panel").getByRole("button", { name: /Bars 5–8/ }).click();
+await page.locator("#topbar").getByRole("button", { name: /Bars 5–8/ }).click();
 await page.waitForFunction(() => document.querySelectorAll("#score .band").length === 4);
 const shaded = await page.locator("#score .band").evaluateAll((rs) => rs.map((r) => r.closest("g.measure").getAttribute("data-n")));
 check(shaded.join() === "5,6,7,8", `a segment of the preview is shaded (${shaded})`);
 check(await page.getByRole("button", { name: "Add this piece and open bars 5–8" }).isVisible(), "the add button says where it goes next");
 await shot("9-preview");
 await page.getByRole("button", { name: "Add this piece and open bars 5–8" }).click();
-await page.waitForFunction(() => !document.querySelector("#heading h2"));
-check(!(await bartok.getByRole("button", { name: /^Preview/ }).count()), "an added piece has no preview button");
-// From a preview to a segment: the heading and sidebar follow.
-await page.locator("#library-list .piece", { hasText: "Melody" }).getByRole("button", { name: /^Preview Melody/ }).click();
-await page.waitForFunction(() => document.querySelector("#heading")?.textContent.includes("Preview · Robert Schumann"));
-await page.locator("#library-list .piece", { hasText: "Reaper" }).getByRole("button", { name: /Bars 1–4/ }).click();
-await page.waitForFunction(() => document.querySelector("#heading h2")?.textContent.startsWith("The Reaper's Song"));
-check(!(await page.locator("#heading").textContent()).includes("Preview"), "opening a segment leaves the preview's heading");
-check(!(await page.locator("#library-list .piece.previewing").count()), "and its mark in the sidebar");
+// The stand-in backend gives an added piece no segments: back to the pieces.
+await page.waitForSelector("#library", { state: "visible" });
+check(!(await page.getByRole("button", { name: /^Preview Süssünk/ }).count()) && (await page.getByRole("button", { name: /^Open Süssünk/ }).count()) === 1, "an added piece opens instead of previewing");
+// From a preview to a segment: the heading and the pieces follow.
+await page.getByRole("button", { name: /^Preview Melody/ }).click();
+await page.waitForFunction(() => document.querySelector("#topbar")?.textContent.includes("Preview · Robert Schumann"));
+await openSegment(page, "The Reaper", "Bars 1–4");
+check(!(await page.locator("#topbar").textContent()).includes("Preview"), "opening a segment leaves the preview's heading");
+await page.getByRole("button", { name: "‹ Pieces" }).click();
+check((await page.locator("#library-list .piece.open").allTextContents()).every((t) => t.startsWith("The Reaper")), "and the pieces mark the open one");
 
 // A touchscreen: taps, a finger's tolerance on the score, and several
 // fingers on the piano at once.
@@ -257,8 +317,8 @@ const tap = async (locator) => {
   await touch.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
 };
 await touch.goto(url);
-await tap(touch.getByRole("button", { name: /Bars 5–8/ }));
-await touch.waitForSelector("#score g.measure");
+await openSegment(touch, "The Reaper", "Bars 5–8", tap);
+await tap(touch.getByText("Take options"));
 const tTempo = touch.getByRole("group", { name: "Tempo" });
 const tTarget = Number(await tTempo.locator("strong").textContent());
 await tap(tTempo.getByRole("button", { name: "Faster" }));
@@ -266,6 +326,7 @@ check(Number(await tTempo.locator("strong").textContent()) === tTarget + 2, "a t
 await tap(touch.getByRole("button", { name: `Back to ${tTarget}` }));
 await tap(touch.getByRole("button", { name: "Record" }));
 await touch.waitForSelector("text=How did that go?", { timeout: 15000 });
+await tap(touch.getByRole("radio", { name: /Good/ }));
 await tap(touch.getByRole("radio", { name: "Wrong note", exact: true }));
 // A finger lands beside the first beat, further off than a mouse may miss
 // by: a point in bar 6, 18 to 28 px from it, where it is still the nearest.
@@ -301,9 +362,11 @@ check(!(await touch.getByText("Wrong note, bar 6 beat 1").count()), "and the sli
 await tap(touch.getByRole("button", { name: "Skip" }));
 await touch.waitForSelector(".verdict");
 await tap(touch.getByRole("button", { name: "Done" }));
-await tap(touch.getByText("Piano and clicks"));
+await tap(touch.getByRole("button", { name: "Settings" }));
 await tap(touch.getByText("Computer keyboard instead of the piano"));
 check(await touch.locator("#keyboard").isVisible(), "a tap on the switch's label turns keyboard mode on");
+await tap(touch.getByRole("button", { name: "Done" }));
+check(!(await touch.locator("#settings").isVisible()), "Done closes Settings");
 await shot("10-touch", touch);
 await touch.evaluate(() => (window.sounds = []));
 await tap(touch.locator('#keyboard .pkey[data-pitch="69"]'));
@@ -339,9 +402,9 @@ check(fingers.slid.join() === "60,65", `a finger slides onto the next key (${fin
 check(fingers.shared.join() === "60,65", `a key two fingers hold sounds on when one of them lifts (${fingers.shared})`);
 check(fingers.none.length === 0 && fingers.sounds === 3, `all keys lift, and three notes sounded (${fingers.sounds})`);
 // The C labels on the keys keep their small size beside the octave buttons,
-// and Piano and clicks still shows its disclosure triangle.
+// and Take options still shows its disclosure triangle.
 check((await touch.locator('#keyboard .pkey[data-pitch="60"] .octave').evaluate((e) => getComputedStyle(e).fontSize)) === "12px", "the keys' C labels stay small");
-check((await touch.locator(".settings summary").evaluate((e) => getComputedStyle(e).display)) === "list-item", "the settings summary keeps its triangle");
+check((await touch.locator(".options summary").evaluate((e) => getComputedStyle(e).display)) === "list-item", "the options summary keeps its triangle");
 // In a narrower window the panel narrows, and the tempo still fits.
 await touch.setViewportSize({ width: 1024, height: 768 });
 await touch.waitForFunction(() => document.querySelector("#panel").clientWidth < 340);
