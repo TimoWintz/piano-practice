@@ -125,6 +125,8 @@ const state = {
   view: null as SegmentView | null,
   ports: null as Ports | null,
   portsError: null as string | null,
+  /** "Piano and clicks" as last opened or closed, kept while the panel is redrawn; null until then. */
+  settingsOpen: null as boolean | null,
   takes: [] as TakeSummary[],
   tempo: null as number | null,
   settings: loadSettings(),
@@ -779,7 +781,15 @@ function segmented(label: string, options: [string, string][], value: string, on
 function settingsDetails(set: (p: Partial<Settings>) => void): HTMLElement {
   const s = state.settings;
   const ports = state.ports;
-  const d = h("details", { class: "settings" }, h("summary", {}, "Piano and clicks"));
+  const d = h(
+    "details",
+    {
+      class: "settings",
+      // Every change of setting redraws the panel: the new one opens as this one was.
+      ontoggle: (e: Event) => (state.settingsOpen = (e.target as HTMLDetailsElement).open),
+    },
+    h("summary", {}, "Piano and clicks"),
+  );
   if (state.portsError) d.append(h("p", { class: "notice" }, state.portsError));
   const inputs: [string, string][] = [["", "Automatic: the only input"]];
   for (const n of ports?.inputs ?? []) inputs.push([n, n]);
@@ -788,7 +798,9 @@ function settingsDetails(set: (p: Partial<Settings>) => void): HTMLElement {
   const outputs: [string, string][] = [["", s.keyboard ? "This window (no MIDI)" : "Named like the input"]];
   for (const n of ports?.outputs ?? []) outputs.push([n, n]);
   if (s.clickPort && !outputs.some(([v]) => v === s.clickPort)) outputs.push([s.clickPort, `${s.clickPort} (not found)`]);
-  d.open = !!state.portsError || (ports !== null && ports.inputs.length > 1 && !s.port);
+  // A problem with the piano shows whatever was chosen before; otherwise it
+  // opens by itself only until it is first opened or closed.
+  d.open = !!state.portsError || (state.settingsOpen ?? (ports !== null && ports.inputs.length > 1 && !s.port));
   d.append(
     h(
       "label",
