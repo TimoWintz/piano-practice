@@ -8,13 +8,18 @@
 //! - `--label` on `record` and `grade` still asks for the player's grade and
 //!   slips before the report, blind; those labels count too.
 //! - `piano validate` runs every check at once: the controlled corpus, the
-//!   replay of every stored take, and agreement with the player on the
-//!   tuning takes. `piano validate --final` opens the held-out takes once
+//!   synthetic sweep, the replay of every stored take, the grade rules on
+//!   every stored take, and agreement with the player on the tuning takes.
+//!   Grades are checked only for following the rules: whether the rules
+//!   give the right grades is for milestone 4, by how well they predict
+//!   later attempts. Agreement with the player's grades is shown for
+//!   information. `piano validate --final` opens the held-out takes once
 //!   and gives the verdict for moving on to scheduling.
 
 use crate::corpus::{self, outcome_name};
 use crate::input;
 use crate::pipeline::{self, load_segment, now};
+use crate::{grade_rules, sweep};
 use anyhow::{bail, Context, Result};
 use eval::{Evaluation, Thresholds, EVALUATOR_VERSION};
 use practice::labels::{describe_finding, match_events, parse_player_event, Annotated, KINDS};
@@ -133,8 +138,6 @@ pub fn ask_label(st: &Store, take_id: i64, e: &Evaluation) -> Result<()> {
 pub struct Acceptance {
     pub min_tuning_takes: usize,
     pub min_held_out_takes: usize,
-    /// Fraction of takes where the evaluator's grade equals the player's.
-    pub grade_agreement: f64,
     /// Fraction of the player's slips the evaluator also found.
     pub event_recall: f64,
     /// Evaluator findings that are not the player's slips (false alarms),
@@ -149,7 +152,6 @@ impl Default for Acceptance {
         Acceptance {
             min_tuning_takes: 8,
             min_held_out_takes: 3,
-            grade_agreement: 0.8,
             event_recall: 0.85,
             unnoted_findings_per_take: 0.5,
             beat_tolerance: 0.5,
@@ -171,6 +173,10 @@ pub struct ValidateArgs {
     /// Acceptance thresholds as JSON (default: built in)
     #[arg(long)]
     acceptance: Option<PathBuf>,
+    /// Takes per repertoire segment and profile in the synthetic sweep
+    /// (0 leaves it out)
+    #[arg(long, default_value_t = 4)]
+    sweep_seeds: u64,
 }
 
 #[derive(Default, Serialize)]
@@ -202,9 +208,9 @@ impl Agreement {
     fn unnoted_rate(&self) -> Option<f64> {
         (self.graded() > 0).then(|| self.unnoted as f64 / self.graded() as f64)
     }
+    /// Grades are not gated: milestone 4 judges them.
     fn meets(&self, a: &Acceptance) -> bool {
-        self.grade_rate().is_some_and(|r| r >= a.grade_agreement)
-            && self.recall().is_none_or(|r| r >= a.event_recall)
+        self.recall().is_none_or(|r| r >= a.event_recall)
             && self
                 .unnoted_rate()
                 .is_some_and(|r| r <= a.unnoted_findings_per_take)
@@ -304,12 +310,10 @@ fn print_agreement(a: &Agreement, acc: &Acceptance) {
     }
     match a.grade_rate() {
         Some(r) => println!(
-            "    grade              {} of {} agree ({}, need {})  {}",
+            "    grade              {} of {} agree ({}; for information, milestone 4 judges grades)",
             a.grade_agree,
             a.graded(),
             pct(r),
-            pct(acc.grade_agreement),
-            mark(r >= acc.grade_agreement)
         ),
         None => println!("    grade              no graded takes yet"),
     }
@@ -397,16 +401,44 @@ pub fn run(st: &Store, args: &ValidateArgs) -> Result<bool> {
         );
     }
 
-    // 2. Every stored take must replay to its stored evaluation.
+    // 2. The synthetic sweep over the repertoire.
+    if args.sweep_seeds > 0 {
+        let gate = sweep::Gate::default();
+        println!(
+            "Synthetic sweep     every repertoire segment, {} take{} each per profile",
+            args.sweep_seeds,
+            if args.sweep_seeds == 1 { "" } else { "s" }
+        );
+        for p in sweep::profiles(None)? {
+            let s = sweep::sweep(p, args.sweep_seeds, None)?;
+            all_ok &= s.meets(&gate);
+            sweep::print_stats(&s, p, &gate, "    ");
+        }
+        println!("    (`piano sweep` lists the failing takes)");
+    } else {
+        println!("Synthetic sweep     skipped (--sweep-seeds 0)");
+    }
+
+    // 3. Every stored take must replay to its stored evaluation, and its
+    // grade must follow the rules.
     let (mut same, mut older, mut differ) = (0, 0, Vec::new());
+    let (mut ruled, mut broken) = (0, Vec::new());
     for t in st.takes(None)? {
         let r = pipeline::reproduce(st, t.id)?;
         if r.stored.record.evaluator_version != EVALUATOR_VERSION {
             older += 1;
+            continue;
         } else if r.diff.is_empty() {
             same += 1;
         } else {
             differ.push(format!("take {} differs in {}", t.id, r.diff.join(", ")));
+        }
+        let stored = pipeline::from_record(&r.stored.record)?;
+        let th: Thresholds = serde_json::from_str(&r.stored.record.thresholds)?;
+        let (_, raw) = st.take(t.id)?;
+        ruled += 1;
+        if let Some(why) = grade_rules::check(&stored, &raw, &th) {
+            broken.push(format!("take {}: {why}", t.id));
         }
     }
     all_ok &= differ.is_empty();
@@ -422,8 +454,17 @@ pub fn run(st: &Store, args: &ValidateArgs) -> Result<bool> {
     for d in &differ {
         println!("    {d}");
     }
+    all_ok &= broken.is_empty();
+    println!(
+        "Grade rules         {} of {ruled} stored grades follow them  {}",
+        ruled - broken.len(),
+        mark(broken.is_empty())
+    );
+    for b in &broken {
+        println!("    {b}");
+    }
 
-    // 3. Agreement with the player.
+    // 4. Agreement with the player.
     let tuning = agreement(st, &judged, false, &th, &acc)?;
     println!(
         "\nPlayer agreement, tuning takes ({tuning_count} judged, need {}; {held_count} held out{})",

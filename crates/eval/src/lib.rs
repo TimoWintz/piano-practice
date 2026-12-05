@@ -16,7 +16,10 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 /// Bump whenever a change can alter an alignment, metric or grade.
-pub const EVALUATOR_VERSION: &str = "0.1.0";
+pub const EVALUATOR_VERSION: &str = "0.1.1";
+
+/// Quarters on each side of an anchor that smooth the second pass's tempo map.
+const TEMPO_WINDOW_Q: f64 = 3.0;
 
 /// Detection and grading thresholds. Stored with every evaluation so grades
 /// can be recalibrated and recomputed from the raw metrics.
@@ -376,13 +379,14 @@ pub fn evaluate(
     // Pass 1: pitch only. Pass 2: with a tempo map fitted to pass 1.
     let first = align(expected, &groups, &played, th.chord_spread_ms, None);
     let anchors = group_times(&groups, &first, &played, true);
-    let map = TempoMap::new(
+    let map = TempoMap::smoothed(
         anchors
             .iter()
             .enumerate()
             .filter_map(|(g, t)| t.map(|t| (groups[g].onset_q, t)))
             .collect(),
         default_q_ms,
+        TEMPO_WINDOW_Q,
     );
     let res = align(expected, &groups, &played, th.chord_spread_ms, Some(&map));
     let times = group_times(&groups, &res, &played, false);

@@ -1,0 +1,20 @@
+{
+  "description": "the second of two repeated D4 sixteenths left out: found at bar 4 beat 1.25, not the first, and no hesitation",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/repeated_pitch_missed.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [
+      {
+        "kind": "missed_note",
+        "bar": "4",
+        "beat": 1.25,
+        "hand": "right",
+        "written": "D4"
+      }
+    ]
+  }
+}

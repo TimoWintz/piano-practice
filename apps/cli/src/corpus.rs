@@ -7,7 +7,7 @@
 //! and re-evaluated, which must reproduce the same evaluation.
 //!
 //! Real takes and the player's own judgements live in the event log
-//! instead (`piano record --label`); `piano validate` checks those.
+//! instead; `piano validate` checks those.
 
 use crate::pipeline::{self, differences, to_record};
 use anyhow::{anyhow, bail, Context, Result};
@@ -26,6 +26,9 @@ struct Case {
     description: String,
     score: PathBuf,
     segment: String,
+    /// The hands the segment asks for (default both).
+    #[serde(default)]
+    hands: score::Hands,
     target_bpm: f64,
     take: PathBuf,
     #[serde(default = "controlled")]
@@ -80,7 +83,10 @@ struct Loaded {
 
 fn load_case(dir: &Path, c: &Case) -> Result<Loaded> {
     let (score, xml) = load_file(&dir.join(&c.score))?;
-    let segment = Segment::resolve(&score, &c.segment)?;
+    let segment = Segment {
+        hands: c.hands,
+        ..Segment::resolve(&score, &c.segment)?
+    };
     let raw = RawTake::load(&dir.join(&c.take))?;
     let th = pipeline::load_thresholds(c.thresholds.as_ref().map(|p| dir.join(p)).as_deref())?;
     Ok(Loaded {
@@ -181,7 +187,7 @@ pub fn run(dir: &Path, quiet: bool) -> Result<Summary> {
             serde_json::from_str(&text).with_context(|| format!("parsing {}", f.display()))?;
         if c.kind != "controlled" {
             bail!(
-                "case {name}: only controlled cases live in the corpus; label real takes with `piano record --label`"
+                "case {name}: only controlled cases live in the corpus; real takes are checked by `piano validate`"
             );
         }
         let base = f.parent().unwrap();
@@ -204,6 +210,9 @@ pub fn run(dir: &Path, quiet: bool) -> Result<Summary> {
             ));
         }
 
+        if let Some(why) = crate::grade_rules::check(&e, &l.raw, &l.th) {
+            problems.push(format!("grade rules broken: {why}"));
+        }
         let x = &c.expect;
         let got = outcome_name(&e.outcome);
         if got != x.outcome.to_lowercase() {

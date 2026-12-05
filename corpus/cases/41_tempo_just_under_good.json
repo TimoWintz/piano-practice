@@ -1,0 +1,16 @@
+{
+  "description": "clean at 95 bpm for a 100 bpm target: under Good's 97%, so Hard",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/tempo_just_under_good.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [],
+    "playing_bpm": [
+      93,
+      97
+    ]
+  }
+}

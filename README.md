@@ -317,12 +317,20 @@ labels count too, unless the take also has a review.
 
 **`piano validate`** prints one summary:
 
-- the controlled corpus (`corpus/`, 19 synthetic cases)
+- the controlled corpus (`corpus/`, 33 hand-written synthetic cases)
+- the synthetic sweep: every repertoire segment played with random slips
+  under steady and human timing, which must find 98% of the slips with at
+  most 0.05 false alarms per take (`piano sweep` shows the failing takes,
+  each with the commands that reproduce it)
 - the replay of every stored take, which must reproduce its stored
   evaluation exactly
+- the grade rules: every stored grade must follow from its evaluation's
+  findings and metrics
 - agreement on the tuning takes, each figure against its acceptance
   threshold:
-  - grades that match yours;
+  - grades that match yours, for information only: milestone 1 checks
+    that grades follow the rules, and milestone 4 judges the rules by how
+    well grades predict later attempts;
   - your slips that were found (the findings you kept, plus the ones you
     added);
   - false alarms per take (findings you marked as not a mistake, or that are
@@ -336,9 +344,9 @@ held-out takes and gives the verdict for moving on to scheduling. Every run
 is recorded, and a later final check says it is no longer blind.
 
 The default acceptance thresholds: at least 8 tuning and 3 held-out takes,
-80% grade agreement, 85% of your slips found, and at most 0.5 false alarms
+85% of your slips found, and at most 0.5 false alarms
 per take. Change them with `--acceptance a.json` (fields
-`min_tuning_takes`, `min_held_out_takes`, `grade_agreement`, `event_recall`,
+`min_tuning_takes`, `min_held_out_takes`, `event_recall`,
 `unnoted_findings_per_take`, `beat_tolerance`), but before the final check.
 
 `cargo test` runs the unit tests, the corpus and the replay checks end to

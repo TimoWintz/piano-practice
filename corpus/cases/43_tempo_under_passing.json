@@ -1,0 +1,16 @@
+{
+  "description": "clean at 57 bpm for a 100 bpm target: under the passing 60%, so Again",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/tempo_under_passing.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "again",
+    "findings": [],
+    "playing_bpm": [
+      55,
+      59
+    ]
+  }
+}

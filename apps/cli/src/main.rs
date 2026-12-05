@@ -5,11 +5,13 @@
 //! and its evaluation in the SQLite event log.
 
 mod corpus;
+mod grade_rules;
 mod input;
 mod keyboard;
 mod live;
 mod pipeline;
 mod repertoire;
+mod sweep;
 mod synth;
 mod validate;
 
@@ -72,6 +74,9 @@ enum Command {
         /// Target tempo in quarter notes per minute (default: the score's)
         #[arg(long)]
         tempo: Option<f64>,
+        /// The hands the segment asks for: both, right or left
+        #[arg(long, default_value = "both")]
+        hands: score::Hands,
         #[arg(long)]
         thresholds: Option<PathBuf>,
         #[arg(long)]
@@ -107,6 +112,9 @@ enum Command {
         #[arg(default_value = "corpus")]
         dir: PathBuf,
     },
+    /// Grade random slips injected into every repertoire segment, under
+    /// steady and human timing, and measure what is found
+    Sweep(sweep::SweepArgs),
     /// Run every milestone 1 check: corpus, replay of stored takes, and
     /// agreement with your labelled takes
     Validate(validate::ValidateArgs),
@@ -296,9 +304,10 @@ fn run(cli: Cli) -> Result<()> {
             ref bars,
             ref take,
             tempo,
+            hands,
             ref thresholds,
             json,
-        } => pipeline::check(score, bars, take, tempo, thresholds.as_deref(), json),
+        } => pipeline::check(score, bars, hands, take, tempo, thresholds.as_deref(), json),
         Command::Replay { take, append, json } => {
             let same = pipeline::replay(&open()?, take, append, json)?;
             if !same && !append {
@@ -315,6 +324,12 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Synth(ref args) => synth::run(args),
+        Command::Sweep(ref args) => {
+            if !sweep::run(args)? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         Command::Corpus { ref dir } => {
             if !corpus::run(dir, false)?.failed.is_empty() {
                 std::process::exit(1);

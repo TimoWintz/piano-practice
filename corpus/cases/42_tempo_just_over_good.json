@@ -1,0 +1,16 @@
+{
+  "description": "clean at 99 bpm for a 100 bpm target: Good",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/tempo_just_over_good.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "good",
+    "findings": [],
+    "playing_bpm": [
+      97,
+      101
+    ]
+  }
+}

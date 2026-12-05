@@ -1,0 +1,22 @@
+{
+  "description": "the left hand alone, with A2 for G2 at bar 3",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "hands": "left",
+  "target_bpm": 100,
+  "take": "../takes/left_hand_alone.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [
+      {
+        "kind": "wrong_note",
+        "bar": "3",
+        "beat": 1,
+        "hand": "left",
+        "written": "G2",
+        "played": "A2"
+      }
+    ]
+  }
+}

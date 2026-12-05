@@ -1,0 +1,18 @@
+{
+  "description": "a pause of 0.55 beats before bar 3 beat 2: over the hesitation threshold",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/pause_above_hesitation.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [
+      {
+        "kind": "hesitation",
+        "bar": "3",
+        "beat": 2
+      }
+    ]
+  }
+}
