@@ -26,6 +26,8 @@ const WINDOW: usize = 4;
 /// by `PAUSE_MIN_EXCESS`, is a pause, not a change of speed.
 const PAUSE_RATIO: f64 = 1.8;
 const PAUSE_MIN_EXCESS: f64 = 0.25;
+/// Two pauses in a row this close in ratio are the player slowing down.
+const SLOWDOWN_MATCH: f64 = 0.25;
 /// A note that matches no pitch is taken for the next onset only if it
 /// comes at least this fraction of that onset's interval after the last.
 const GUESS_MIN_FRACTION: f64 = 0.5;
@@ -50,11 +52,77 @@ pub struct Follower {
     reached: Option<Reached>,
     /// The onset reached before that, for correcting a guess.
     before: Option<(usize, Instant)>,
-    /// Player seconds per score second: 1 is the set tempo, 2 half as fast.
-    stretch: f64,
-    ratios: VecDeque<f64>,
+    speed: Speed,
+    /// The speed before the last onset was reached by a guess, to go back
+    /// to if the guess was an extra note.
+    undo: Option<Speed>,
     /// The position never goes back.
     floor: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Speed {
+    /// Player seconds per score second: 1 is the set tempo, 2 half as fast.
+    stretch: f64,
+    /// The recent intervals, played against written.
+    ratios: VecDeque<f64>,
+    /// The last interval taken for a pause.
+    pending: Option<f64>,
+}
+
+impl Default for Speed {
+    fn default() -> Self {
+        Speed {
+            stretch: 1.0,
+            ratios: VecDeque::new(),
+            pending: None,
+        }
+    }
+}
+
+impl Speed {
+    fn push(&mut self, ratio: f64) {
+        self.ratios.push_back(ratio);
+        if self.ratios.len() > WINDOW {
+            self.ratios.pop_front();
+        }
+        let mut sorted: Vec<f64> = self.ratios.iter().copied().collect();
+        sorted.sort_by(f64::total_cmp);
+        let n = sorted.len();
+        let median = if n % 2 == 1 {
+            sorted[n / 2]
+        } else {
+            (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
+        };
+        self.stretch = median.clamp(STRETCH_MIN, STRETCH_MAX);
+    }
+
+    /// Learn from an interval of `written` score seconds `played` in so
+    /// many seconds. A pause (much longer than the speed predicts) is left
+    /// out, unless the one before was a pause of the same kind: then the
+    /// player has slowed down. Before any interval, the set tempo is only
+    /// a guess, so nothing counts as a pause.
+    fn learn(&mut self, written: f64, played: f64) {
+        if written <= 0.0 || played <= 0.0 {
+            return;
+        }
+        let ratio = played / written;
+        let pause = !self.ratios.is_empty()
+            && ratio > PAUSE_RATIO * self.stretch
+            && played - written * self.stretch > PAUSE_MIN_EXCESS;
+        if !pause {
+            self.pending = None;
+            self.push(ratio);
+            return;
+        }
+        match self.pending.take() {
+            Some(prev) if (ratio / prev - 1.0).abs() <= SLOWDOWN_MATCH => {
+                self.push(prev);
+                self.push(ratio);
+            }
+            _ => self.pending = Some(ratio),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -86,24 +154,26 @@ impl Follower {
             anchor: None,
             reached: None,
             before: None,
-            stretch: 1.0,
-            ratios: VecDeque::new(),
+            speed: Speed::default(),
+            undo: None,
             floor: 0.0,
         }
     }
 
     /// The segment's first beat falls at `t` (after a count-in). Notes
-    /// played before the count-in are forgotten.
+    /// played before the count-in are forgotten, and so is their speed.
     pub fn start_at(&mut self, t: Instant) {
         self.anchor = Some((t, 0.0));
         self.reached = None;
         self.before = None;
+        self.speed = Speed::default();
+        self.undo = None;
         self.floor = 0.0;
     }
 
     /// Player seconds per score second at the set tempo.
     pub fn stretch(&self) -> f64 {
-        self.stretch
+        self.speed.stretch
     }
 
     pub fn note_on(&mut self, t: Instant, pitch: u8) {
@@ -112,7 +182,7 @@ impl Follower {
                 // Noodling before the count-in is over is not the start.
                 if self
                     .anchor
-                    .is_some_and(|(a, _)| secs(t, a) < -self.early * self.stretch)
+                    .is_some_and(|(a, _)| secs(t, a) < -self.early * self.stretch())
                 {
                     return;
                 }
@@ -121,13 +191,21 @@ impl Follower {
             Some(r) => {
                 let since = secs(t, r.at);
                 if since <= CHORD_SPREAD {
+                    // A key of the chord after a wrong first one confirms it.
+                    if r.guessed && self.onsets[r.index].1.contains(&pitch) {
+                        self.reached = Some(Reached {
+                            guessed: false,
+                            ..r
+                        });
+                        self.undo = None;
+                    }
                     return;
                 }
                 if r.guessed
                     && self.onsets[r.index].1.contains(&pitch)
                     && !self
                         .ahead(r.index + 1)
-                        .any(|j| self.onsets[j].1.contains(&pitch))
+                        .any(|j| self.onsets[j].1.contains(&pitch) && self.due(j, t))
                 {
                     // The guess was an extra note: this is the onset itself.
                     self.correct(t);
@@ -157,17 +235,21 @@ impl Follower {
     fn due(&self, next: usize, t: Instant) -> bool {
         let (at, from) = match (self.reached, self.anchor) {
             (Some(r), _) => (r.at, self.onsets[r.index].0),
+            // The first note, even a wrong one, is the first onset; notes
+            // too early for it are left out before this.
+            (None, _) if next == 0 => return true,
             (None, Some(a)) => a,
             (None, None) => return true,
         };
         let written = self.onsets[next].0 - from;
-        secs(t, at) >= GUESS_MIN_FRACTION * written * self.stretch
+        secs(t, at) >= GUESS_MIN_FRACTION * written * self.stretch()
     }
 
     fn advance(&mut self, j: usize, t: Instant, guessed: bool) {
         if let Some(p) = self.position(t) {
             self.floor = self.floor.max(p.as_secs_f64());
         }
+        self.undo = guessed.then(|| self.speed.clone());
         if let Some(r) = self.reached {
             self.learn(r.index, r.at, j, t);
             self.before = Some((r.index, r.at));
@@ -183,8 +265,14 @@ impl Follower {
     /// The onset reached by a guess is played after all, at `t`.
     fn correct(&mut self, t: Instant) {
         let Some(r) = self.reached else { return };
+        if let Some(p) = self.position(t) {
+            self.floor = self.floor.max(p.as_secs_f64());
+        }
+        // Forget what the guess taught, then learn from the real note.
+        if let Some(speed) = self.undo.take() {
+            self.speed = speed;
+        }
         if let Some((i, at)) = self.before {
-            self.ratios.pop_back();
             self.learn(i, at, r.index, t);
         }
         self.reached = Some(Reached {
@@ -197,30 +285,8 @@ impl Follower {
 
     /// Learn the speed from the interval from onset `i` at `ti` to `j` at `tj`.
     fn learn(&mut self, i: usize, ti: Instant, j: usize, tj: Instant) {
-        let written = self.onsets[j].0 - self.onsets[i].0;
-        let played = secs(tj, ti);
-        if written <= 0.0 || played <= 0.0 {
-            return;
-        }
-        let ratio = played / written;
-        let pause = ratio > PAUSE_RATIO * self.stretch
-            && played - written * self.stretch > PAUSE_MIN_EXCESS;
-        if pause {
-            return;
-        }
-        self.ratios.push_back(ratio);
-        if self.ratios.len() > WINDOW {
-            self.ratios.pop_front();
-        }
-        let mut sorted: Vec<f64> = self.ratios.iter().copied().collect();
-        sorted.sort_by(f64::total_cmp);
-        let n = sorted.len();
-        let median = if n % 2 == 1 {
-            sorted[n / 2]
-        } else {
-            (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
-        };
-        self.stretch = median.clamp(STRETCH_MIN, STRETCH_MAX);
+        self.speed
+            .learn(self.onsets[j].0 - self.onsets[i].0, secs(tj, ti));
     }
 
     /// Where the player is in the segment, in score time at the set tempo:
@@ -230,7 +296,7 @@ impl Follower {
         if self.reached.is_none() && now < at {
             return None;
         }
-        let mut p = score + secs(now, at).max(0.0) / self.stretch;
+        let mut p = score + secs(now, at).max(0.0) / self.stretch();
         let next = self.reached.map_or(0, |r| r.index + 1);
         if let Some((cap, _)) = self.onsets.get(next) {
             p = p.min(*cap);
@@ -239,8 +305,17 @@ impl Follower {
     }
 
     /// The bar the player is in: an index into the cue's bars.
+    /// While the position waits at the next onset, not yet played, the bar
+    /// stays the one before it, even when that onset opens the next bar.
     pub fn bar(&self, now: Instant) -> Option<usize> {
-        let p = self.position(now)?.as_secs_f64() + 1e-9;
+        let p = self.position(now)?.as_secs_f64();
+        let next = self.reached.map_or(0, |r| r.index + 1);
+        let waiting = next > 0
+            && self
+                .onsets
+                .get(next)
+                .is_some_and(|&(cap, _)| p >= cap - 1e-9);
+        let p = if waiting { p - 1e-6 } else { p + 1e-9 };
         self.bar_starts.iter().rposition(|&s| s <= p)
     }
 
@@ -421,7 +496,7 @@ mod tests {
         let (bars, ended) = run(&mut f, t0, &played, c.length * 2 + pause);
         assert_eq!(bars.len(), c.bars.len(), "{bars:?}");
         // The marker waits in the first bar until the player goes on.
-        assert!(close(bars[1].1, c.onsets[stop].at, 10), "{bars:?}");
+        assert!(close(bars[1].1, c.onsets[stop].at + pause, 10), "{bars:?}");
         assert!(close(bars[2].1, c.bars[2].start + pause, 10), "{bars:?}");
         assert!((f.stretch() - 1.0).abs() < 0.02, "{}", f.stretch());
         assert!(
@@ -454,6 +529,140 @@ mod tests {
         }
         assert!((f.stretch() - 1.0).abs() < 0.02, "{}", f.stretch());
         assert!(close(ended.unwrap(), c.length + c.beat, 10), "{ended:?}");
+    }
+
+    #[test]
+    fn steady_playing_far_below_the_set_tempo_is_learnt() {
+        for slow in [2.0, 2.5] {
+            let c = schumann(120.0);
+            let mut f = Follower::new(&c);
+            let t0 = Instant::now();
+            f.start_at(t0);
+            let (bars, ended) = run(&mut f, t0, &notes(&c, slow, |_, p| Some(p)), c.length * 4);
+            assert!((f.stretch() - slow).abs() < 0.05, "{slow}: {}", f.stretch());
+            assert_eq!(bars.len(), c.bars.len(), "{slow}: {bars:?}");
+            for ((i, t), b) in bars.iter().zip(&c.bars).skip(1) {
+                assert!(
+                    close(*t, b.start.mul_f64(slow), 30),
+                    "{slow}: bar {i} at {t:?}"
+                );
+            }
+            let end = (c.length + c.beat).mul_f64(slow);
+            assert!(
+                close(ended.unwrap(), end, 30),
+                "{slow}: {ended:?}, due {end:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn slowing_down_mid_segment_is_learnt() {
+        let c = schumann(120.0);
+        let mut f = Follower::new(&c);
+        let t0 = Instant::now();
+        f.start_at(t0);
+        // At the set tempo through the first bar, then 2.2 times slower.
+        let from = c.bars[1].start;
+        let played: Vec<_> = notes(&c, 1.0, |_, p| Some(p))
+            .into_iter()
+            .map(|(t, p)| {
+                (
+                    if t > from {
+                        from + (t - from).mul_f64(2.2)
+                    } else {
+                        t
+                    },
+                    p,
+                )
+            })
+            .collect();
+        let (_, ended) = run(&mut f, t0, &played, c.length * 4);
+        assert!((f.stretch() - 2.2).abs() < 0.05, "{}", f.stretch());
+        let end = from + (c.length + c.beat - from).mul_f64(2.2);
+        assert!(close(ended.unwrap(), end, 30), "{ended:?}, due {end:?}");
+    }
+
+    #[test]
+    fn a_stray_note_after_a_pause_leaves_the_speed_as_it_was() {
+        let c = schumann(120.0);
+        let mut f = Follower::new(&c);
+        let t0 = Instant::now();
+        f.start_at(t0);
+        let k = c
+            .onsets
+            .iter()
+            .position(|o| o.at >= c.bars[1].start)
+            .unwrap();
+        for (t, p) in notes(&c, 1.0, |i, p| (i < k).then_some(p)) {
+            f.note_on(t0 + t, p);
+        }
+        let speed = f.speed.clone();
+        // A 2 s pause, a stray note taken for onset k, then onset k itself.
+        let late = c.onsets[k].at + Duration::from_secs(2);
+        f.note_on(t0 + late, 20);
+        let before = f.position(t0 + late + Duration::from_millis(200)).unwrap();
+        for &p in &c.onsets[k].pitches {
+            f.note_on(t0 + late + Duration::from_millis(200), p);
+        }
+        assert_eq!(f.speed.ratios, speed.ratios);
+        assert!(
+            (f.stretch() - speed.stretch).abs() < 1e-9,
+            "{}",
+            f.stretch()
+        );
+        let after = f.position(t0 + late + Duration::from_millis(200)).unwrap();
+        assert!(after >= before, "{before:?} then {after:?}");
+    }
+
+    #[test]
+    fn the_count_in_forgets_the_speed_of_earlier_notes() {
+        let c = schumann(120.0);
+        let mut f = Follower::new(&c);
+        let t0 = Instant::now();
+        for (t, p) in notes(&c, 2.5, |_, p| Some(p)) {
+            f.note_on(t0 + t, p);
+        }
+        assert!(f.stretch() > 2.0, "{}", f.stretch());
+        f.start_at(t0 + Duration::from_secs(60));
+        assert_eq!(f.stretch(), 1.0);
+        assert!(f.speed.ratios.is_empty());
+    }
+
+    #[test]
+    fn a_chord_with_a_wrong_first_key_is_confirmed_by_the_next() {
+        let c = schumann(60.0);
+        let mut f = Follower::new(&c);
+        let t0 = Instant::now();
+        f.start_at(t0);
+        // A chord well before the next onset.
+        let k = (1..c.onsets.len() - 1)
+            .find(|&i| {
+                c.onsets[i].pitches.len() > 1
+                    && c.onsets[i + 1].at - c.onsets[i].at >= Duration::from_millis(400)
+            })
+            .unwrap();
+        for (t, p) in notes(&c, 1.0, |i, p| (i < k).then_some(p)) {
+            f.note_on(t0 + t, p);
+        }
+        let at = t0 + c.onsets[k].at;
+        f.note_on(at, 20);
+        assert!(f.reached.unwrap().guessed);
+        f.note_on(at + Duration::from_millis(20), c.onsets[k].pitches[1]);
+        let r = f.reached.unwrap();
+        assert_eq!((r.index, r.guessed), (k, false));
+        // A stray note with the chord's pitch later does not move it back.
+        f.note_on(at + Duration::from_millis(120), c.onsets[k].pitches[0]);
+        assert_eq!(f.reached.unwrap().at, at);
+    }
+
+    #[test]
+    fn a_slightly_early_wrong_first_note_starts_the_segment() {
+        let c = schumann(120.0);
+        let mut f = Follower::new(&c);
+        let t0 = Instant::now();
+        f.start_at(t0 + Duration::from_secs(1));
+        f.note_on(t0 + Duration::from_millis(950), 20);
+        assert_eq!(f.reached.unwrap().index, 0);
     }
 
     #[test]

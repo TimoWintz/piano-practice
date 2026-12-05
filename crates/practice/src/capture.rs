@@ -699,6 +699,86 @@ mod tests {
         assert_eq!(events.last(), Some(&CaptureEvent::End));
     }
 
+    /// Record a take of bars 1-2 of the five-finger piece at 600 quarters a
+    /// minute, playing each onset `stretch` times later than written from
+    /// the first; returns the events, how long after the first note the
+    /// take ended, and the cue.
+    fn take(metronome: bool, stretch: Option<f64>) -> (Vec<CaptureEvent>, Duration, Cue) {
+        let xml = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/scores/five_finger_c.musicxml"
+        ))
+        .unwrap();
+        let cue = crate::cue::cue(&crate::testutil::loaded(&xml, "1-2"), 600.0, 0);
+        let (tx, rx) = mpsc::channel();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink: Sink = {
+            let events = events.clone();
+            Arc::new(move |e| events.lock().unwrap().push(e))
+        };
+        let args = CaptureSettings {
+            click: ClickSound::Off,
+            metronome,
+            ..CaptureSettings::default()
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let t = std::thread::spawn({
+            let (cue, stop) = (cue.clone(), stop.clone());
+            move || record_virtual(&cue, &args, "keys", false, rx, stop, sink)
+        });
+        let played = Instant::now();
+        if let Some(stretch) = stretch {
+            for o in &cue.onsets {
+                let at = played + o.at.mul_f64(stretch);
+                std::thread::sleep(at.saturating_duration_since(Instant::now()));
+                for &p in &o.pitches {
+                    tx.send((at, vec![0x90, p, 80])).unwrap();
+                }
+            }
+        }
+        t.join().unwrap().unwrap();
+        let took = played.elapsed();
+        assert!(stop.load(Ordering::SeqCst));
+        let events = events.lock().unwrap().clone();
+        (events, took, cue)
+    }
+
+    fn bars(events: &[CaptureEvent]) -> Vec<u32> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                CaptureEvent::Bar { index, .. } => Some(*index),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_slow_take_ends_after_the_last_bar_at_the_players_speed() {
+        let (events, took, cue) = take(false, Some(2.0));
+        let end = (cue.length + cue.beat) * 2;
+        assert!(
+            took >= end - Duration::from_millis(50) && took < end + Duration::from_secs(1),
+            "{took:?}, due {end:?}"
+        );
+        assert_eq!(bars(&events), [0, 1]);
+        assert_eq!(events.last(), Some(&CaptureEvent::End));
+    }
+
+    #[test]
+    fn with_the_metronome_the_bars_keep_the_set_tempo() {
+        // Nothing is played: the bars and the end still come on the clock,
+        // after the 400 ms before the first beat.
+        let (events, took, cue) = take(true, None);
+        let end = cue.length + cue.beat + Duration::from_millis(400);
+        assert!(
+            took >= end - Duration::from_millis(50) && took < end + Duration::from_secs(1),
+            "{took:?}, due {end:?}"
+        );
+        assert_eq!(bars(&events), [0, 1]);
+        assert_eq!(events.last(), Some(&CaptureEvent::End));
+    }
+
     #[test]
     fn events_serialise_with_a_tag() {
         let v = serde_json::to_value(CaptureEvent::Count { n: 2, i: 1, of: 3 }).unwrap();
