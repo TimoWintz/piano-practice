@@ -1,6 +1,10 @@
-// The window: pieces and segments on the left, the score in the middle,
-// and the practice panel on the right, which walks through one take:
+// The window has two screens. The pieces: find one, and open it (or preview
+// one not added yet). One piece's practice: its segments as tabs above the
+// score, and a panel beside it that walks through one take:
 // ready → count-in → recording → your label → the report.
+// During a take the score fills the window, engraved large, under a strip
+// with the count and Stop. The piano and its sounds are set in a sheet of
+// their own (Settings), out of the way.
 
 import "@fontsource-variable/nunito";
 import "./style.css";
@@ -14,7 +18,9 @@ import { findingHand, findingTarget, findingText, fmtPosition, resultsOnScore, s
 import type {
   CaptureEvent,
   ClickSound,
+  Hands,
   Library,
+  LibraryPiece,
   PieceView,
   Ports,
   Rating,
@@ -81,11 +87,11 @@ function storageGet(key: string): string | null {
   }
 }
 
-function saveSettings(s: Settings) {
+function storageSet(key: string, value: unknown) {
   try {
-    localStorage.setItem("settings", JSON.stringify(s));
+    localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // Settings are a convenience; nothing is lost without them.
+    // Settings and the like are a convenience; nothing is lost without them.
   }
 }
 
@@ -93,6 +99,11 @@ const GRADE_LABEL: Record<string, string> = { again: "Again", hard: "Hard", good
 
 function gradeChip(g: string | null): HTMLElement | null {
   return g ? h("span", { class: `chip grade-${g}` }, GRADE_LABEL[g] ?? g) : null;
+}
+
+/** A small dot in a grade's colour, or nothing. */
+function gradeDot(g: string | null): HTMLElement | null {
+  return g ? h("span", { class: `dot-grade grade-${g}`, title: `Last: ${GRADE_LABEL[g] ?? g}` }) : null;
 }
 
 // ------------------------------------------------------------------ state
@@ -117,16 +128,23 @@ type Phase =
   | { kind: "label"; saved: Saved; rating: Rating | null; slips: Slip[]; slipKind: SlipKind; pass: number; message: string | null }
   | { kind: "report"; result: TakeResult; saved: Saved | null; heldOut: boolean | null };
 
+type Screen = "library" | "practice";
+
 const state = {
   api: null as unknown as Backend,
   library: null as Library | null,
   /** What the library shows, and in what order; kept between runs. */
   filter: loadFilter(storageGet("libraryView")),
+  /** The library's level, tag and order controls are shown. */
+  filtersOpen: false,
+  screen: "library" as Screen,
   view: null as SegmentView | null,
   ports: null as Ports | null,
   portsError: null as string | null,
-  /** "Piano and clicks" as last opened or closed, kept while the panel is redrawn; null until then. */
-  settingsOpen: null as boolean | null,
+  /** The Settings sheet is open. */
+  settingsShown: false,
+  /** "Take options" as last opened or closed, kept while the panel is redrawn. */
+  optionsOpen: false,
   takes: [] as TakeSummary[],
   tempo: null as number | null,
   settings: loadSettings(),
@@ -144,6 +162,11 @@ let pianoView: PianoView;
 const synth = new Synth();
 let ticker = 0;
 
+/** A take is under way: the window shows the score and the take, nothing else. */
+function isFocus(p: Phase): boolean {
+  return p.kind === "starting" || p.kind === "recording" || p.kind === "saving";
+}
+
 function setPhase(p: Phase) {
   state.phase = p;
   if (p.kind !== "starting" && p.kind !== "recording") state.keyTake = false;
@@ -151,44 +174,74 @@ function setPhase(p: Phase) {
   if (p.kind !== "recording") score.setNow(null);
   clearInterval(ticker);
   if (p.kind === "recording") ticker = window.setInterval(renderPanel, 250);
+  const focus = isFocus(p);
+  $("app").classList.toggle("focus", focus);
+  void score.setLarge(focus);
   renderPanel();
+}
+
+function setScreen(s: Screen) {
+  state.screen = s;
+  $("app").dataset.screen = s;
+  if (s === "library") renderLibrary();
+  else renderTopbar();
 }
 
 function fail(e: unknown) {
   state.error = e instanceof Error ? e.message : String(e);
-  renderPanel();
+  renderError();
+}
+
+function renderError() {
+  const el = $("error");
+  el.hidden = !state.error;
+  el.innerHTML = "";
+  if (state.error) {
+    el.append(h("span", {}, state.error), h("button", { class: "ghost", onclick: () => ((state.error = null), renderError()) }, "Dismiss"));
+  }
+}
+
+/** The gear that opens Settings, on both screens. */
+function settingsButton(): HTMLElement {
+  return h("button", { class: "ghost settings-open", "aria-label": "Settings", title: "Piano, clicks and sound", onclick: () => openSettings() }, "⚙", h("span", {}, "Settings"));
 }
 
 // ---------------------------------------------------------------- library
 
 function setFilter(change: Partial<LibraryFilter>) {
   state.filter = { ...state.filter, ...change };
-  try {
-    localStorage.setItem("libraryView", JSON.stringify(state.filter));
-  } catch {
-    // Like the settings, a convenience.
-  }
+  storageSet("libraryView", state.filter);
   syncTools();
   renderPieces();
 }
 
-/** The sidebar. The search, level, tag and order controls are made once
- * (the library's tags and levels do not change while the app runs); after
- * that only the list is redrawn, so the search box keeps its focus. */
+/** The pieces screen. The search, level, tag and order controls are made
+ * once (the library's tags and levels do not change while the app runs);
+ * after that only the list is redrawn, so the search box keeps its focus. */
 function renderLibrary() {
   const el = $("library");
   const lib = state.library;
   if (!lib || !document.getElementById("library-list")) {
     el.innerHTML = "";
-    el.append(h("h1", {}, "Piano Practice"));
+    el.append(h("div", { class: "library-head" }, h("h1", {}, "Piano Practice"), h("span", { id: "library-back" }), settingsButton()));
     if (!lib) {
       el.append(h("p", { class: "muted" }, "Loading…"));
       return;
     }
-    el.append(libraryTools(lib), h("div", { id: "library-list" }), h("p", { class: "muted small log" }, "Event log: ", lib.db_path));
+    el.append(libraryTools(lib), h("div", { id: "library-list" }));
     syncTools();
   }
+  renderBack();
   renderPieces();
+}
+
+/** On the pieces screen, the way back to the piece that is open. */
+function renderBack() {
+  const el = document.getElementById("library-back");
+  if (!el) return;
+  el.innerHTML = "";
+  const title = state.phase.kind === "preview" ? state.phase.piece.title : state.view?.title;
+  if (title) el.append(h("button", { class: "primary back-to", onclick: () => setScreen("practice") }, `Back to ${title} ›`));
 }
 
 function libraryTools(lib: Library): HTMLElement {
@@ -206,6 +259,20 @@ function libraryTools(lib: Library): HTMLElement {
   });
   // Escape needs a keyboard: a button clears the search too.
   const clear = h("button", { id: "library-search-clear", class: "search-clear", "aria-label": "Clear the search", onclick: () => setFilter({ text: "" }) }, "×");
+  const toggle = h(
+    "button",
+    {
+      id: "library-filters-toggle",
+      class: "ghost filters-toggle",
+      "aria-controls": "library-filters",
+      onclick: () => {
+        state.filtersOpen = !state.filtersOpen;
+        syncTools();
+      },
+    },
+    "Filters",
+    h("span", { id: "library-filters-count", class: "badge" }),
+  );
   const levels = h("div", { class: "chips", role: "group", "aria-label": "Levels" });
   for (const level of levelsOf(lib.pieces)) {
     levels.append(
@@ -225,22 +292,33 @@ function libraryTools(lib: Library): HTMLElement {
     );
   }
   levels.append(
-    h("button", { class: "chip-toggle", id: "library-added", onclick: () => setFilter({ addedOnly: !state.filter.addedOnly }) }, "Added"),
+    h("button", { class: "chip-toggle", id: "library-added", onclick: () => setFilter({ addedOnly: !state.filter.addedOnly }) }, "Added only"),
   );
   return h(
     "div",
     { class: "library-tools" },
-    h("div", { class: "search-box" }, search, clear),
-    h("div", { class: "tools-label muted small" }, "Level"),
-    levels,
-    h("div", { class: "tools-label muted small" }, "Tag"),
-    h("div", { id: "library-tags", class: "chips", role: "group", "aria-label": "Tag" }, ...tagCounts(lib.pieces).map(({ tag, count }) => tagToggle(tag, count))),
-    h("div", { class: "tools-label muted small" }, "Order"),
+    h("div", { class: "search-row" }, h("div", { class: "search-box" }, search, clear), toggle),
     h(
       "div",
-      { id: "library-sort", class: "chips", role: "radiogroup", "aria-label": "Order" },
-      ...SORTS.map((o) =>
-        h("button", { class: "chip-toggle", role: "radio", "data-sort": o.key, onclick: () => setFilter({ sort: o.key }) }, o.label),
+      { id: "library-filters", class: "filters" },
+      h("div", { class: "filter-group" }, h("div", { class: "tools-label muted small" }, "Level"), levels),
+      h(
+        "div",
+        { class: "filter-group" },
+        h("div", { class: "tools-label muted small" }, "Tag"),
+        h("div", { id: "library-tags", class: "chips", role: "group", "aria-label": "Tag" }, ...tagCounts(lib.pieces).map(({ tag, count }) => tagToggle(tag, count))),
+      ),
+      h(
+        "div",
+        { class: "filter-group" },
+        h("div", { class: "tools-label muted small" }, "Order"),
+        h(
+          "div",
+          { id: "library-sort", class: "chips", role: "radiogroup", "aria-label": "Order" },
+          ...SORTS.map((o) =>
+            h("button", { class: "chip-toggle", role: "radio", "data-sort": o.key, onclick: () => setFilter({ sort: o.key }) }, o.label),
+          ),
+        ),
       ),
     ),
     h("div", { id: "library-count", class: "muted small", "aria-live": "polite" }),
@@ -259,6 +337,11 @@ function tagToggle(tag: string, count: number): HTMLElement {
     tagLabel(tag),
     h("span", { class: "tag-count" }, String(count)),
   );
+}
+
+/** How many of the level, tag and "added" filters are on. */
+function filtersOn(f: LibraryFilter): number {
+  return f.levels.length + (f.tag ? 1 : 0) + (f.addedOnly ? 1 : 0);
 }
 
 /** Show the filter's state on the controls. */
@@ -281,6 +364,30 @@ function syncTools() {
   if (search && search.value !== f.text) search.value = f.text;
   const clear = document.getElementById("library-search-clear");
   if (clear) clear.hidden = !f.text;
+  const filters = document.getElementById("library-filters");
+  if (filters) filters.hidden = !state.filtersOpen;
+  document.getElementById("library-filters-toggle")?.setAttribute("aria-expanded", String(state.filtersOpen));
+  const n = filtersOn(f);
+  const badge = document.getElementById("library-filters-count");
+  if (badge) {
+    badge.textContent = n ? String(n) : "";
+    badge.hidden = !n;
+  }
+}
+
+/** Takes on all of a piece's segments, and the grade of the latest. */
+function pieceProgress(p: LibraryPiece): { takes: number; last: string | null } {
+  let takes = 0;
+  let last: string | null = null;
+  let latest = -1;
+  for (const s of p.segments) {
+    takes += s.takes;
+    if (s.last_take != null && s.last_take > latest) {
+      latest = s.last_take;
+      last = s.last;
+    }
+  }
+  return { takes, last };
 }
 
 function renderPieces() {
@@ -301,35 +408,35 @@ function renderPieces() {
     }
   }
   if (!shown.length) el.append(h("p", { class: "muted small empty" }, "No piece matches."));
+  const openTitle = state.phase.kind === "preview" ? state.phase.piece.title : state.view?.title;
   for (const p of shown) {
     const facts = [p.composer, p.level ? `level ${p.level}` : null, p.bars ? `${p.bars} bars` : null, p.time].filter(Boolean).join(" · ");
-    const previewing = state.phase.kind === "preview" && state.phase.piece.piece_id === p.id;
-    const inner: Child[] = [
-      h("span", { class: "piece-title" }, p.title),
-      h("span", { class: "muted small" }, facts),
-      p.tags.length ? h("span", { class: "tags" }, ...p.tags.map((t) => h("span", { class: "tag static" }, tagLabel(t)))) : null,
-    ];
-    // A piece not added yet: the whole head previews it; adding is done
-    // from the preview.
-    const id = !p.added ? p.id : null;
-    const head = id
+    const progress = pieceProgress(p);
+    const groups = groupSegments(p.segments).length;
+    const status = p.added
       ? h(
-          "button",
-          {
-            class: "piece-head previewable",
-            "aria-pressed": String(previewing),
-            "aria-label": `Preview ${p.title}`,
-            onclick: () => void previewPiece(id),
-          },
-          ...inner,
-          h("span", { class: "piece-hint small" }, previewing ? "Previewing" : "Preview ›"),
+          "span",
+          { class: "piece-status small" },
+          progress.takes ? `${progress.takes} take${progress.takes > 1 ? "s" : ""}` : `${groups} segment${groups === 1 ? "" : "s"}`,
+          gradeChip(progress.last),
         )
-      : h("div", { class: "piece-head" }, ...inner);
-    const piece = h("section", { class: `piece${previewing ? " previewing" : ""}` }, head);
-    const list = h("ul", { class: "segments" });
-    for (const g of groupSegments(p.segments)) list.append(segmentGroup(g));
-    if (p.segments.length) piece.append(list);
-    el.append(piece);
+      : h("span", { class: "piece-status piece-hint small" }, "Not added yet · Preview ›");
+    // An added piece opens; one not added yet is previewed, and added from there.
+    const id = p.id;
+    el.append(
+      h(
+        "button",
+        {
+          class: `piece${p.added ? "" : " previewable"}${p.title === openTitle ? " open" : ""}`,
+          "aria-label": p.added ? `Open ${p.title}` : `Preview ${p.title}`,
+          onclick: () => void (p.added || !id ? openPiece(p) : previewPiece(id)),
+        },
+        h("span", { class: "piece-title" }, p.title),
+        h("span", { class: "muted small" }, facts),
+        p.tags.length ? h("span", { class: "tags" }, ...p.tags.map((t) => h("span", { class: "tag static" }, tagLabel(t)))) : null,
+        status,
+      ),
+    );
   }
 }
 
@@ -337,62 +444,42 @@ function barsLabel(spec: string): string {
   return spec === "all" ? "Whole piece" : `Bars ${spec.replace("-", "–")}`;
 }
 
-/** One segment: a row for its bars, and while one of its variants is open,
- * a grid of hands by tempo. */
-function segmentGroup(g: SegmentGroup): HTMLElement {
-  const current = state.view?.segment_id;
-  const open = g.variants.some((v) => v.id === current);
-  const progress = groupProgress(g);
-  const li = h(
-    "li",
-    {},
-    h(
-      "button",
-      {
-        class: `segment${open ? " selected" : ""}`,
-        "aria-expanded": g.variants.length > 1 ? String(open) : null,
-        onclick: () => {
-          if (!open) void selectSegment(g.base.id);
-        },
-      },
-      h("span", { class: "seg-bars" }, barsLabel(g.base.spec)),
-      h("span", { class: "seg-meta" }, progress.takes ? `${progress.takes} take${progress.takes > 1 ? "s" : ""}` : "", gradeChip(progress.last)),
-    ),
-  );
-  if (open && g.variants.length > 1) li.append(variantGrid(g));
-  return li;
+/** A piece's name in the record of the segment last opened in it. */
+function pieceKey(p: LibraryPiece): string {
+  return p.id ?? p.title;
 }
 
-function variantGrid(g: SegmentGroup): HTMLElement {
-  const grid = h("div", { class: "variants", role: "group", "aria-label": `Hands and tempo for ${barsLabel(g.base.spec).toLowerCase()}` });
-  grid.append(h("span", {}), ...TEMPO_COLUMNS.map((pct) => h("span", { class: "variants-head" }, `${pct}%`)));
-  for (const hands of HAND_ROWS) {
-    grid.append(h("span", { class: "variants-hand" }, hands === "both" ? "Both" : hands === "right" ? "Right" : "Left"));
-    for (const pct of TEMPO_COLUMNS) {
-      const v = variantAt(g, hands, pct);
-      if (!v) {
-        grid.append(h("span", { class: "variant missing", title: `${handName(hands)}: nothing to play in these bars` }));
-        continue;
-      }
-      const selected = v.id === state.view?.segment_id;
-      const what = `${handName(hands)} at ${pct}%, ${v.target_bpm} ♩ per minute`;
-      const history = v.takes ? `${v.takes} take${v.takes > 1 ? "s" : ""}, last ${GRADE_LABEL[v.last ?? ""] ?? "not graded"}` : "no takes yet";
-      grid.append(
-        h(
-          "button",
-          {
-            class: `variant${v.last ? ` grade-${v.last}` : ""}${selected ? " selected" : ""}`,
-            "aria-current": selected ? "true" : null,
-            "aria-label": `${what}; ${history}`,
-            title: `${what}\n${history}`,
-            onclick: () => void selectSegment(v.id),
-          },
-          v.takes ? String(v.takes) : "",
-        ),
-      );
-    }
+function lastSegments(): Record<string, number> {
+  try {
+    return JSON.parse(storageGet("lastSegments") ?? "{}");
+  } catch {
+    return {};
   }
-  return grid;
+}
+
+/** Open an added piece at the segment last opened in it, or its first. */
+async function openPiece(p: LibraryPiece) {
+  if (state.phase.kind !== "preview" && state.view && p.segments.some((s) => s.id === state.view!.segment_id)) {
+    setScreen("practice");
+    return;
+  }
+  const groups = groupSegments(p.segments);
+  if (!groups.length) return;
+  const remembered = lastSegments()[pieceKey(p)];
+  await selectSegment(p.segments.some((s) => s.id === remembered) ? remembered : groups[0].base.id);
+}
+
+/** The library's piece the open segment belongs to. */
+function currentPiece(): LibraryPiece | undefined {
+  const id = state.view?.segment_id;
+  return id === undefined ? undefined : state.library?.pieces.find((p) => p.segments.some((s) => s.id === id));
+}
+
+/** The open segment's bars, with all their hand and tempo variants. */
+function currentGroup(): SegmentGroup | undefined {
+  const id = state.view?.segment_id;
+  const p = currentPiece();
+  return p && groupSegments(p.segments).find((g) => g.variants.some((v) => v.id === id));
 }
 
 /** Show a repertoire piece that is not added yet: its score, and the
@@ -404,14 +491,15 @@ async function previewPiece(id: string) {
   const before = state.phase;
   try {
     state.error = null;
+    renderError();
     const piece = await state.api.previewPiece(id);
     // Something else was opened while the preview loaded: it stays.
     if (state.phase !== before) return;
     state.view = null;
     state.takes = [];
     setPhase({ kind: "preview", piece, segment: null });
-    renderLibrary();
-    renderHeading();
+    // The score pane must be shown before it is engraved, to know its width.
+    setScreen("practice");
     await score.show({ ...piece, bars: [], hands: "both" });
   } catch (e) {
     fail(e);
@@ -423,6 +511,7 @@ function previewSegment(index: number | null) {
   const p = state.phase;
   if (p.kind !== "preview") return;
   setPhase({ ...p, segment: index });
+  renderTopbar();
   const bars = index === null ? [] : p.piece.segments[index].bars;
   void score.show({ ...p.piece, bars, hands: "both" });
 }
@@ -447,13 +536,14 @@ async function addPiece(id: string) {
   if (next) await selectSegment(next.id);
   else {
     setPhase({ kind: "empty" });
-    renderHeading();
+    setScreen("library");
   }
 }
 
 async function refreshLibrary() {
   state.library = await state.api.library();
   renderLibrary();
+  if (state.screen === "practice") renderTopbar();
 }
 
 async function refreshTakes() {
@@ -466,6 +556,7 @@ async function selectSegment(id: number) {
   if (p === "label" && !confirm("Leave this take without labelling it?")) return;
   try {
     state.error = null;
+    renderError();
     state.view = await state.api.segment(id);
     state.tempo = null;
     if (state.piano) {
@@ -473,58 +564,83 @@ async function selectSegment(id: number) {
       releaseKeys();
       state.piano.base = baseFor(state.view.cue.range);
     }
+    const piece = currentPiece();
+    if (piece) storageSet("lastSegments", { ...lastSegments(), [pieceKey(piece)]: id });
     await refreshTakes();
-    // The phase first: the sidebar and heading read it (a preview's are
-    // drawn differently).
+    // The phase first: the top bar reads it (a preview's is drawn differently).
     setPhase({ kind: "ready" });
-    renderLibrary();
-    renderHeading();
+    setScreen("practice");
     await score.show(state.view);
   } catch (e) {
     fail(e);
   }
 }
 
-function renderHeading() {
-  const el = $("heading");
+/** Above the score: the way back to the pieces, the piece and segment, the
+ * segments as tabs, and Settings. */
+function renderTopbar() {
+  const el = $("topbar");
   el.innerHTML = "";
-  if (state.phase.kind === "preview") {
-    const p = state.phase.piece;
-    el.append(
-      h("h2", {}, p.title),
+  const back = h("button", { class: "ghost back", onclick: () => setScreen("library") }, "‹ Pieces");
+  let title = "";
+  let line: string[] = [];
+  let tabs: HTMLElement[] = [];
+  const ph = state.phase;
+  if (ph.kind === "preview") {
+    const p = ph.piece;
+    title = p.title;
+    line = ["Preview", p.composer, `level ${p.level}`, p.time, `${p.tempo} bpm`];
+    tabs = p.segments.map((seg, i) =>
       h(
-        "div",
-        { class: "seg-line" },
-        h("span", {}, ["Preview", p.composer, `level ${p.level}`, p.time, `target ${p.tempo} quarter notes per minute`].join(" · ")),
+        "button",
+        {
+          class: "tab",
+          "aria-pressed": String(ph.segment === i),
+          title: ph.segment === i ? "Clear the shading" : `Shade ${seg.description} on the score`,
+          onclick: () => previewSegment(ph.segment === i ? null : i),
+        },
+        barsLabel(seg.spec),
       ),
-      h("div", { class: "muted small" }, p.credit),
     );
-    return;
+  } else {
+    const v = state.view;
+    if (!v) return;
+    title = v.title;
+    const hands = handsOf(v);
+    const pct = percentOf(v);
+    line = [
+      v.spec === "all" ? "Whole piece" : capitalize(v.description),
+      hands === "both" ? (pct < 100 ? "Both hands" : "") : handName(hands),
+      pct < 100 ? `${pct}% tempo` : "",
+      `${v.cue.beats}/${v.cue.beat_type}`,
+      `target ${v.target_bpm} bpm`,
+    ].filter(Boolean);
+    const piece = currentPiece();
+    const open = currentGroup();
+    tabs = piece
+      ? groupSegments(piece.segments).map((g) =>
+          h(
+            "button",
+            {
+              class: "tab",
+              "aria-pressed": String(g.key === open?.key),
+              // The same hands and tempo in other bars, where there are such.
+              onclick: () => g.key !== open?.key && void selectSegment((variantAt(g, hands, pct) ?? g.base).id),
+            },
+            barsLabel(g.base.spec),
+            gradeDot(groupProgress(g).last),
+          ),
+        )
+      : [];
   }
-  const v = state.view;
-  if (!v) return;
   el.append(
-    h("h2", {}, v.title),
-    h(
-      "div",
-      { class: "seg-line" },
-      h("span", { class: "key" }),
-      h(
-        "span",
-        {},
-        [
-          v.spec === "all" ? "Whole piece" : capitalize(v.description),
-          handsOf(v) === "both" ? (percentOf(v) < 100 ? "Both hands" : null) : handName(handsOf(v)),
-          percentOf(v) < 100 ? `${percentOf(v)}% tempo` : null,
-          `${v.cue.beats}/${v.cue.beat_type}`,
-          `target ${v.target_bpm} quarter notes per minute`,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      ),
-    ),
+    h("div", { class: "topbar-row" }, back, h("div", { class: "titles" }, h("h2", {}, title), h("div", { class: "seg-line" }, line.join(" · "))), settingsButton()),
   );
-  if (v.credit) el.append(h("div", { class: "muted small" }, v.credit));
+  if (tabs.length > 1 || ph.kind === "preview") {
+    const row = h("div", { class: "tabs", role: "group", "aria-label": "Segments" }, ...tabs);
+    el.append(row);
+    row.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
 }
 
 function capitalize(s: string): string {
@@ -538,15 +654,10 @@ function renderPanel() {
   stopHold();
   const el = $("panel");
   el.innerHTML = "";
-  if (state.error) {
-    el.append(
-      h("div", { class: "error", role: "alert" }, state.error, h("button", { class: "ghost", onclick: () => ((state.error = null), renderPanel()) }, "Dismiss")),
-    );
-  }
   const p = state.phase;
   switch (p.kind) {
     case "empty":
-      el.append(h("p", { class: "muted" }, "Pick a segment to practise. Each piece's bars are already split into short phrases. Preview a piece you have not added to see its score first."));
+      el.append(h("p", { class: "muted" }, "Choose a piece."));
       break;
     case "preview":
       el.append(...previewPanel(p));
@@ -555,13 +666,13 @@ function renderPanel() {
       el.append(...readyPanel());
       break;
     case "starting":
-      el.append(h("div", { class: "big-status" }, "Opening the piano…"));
+      el.append(h("div", { class: "recbar" }, h("span"), h("div", { class: "big-status" }, "Opening the piano…"), stopButton()));
       break;
     case "recording":
       el.append(...recordingPanel(p));
       break;
     case "saving":
-      el.append(h("div", { class: "big-status" }, "Grading…"), ...p.notices.map((n) => h("p", { class: "notice" }, n)));
+      el.append(h("div", { class: "recbar" }, h("span"), h("div", { class: "big-status" }, "Grading…"), h("span")), ...p.notices.map((n) => h("p", { class: "notice" }, n)));
       break;
     case "label":
       el.append(...labelPanel(p));
@@ -573,56 +684,80 @@ function renderPanel() {
   syncKeyboard();
 }
 
+function credit(text: string | null | undefined): Node[] {
+  return text ? [h("p", { class: "credit muted" }, text)] : [];
+}
+
 function previewPanel(p: Extract<Phase, { kind: "preview" }>): Node[] {
   const piece = p.piece;
   const segs = piece.segments;
   return [
-    h("p", {}, "Not in your practice yet. Adding it defines these segments, each with hand and tempo variants."),
+    h("h3", { class: "first" }, "Not in your practice yet"),
+    h("p", { class: "muted small" }, `Adding it defines ${segs.length} segment${segs.length === 1 ? "" : "s"}, each with hand and tempo variants. Tap one above the score to shade its bars.`),
     h(
       "button",
       { class: "primary wide", onclick: () => void addPiece(piece.piece_id) },
       p.segment === null ? "Add this piece" : `Add this piece and open ${barsLabel(segs[p.segment].spec).toLowerCase()}`,
     ),
-    h("h3", {}, "Segments"),
-    h(
-      "ul",
-      { class: "segments preview-segments" },
-      ...segs.map((seg, i) =>
-        h(
-          "li",
-          {},
-          h(
-            "button",
-            {
-              class: `segment${p.segment === i ? " selected" : ""}`,
-              "aria-pressed": String(p.segment === i),
-              title: p.segment === i ? "Clear the shading" : `Shade ${seg.description} on the score`,
-              onclick: () => previewSegment(p.segment === i ? null : i),
-            },
-            h("span", { class: "seg-bars" }, barsLabel(seg.spec)),
-            h("span", { class: "seg-meta" }, `${seg.notes} notes`),
-          ),
-        ),
-      ),
-    ),
-    h(
-      "div",
-      { class: "tags" },
-      ...piece.tags.map((t) => h("span", { class: "tag static" }, tagLabel(t))),
-    ),
+    h("div", { class: "tags" }, ...piece.tags.map((t) => h("span", { class: "tag static" }, tagLabel(t)))),
+    ...credit(piece.credit),
   ];
+}
+
+/** Which hands, and how fast: the open segment's variants, as two rows. */
+function variantPicker(): Node[] {
+  const g = currentGroup();
+  const v = state.view;
+  if (!g || !v || g.variants.length < 2) return [];
+  const hands = handsOf(v);
+  const pct = percentOf(v);
+  const short: Record<Hands, string> = { both: "Both", right: "Right", left: "Left" };
+  const handsRow = h(
+    "div",
+    { class: "segmented", role: "radiogroup", "aria-label": "Hands" },
+    ...HAND_ROWS.map((x) => {
+      const target = variantAt(g, x, pct) ?? g.variants.find((o) => handsOf(o) === x);
+      return h(
+        "button",
+        {
+          role: "radio",
+          "aria-checked": String(x === hands),
+          "aria-label": handName(x),
+          disabled: !target,
+          title: target ? null : `${handName(x)}: nothing to play in these bars`,
+          onclick: () => x !== hands && target && void selectSegment(target.id),
+        },
+        h("span", {}, short[x], gradeDot(target?.last ?? null)),
+      );
+    }),
+  );
+  const speedRow = h(
+    "div",
+    { class: "segmented", role: "radiogroup", "aria-label": "Speed" },
+    ...TEMPO_COLUMNS.map((x) => {
+      const target = variantAt(g, hands, x);
+      return h(
+        "button",
+        {
+          role: "radio",
+          "aria-checked": String(x === pct),
+          "aria-label": `${x}%`,
+          disabled: !target,
+          onclick: () => x !== pct && target && void selectSegment(target.id),
+        },
+        h("span", {}, `${x}%`, gradeDot(target?.last ?? null)),
+        target ? h("small", {}, `${target.target_bpm} bpm`) : null,
+      );
+    }),
+  );
+  return [h("div", { class: "variant-picker" }, h("div", { class: "field" }, h("span", {}, "Hands"), handsRow), h("div", { class: "field" }, h("span", {}, "Speed"), speedRow))];
 }
 
 function readyPanel(): Node[] {
   const v = state.view!;
   const s = state.settings;
-  const set = (patch: Partial<Settings>) => {
-    Object.assign(s, patch);
-    saveSettings(s);
-    renderPanel();
-  };
   const cue = v.cue;
-  const out: Node[] = [];
+  const out: Node[] = [...variantPicker()];
   out.push(
     h(
       "div",
@@ -632,53 +767,23 @@ function readyPanel(): Node[] {
         ? h("div", {}, capitalize(cue.first.position), cue.first.after_rest ? " (after a rest)" : "", h("div", { class: "first-notes" }, cue.first.hands.join(" · ")))
         : h("div", {}, "No notes to play"),
     ),
+    h("button", { class: "record", onclick: () => void startTake(), title: "Space" }, h("span", { class: "dot" }), "Record"),
+    h("p", { class: "muted small center hint" }, "Space starts and stops. It ends by itself after the last bar."),
   );
-  out.push(
-    h(
-      "div",
-      { class: "controls" },
-      h(
-        "label",
-        { class: "toggle" },
-        h("input", { type: "checkbox", checked: s.cold, onchange: (e: Event) => set({ cold: (e.target as HTMLInputElement).checked }) }),
-        h("span", {}, "Cold attempt", h("small", {}, "The first unguided play of these bars today; it can count as the day's review.")),
-      ),
-      h("div", { class: "field" }, h("span", {}, "Tempo"), tempoStepper(v.target_bpm)),
-      h(
-        "div",
-        { class: "field" },
-        h("span", {}, "Count-in"),
-        segmented(
-          "Count-in",
-          [
-            ["0", "None"],
-            ["1", "One bar"],
-            ["2", "Two bars"],
-          ],
-          String(s.countIn),
-          (x) => set({ countIn: Number(x) }),
-        ),
-      ),
-    ),
-  );
-  out.push(
-    h(
-      "button",
-      { class: "record", onclick: () => void startTake(), title: "Space" },
-      h("span", { class: "dot" }),
-      "Record",
-    ),
-    h("p", { class: "muted small center" }, "The take ends by itself one beat after the last bar, or after 4 s of silence. Space starts and stops it too."),
-  );
-  if (s.keyboard) out.push(h("p", { class: "notice" }, "You will play on the computer keyboard, not the piano (see Piano and clicks)."));
-  out.push(settingsDetails(set));
+  // What would stop a take, or change where it is played, shows here; the
+  // fix is in Settings.
+  const problem = s.keyboard
+    ? "You will play on the computer keyboard, not the piano."
+    : state.portsError ?? (state.ports && state.ports.inputs.length > 1 && !s.port ? "Several MIDI inputs: choose the piano." : null);
+  if (problem) out.push(h("div", { class: "notice with-action" }, h("span", {}, problem), h("button", { class: "ghost", onclick: () => openSettings() }, "Settings")));
+  out.push(takeOptions(v.target_bpm));
   if (state.takes.length) {
     out.push(
       h("h3", {}, "Earlier takes"),
       h(
         "ul",
         { class: "takes" },
-        ...state.takes.slice(0, 8).map((t) =>
+        ...state.takes.slice(0, 6).map((t) =>
           h(
             "li",
             {},
@@ -694,7 +799,65 @@ function readyPanel(): Node[] {
       ),
     );
   }
+  out.push(...credit(v.credit));
   return out;
+}
+
+const COUNT_IN: [string, string][] = [
+  ["0", "None"],
+  ["1", "One bar"],
+  ["2", "Two bars"],
+];
+
+/** "100 bpm · 1-bar count-in · cold": the take's options at a glance. */
+function optionsSummary(target: number): string {
+  const s = state.settings;
+  const t = state.tempo ?? target;
+  return [
+    `${t} bpm${state.tempo !== null ? ` (target ${target})` : ""}`,
+    s.countIn ? `${s.countIn}-bar count-in` : "no count-in",
+    s.cold ? "cold" : "practice",
+    s.metronome ? "metronome" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** The take's own options, folded under a line that says what they are. */
+function takeOptions(target: number): HTMLElement {
+  const s = state.settings;
+  const set = (patch: Partial<Settings>) => {
+    Object.assign(s, patch);
+    storageSet("settings", s);
+    renderPanel();
+  };
+  const d = h(
+    "details",
+    {
+      class: "options",
+      // Every change of option redraws the panel: the new one opens as this one was.
+      ontoggle: (e: Event) => (state.optionsOpen = (e.target as HTMLDetailsElement).open),
+    },
+    h("summary", {}, "Take options", h("span", { id: "options-summary", class: "muted small" }, optionsSummary(target))),
+  );
+  d.open = state.optionsOpen;
+  d.append(
+    h("div", { class: "field" }, h("span", {}, "Tempo"), tempoStepper(target)),
+    h("div", { class: "field" }, h("span", {}, "Count-in"), segmented("Count-in", COUNT_IN, String(s.countIn), (x) => set({ countIn: Number(x) }))),
+    h(
+      "label",
+      { class: "toggle" },
+      h("input", { type: "checkbox", checked: s.cold, onchange: (e: Event) => set({ cold: (e.target as HTMLInputElement).checked }) }),
+      h("span", {}, "Cold attempt", h("small", {}, "The first unguided play of these bars today; it can count as the day's review.")),
+    ),
+    h(
+      "label",
+      { class: "toggle" },
+      h("input", { type: "checkbox", checked: s.metronome, onchange: (e: Event) => set({ metronome: (e.target as HTMLInputElement).checked }) }),
+      h("span", {}, "Metronome while playing", h("small", {}, "Guidance: such a take is not a cold review.")),
+    ),
+  );
+  return d;
 }
 
 const TEMPO_MIN = 20;
@@ -708,10 +871,12 @@ function tempoStepper(target: number): HTMLElement {
   const reset = h("button", { class: "ghost stepper-reset", onclick: () => setTempo(target) }, `Back to ${target}`);
   const show = () => {
     const t = state.tempo ?? target;
-    value.replaceChildren(h("strong", {}, String(t)), h("small", {}, "♩ per minute"));
+    value.replaceChildren(h("strong", {}, String(t)), h("small", {}, "bpm"));
     reset.hidden = state.tempo === null;
     down.disabled = t <= TEMPO_MIN;
     up.disabled = t >= TEMPO_MAX;
+    const summary = document.getElementById("options-summary");
+    if (summary) summary.textContent = optionsSummary(target);
   };
   const setTempo = (t: number) => {
     t = Math.min(TEMPO_MAX, Math.max(TEMPO_MIN, t));
@@ -778,19 +943,34 @@ function segmented(label: string, options: [string, string][], value: string, on
   );
 }
 
-function settingsDetails(set: (p: Partial<Settings>) => void): HTMLElement {
+// --------------------------------------------------------------- settings
+
+function openSettings() {
+  state.settingsShown = true;
+  renderSettings();
+  document.querySelector<HTMLElement>("#settings .sheet-close")?.focus();
+}
+
+function closeSettings() {
+  state.settingsShown = false;
+  renderSettings();
+}
+
+/** The piano, the clicks and the computer keyboard: set once, so kept out
+ * of the way in a sheet over the window. */
+function renderSettings() {
+  const el = $("settings");
+  el.hidden = !state.settingsShown;
+  el.innerHTML = "";
+  if (!state.settingsShown) return;
   const s = state.settings;
   const ports = state.ports;
-  const d = h(
-    "details",
-    {
-      class: "settings",
-      // Every change of setting redraws the panel: the new one opens as this one was.
-      ontoggle: (e: Event) => (state.settingsOpen = (e.target as HTMLDetailsElement).open),
-    },
-    h("summary", {}, "Piano and clicks"),
-  );
-  if (state.portsError) d.append(h("p", { class: "notice" }, state.portsError));
+  const set = (patch: Partial<Settings>) => {
+    Object.assign(s, patch);
+    storageSet("settings", s);
+    renderSettings();
+    renderPanel();
+  };
   const inputs: [string, string][] = [["", "Automatic: the only input"]];
   for (const n of ports?.inputs ?? []) inputs.push([n, n]);
   // A saved port that is not connected now stays choosable, as with a select.
@@ -798,10 +978,11 @@ function settingsDetails(set: (p: Partial<Settings>) => void): HTMLElement {
   const outputs: [string, string][] = [["", s.keyboard ? "This window (no MIDI)" : "Named like the input"]];
   for (const n of ports?.outputs ?? []) outputs.push([n, n]);
   if (s.clickPort && !outputs.some(([v]) => v === s.clickPort)) outputs.push([s.clickPort, `${s.clickPort} (not found)`]);
-  // A problem with the piano shows whatever was chosen before; otherwise it
-  // opens by itself only until it is first opened or closed.
-  d.open = !!state.portsError || (state.settingsOpen ?? (ports !== null && ports.inputs.length > 1 && !s.port));
-  d.append(
+  const sheet = h(
+    "div",
+    { class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "settings-title" },
+    h("div", { class: "sheet-head" }, h("h2", { id: "settings-title" }, "Settings"), h("button", { class: "primary sheet-close", onclick: closeSettings }, "Done")),
+    state.portsError ? h("p", { class: "notice" }, state.portsError) : null,
     h(
       "label",
       { class: "toggle" },
@@ -809,6 +990,7 @@ function settingsDetails(set: (p: Partial<Settings>) => void): HTMLElement {
       h("span", {}, "Computer keyboard instead of the piano", h("small", {}, "To try things out without MIDI: a piano appears at the bottom, played by touch, with the mouse or with the letters on its keys. Notes sound in this window; during a take, they and the clicks go to the MIDI output chosen under Clicks to, if any.")),
     ),
     h("div", { class: "field stacked" }, h("span", {}, "MIDI input"), segmented("MIDI input", inputs, s.port ?? "", (v) => set({ port: v || null }), true)),
+    h("button", { class: "ghost", onclick: () => void loadPorts() }, "Look for the piano again"),
     h(
       "div",
       { class: "field stacked" },
@@ -826,15 +1008,9 @@ function settingsDetails(set: (p: Partial<Settings>) => void): HTMLElement {
       ),
     ),
     h("div", { class: "field stacked" }, h("span", {}, "Clicks to"), segmented("Clicks to", outputs, s.clickPort ?? "", (v) => set({ clickPort: v || null }), true)),
-    h(
-      "label",
-      { class: "toggle" },
-      h("input", { type: "checkbox", checked: s.metronome, onchange: (e: Event) => set({ metronome: (e.target as HTMLInputElement).checked }) }),
-      h("span", {}, "Metronome while playing", h("small", {}, "Guidance: such a take is not a cold review.")),
-    ),
-    h("button", { class: "ghost", onclick: () => void loadPorts() }, "Look for the piano again"),
+    state.library ? h("p", { class: "muted small log" }, "Event log: ", state.library.db_path) : null,
   );
-  return d;
+  el.append(sheet);
 }
 
 async function loadPorts() {
@@ -846,11 +1022,19 @@ async function loadPorts() {
     state.portsError = String(e);
   }
   renderPanel();
+  renderSettings();
 }
 
+// -------------------------------------------------------------- recording
+
+function stopButton(): HTMLElement {
+  return h("button", { class: "stop", onclick: () => void state.api.stopTake(), title: "Space" }, h("span", { class: "square" }), "Stop");
+}
+
+/** During a take, a strip above the score: how long and how many notes,
+ * the count-in or the bar being played, and Stop. */
 function recordingPanel(p: Extract<Phase, { kind: "recording" }>): Node[] {
   const v = state.view!;
-  const out: Node[] = [];
   const counter = h("div", { class: "count", "aria-live": "assertive" });
   if (!p.playing && p.count) {
     const per = v.cue.beats_per_bar;
@@ -871,27 +1055,34 @@ function recordingPanel(p: Extract<Phase, { kind: "recording" }>): Node[] {
         "div",
         { class: "bar-now" },
         h("span", { class: "bar-label" }, `Bar ${b.bar}`),
-        h("span", { class: "bar-of" }, [repeated ? `pass ${b.pass}` : null, `${p.bar + 1} of ${bars.length}`].filter(Boolean).join(" · ")),
-        h("span", { class: "bar-track" }, ...bars.map((_, i) => h("span", { class: i === p.bar ? "now" : i < p.bar! ? "past" : "" }))),
+        h(
+          "span",
+          { class: "bar-side" },
+          h("span", { class: "bar-of" }, [repeated ? `pass ${b.pass}` : null, `${p.bar + 1} of ${bars.length}`].filter(Boolean).join(" · ")),
+          h("span", { class: "bar-track" }, ...bars.map((_, i) => h("span", { class: i === p.bar ? "now" : i < p.bar! ? "past" : "" }))),
+        ),
       ),
     );
   } else {
     counter.append(h("span", { class: "play" }, "Play"));
   }
-  out.push(counter);
   const secs = Math.floor((Date.now() - p.since) / 1000);
-  out.push(
+  return [
     h(
       "div",
-      { class: "rec-line" },
-      h("span", { class: "rec-dot" }),
-      `Recording · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} · ${p.notes} note${p.notes === 1 ? "" : "s"}`,
+      { class: "recbar" },
+      h(
+        "div",
+        { class: "rec-line" },
+        h("span", { class: "rec-dot" }),
+        h("span", {}, `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`),
+        h("span", { class: "muted" }, `${p.notes} note${p.notes === 1 ? "" : "s"}`),
+      ),
+      counter,
+      stopButton(),
     ),
     ...p.notices.map((n) => h("p", { class: "notice" }, n)),
-    h("button", { class: "stop", onclick: () => void state.api.stopTake(), title: "Space" }, "Stop"),
-    h("p", { class: "muted small center" }, "It stops by itself one beat after the last bar, or after 4 s of silence."),
-  );
-  return out;
+  ];
 }
 
 async function startTake() {
@@ -907,6 +1098,10 @@ async function startTake() {
     // Record (a click or Space) is a gesture, which lets audio start.
     synth.start();
   }
+  // The score is engraved large before the count-in, not during it.
+  await score.setLarge(true);
+  // Stopped (Space) before it started.
+  if ((state.phase as Phase).kind !== "starting") return;
   try {
     await state.api.startTake({
       segment: v.segment_id,
@@ -979,10 +1174,11 @@ function onSaved(s: Saved) {
 
 // ------------------------------------------------------------------ label
 
+/** Your own grade first; once it is chosen, the slips you noticed. */
 function labelPanel(p: Extract<Phase, { kind: "label" }>): Node[] {
   const v = state.view!;
   const out: Node[] = [];
-  out.push(h("h3", {}, "How did that go?"), h("p", { class: "muted small" }, "Your own judgement, before you see the evaluator's. It is how the grading is checked."));
+  out.push(h("h3", { class: "first" }, "How did that go?"), h("p", { class: "muted small" }, "Your own grade, before you see the evaluator's."));
   out.push(
     h(
       "div",
@@ -1002,9 +1198,13 @@ function labelPanel(p: Extract<Phase, { kind: "label" }>): Node[] {
       ),
     ),
   );
+  if (!p.rating) {
+    out.push(h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => void showReport(p.saved.take_id, p.saved, null) }, "Skip")));
+    return out;
+  }
   out.push(
     h("h3", {}, "Slips you noticed"),
-    h("p", { class: "muted small" }, "Choose what happened, then tap the note (or the bar) on the score."),
+    h("p", { class: "muted small" }, "Optional. Choose what happened, then tap the note (or the bar) on the score."),
     h(
       "div",
       { class: "kinds", role: "radiogroup", "aria-label": "What happened" },
@@ -1042,27 +1242,27 @@ function labelPanel(p: Extract<Phase, { kind: "label" }>): Node[] {
     );
   }
   if (p.message) out.push(h("p", { class: "notice" }, p.message));
-  out.push(
-    p.slips.length
-      ? h(
-          "ul",
-          { class: "slips" },
-          ...p.slips.map((s, i) =>
-            h(
-              "li",
-              {},
-              describeSlip(s),
-              h("button", { class: "ghost remove", "aria-label": `Remove ${describeSlip(s)}`, onclick: () => ((p.slips = p.slips.filter((_, j) => j !== i)), renderPanel()) }, "×"),
-            ),
+  if (p.slips.length) {
+    out.push(
+      h(
+        "ul",
+        { class: "slips" },
+        ...p.slips.map((s, i) =>
+          h(
+            "li",
+            {},
+            describeSlip(s),
+            h("button", { class: "ghost remove", "aria-label": `Remove ${describeSlip(s)}`, onclick: () => ((p.slips = p.slips.filter((_, j) => j !== i)), renderPanel()) }, "×"),
           ),
-        )
-      : h("p", { class: "muted small" }, "None noted yet; a clean take needs none."),
-  );
+        ),
+      ),
+    );
+  }
   out.push(
     h(
       "div",
       { class: "row" },
-      h("button", { class: "primary", disabled: !p.rating, onclick: () => void submitLabel(p) }, "Save and see the report"),
+      h("button", { class: "primary", onclick: () => void submitLabel(p) }, "Save and see the report"),
       h("button", { class: "ghost", onclick: () => void showReport(p.saved.take_id, p.saved, null) }, "Skip"),
     ),
   );
@@ -1072,6 +1272,8 @@ function labelPanel(p: Extract<Phase, { kind: "label" }>): Node[] {
 function onSpot(spot: ScoreSpot) {
   const p = state.phase;
   if (p.kind !== "label" || !state.view) return;
+  // The slips come after the grade.
+  if (!p.rating) return;
   const s = slipAt(state.view, spot, p.slipKind, p.pass);
   if (typeof s === "string") p.message = s;
   else {
@@ -1113,6 +1315,7 @@ async function showReport(takeId: number, saved: Saved | null, heldOut: boolean 
   }
 }
 
+/** The grade and what to do next first; the findings after; the rest folded. */
 function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
   const r = p.result;
   const e = r.evaluation;
@@ -1125,21 +1328,8 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
       h("div", { class: "verdict-grade" }, GRADE_LABEL[grade]),
       h("div", { class: "verdict-why" }, e.outcome.status === "graded" ? e.outcome.reasons.join("; ") : e.outcome.reason),
     ),
-    h("p", { class: "muted small" }, `Take ${r.take.id} · ${r.take.practice_day} · ${r.take.mode === "cold" ? "cold attempt" : "practice"}`),
+    h("p", { class: "summary" }, summaryLine(e)),
   );
-  if (r.take.mode === "cold") {
-    out.push(
-      h(
-        "p",
-        { class: "small" },
-        r.take.cold_review
-          ? p.saved
-            ? "This counts as today's cold review."
-            : `This was the cold review of ${r.take.practice_day}.`
-          : `Not a cold review${p.saved?.cold_note ? `: ${p.saved.cold_note}` : ""}.`,
-      ),
-    );
-  }
   if (r.label) {
     const agree = r.label.rating === grade;
     out.push(
@@ -1151,7 +1341,14 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
       ),
     );
   }
-  out.push(h("p", {}, summaryLine(e)));
+  out.push(
+    h(
+      "div",
+      { class: "row" },
+      h("button", { class: "record", onclick: () => void startTake(), title: "Space" }, h("span", { class: "dot" }), "Record again"),
+      h("button", { class: "ghost", onclick: () => (score.setResults([], []), setPhase({ kind: "ready" })) }, "Done"),
+    ),
+  );
   const pitch = e.findings.map((f, i) => [f, i] as const).filter(([f]) => ["wrong_note", "missed_note", "extra_note"].includes(f.kind));
   const flow = e.findings.map((f, i) => [f, i] as const).filter(([f]) => ["hesitation", "stop", "restart"].includes(f.kind));
   for (const [title, list] of [
@@ -1179,14 +1376,23 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
       ),
     );
   }
-  out.push(h("h3", {}, "Timing"), h("ul", { class: "plain" }, ...timingLines(e).map((t) => h("li", {}, t))));
-  out.push(h("details", { class: "full" }, h("summary", {}, "Full report"), h("pre", {}, r.report)));
+  const cold =
+    r.take.mode === "cold"
+      ? r.take.cold_review
+        ? p.saved
+          ? "This counts as today's cold review."
+          : `This was the cold review of ${r.take.practice_day}.`
+        : `Not a cold review${p.saved?.cold_note ? `: ${p.saved.cold_note}` : ""}.`
+      : null;
   out.push(
     h(
-      "div",
-      { class: "row" },
-      h("button", { class: "record", onclick: () => void startTake(), title: "Space" }, h("span", { class: "dot" }), "Record again"),
-      h("button", { class: "ghost", onclick: () => (score.setResults([], []), setPhase({ kind: "ready" })) }, "Done"),
+      "details",
+      { class: "full" },
+      h("summary", {}, "Timing and details"),
+      h("p", { class: "muted small" }, `Take ${r.take.id} · ${r.take.practice_day} · ${r.take.mode === "cold" ? "cold attempt" : "practice"}`),
+      cold ? h("p", { class: "small" }, cold) : null,
+      h("ul", { class: "plain" }, ...timingLines(e).map((t) => h("li", {}, t))),
+      h("pre", {}, r.report),
     ),
   );
   return out;
@@ -1217,7 +1423,7 @@ function onMark(target: { noteId?: number; markerKey?: string }) {
 /** The keys of the computer keyboard in keyboard mode; true if one was used. */
 function onPianoKey(e: KeyboardEvent, down: boolean): boolean {
   const piano = state.piano;
-  if (!piano || e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (!piano || e.ctrlKey || e.metaKey || e.altKey || state.settingsShown) return false;
   if ((e.target as HTMLElement).closest?.("input, select, textarea")) return false;
   if (down && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
     e.preventDefault();
@@ -1274,12 +1480,16 @@ function syncKeyboard() {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (state.settingsShown) {
+    if (e.key === "Escape") closeSettings();
+    return;
+  }
   if (onPianoKey(e, true)) return;
   if (e.code !== "Space" || e.repeat) return;
   const t = e.target as HTMLElement;
   if (t.closest("input, select, textarea, button, summary")) return;
   const p = state.phase.kind;
-  if (p === "ready" || p === "report") {
+  if ((p === "ready" || p === "report") && state.screen === "practice") {
     e.preventDefault();
     void startTake();
   } else if (p === "recording" || p === "starting") {
@@ -1292,10 +1502,12 @@ async function main() {
   score = new ScoreView($("score"));
   score.onSpot = onSpot;
   score.onMark = onMark;
+  // A tap on the dimmed window around the sheet closes it.
+  $("settings").addEventListener("click", (e) => e.target === e.currentTarget && closeSettings());
   try {
     state.api = await backend();
   } catch (e) {
-    $("panel").textContent = String(e);
+    fail(e);
     return;
   }
   await state.api.onTake({

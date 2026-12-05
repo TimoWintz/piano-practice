@@ -1,7 +1,7 @@
 // Hand and tempo variants: each segment comes as both hands, right hand and
 // left hand, at 60, 80 and 100 % of its target tempo. Each variant is a
-// segment of its own (practice::variants); the library shows them as one
-// row with a grid.
+// segment of its own (practice::variants); the practice panel shows them
+// as two rows of buttons, hands and speed.
 
 import type { Hands, SegmentSummary } from "./types";
 

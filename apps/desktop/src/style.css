@@ -175,16 +175,69 @@ input[type="checkbox"]:checked::after {
   outline-offset: 2px;
 }
 
+/* Two screens. The pieces fill the window; a piece's practice is the
+   score with the panel beside it, under the top bar. During a take
+   (.focus) the panel becomes a strip above a full-width score. */
 #app {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr) 380px;
-  grid-template-rows: minmax(0, 1fr) auto;
   height: 100vh;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "top top"
+    "stage panel"
+    "keys keys";
+}
+
+#app[data-screen="library"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "library"
+    "keys";
+}
+
+#app[data-screen="library"] > :is(#topbar, #stage, #panel),
+#app[data-screen="practice"] > #library {
+  display: none;
+}
+
+#app.focus {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "panel"
+    "stage"
+    "keys";
+}
+
+#app.focus > #topbar {
+  display: none;
+}
+
+#library {
+  grid-area: library;
+}
+
+#topbar {
+  grid-area: top;
+}
+
+#stage {
+  grid-area: stage;
+}
+
+#panel {
+  grid-area: panel;
+}
+
+#keyboard {
+  grid-area: keys;
 }
 
 @media (max-width: 1080px) {
-  #app {
-    grid-template-columns: 250px minmax(0, 1fr) 330px;
+  #app[data-screen="practice"]:not(.focus) {
+    grid-template-columns: minmax(0, 1fr) 320px;
   }
 }
 
@@ -192,26 +245,64 @@ input[type="checkbox"]:checked::after {
 
 #library {
   overflow-y: auto;
-  border-right: 1px solid var(--line);
-  padding: 16px 12px 24px;
+  padding: 20px 24px 32px;
 }
 
-#library h1 {
-  font-size: 1.05rem;
-  margin: 0 4px 16px;
+#library > * {
+  max-width: 1180px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.library-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.library-head h1 {
+  flex: 1;
+  font-size: 1.4rem;
+  margin: 0;
   letter-spacing: 0.01em;
 }
 
-/* Search, levels, tag and order, above the pieces. */
+.back-to {
+  max-width: 420px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.settings-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.settings-open span {
+  font-size: 0.9rem;
+}
+
+/* Search and the filters, above the pieces. */
 .library-tools {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 0 4px 14px;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.search-row {
+  display: flex;
+  gap: 8px;
 }
 
 .search-box {
   position: relative;
+  flex: 1;
+  max-width: 560px;
 }
 
 .search-box input[type="search"] {
@@ -247,8 +338,46 @@ input[type="checkbox"]:checked::after {
   display: none;
 }
 
-.tools-label {
-  margin-top: 4px;
+.filters-toggle[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.badge {
+  display: inline-block;
+  min-width: 1.4em;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.badge[hidden] {
+  display: none;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 28px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.filters[hidden] {
+  display: none;
+}
+
+.filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 
 .chips {
@@ -287,9 +416,7 @@ input[type="checkbox"]:checked::after {
 #library-count {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 4px;
+  gap: 12px;
 }
 
 #library-count:empty {
@@ -315,38 +442,40 @@ input[type="checkbox"]:checked::after {
   margin: 0 4px;
 }
 
-.piece {
-  margin-bottom: 14px;
+/* The pieces, as cards: an added one opens, another is previewed. */
+#library-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
 }
 
-.piece-head {
+.piece {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  padding: 0 4px 4px;
-}
-
-/* A piece not added yet: the whole head is the button that previews it. */
-button.piece-head {
-  width: 100%;
+  gap: 2px;
   min-height: var(--tap);
-  padding: 8px 10px;
+  padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: none;
+  border-radius: 10px;
+  background: var(--surface);
   text-align: left;
 }
 
-button.piece-head[aria-pressed="true"] {
-  border-color: var(--accent);
-  box-shadow: inset 3px 0 0 var(--accent);
-  background: var(--tint);
+.piece.previewable {
+  background: none;
+  border-style: dashed;
 }
 
-.piece-hint {
-  margin-top: 4px;
-  color: var(--accent);
-  font-weight: 700;
+.piece.open {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+@media (hover: hover) {
+  .piece:hover {
+    border-color: var(--accent);
+  }
 }
 
 .piece-title {
@@ -354,115 +483,18 @@ button.piece-head[aria-pressed="true"] {
   line-height: 1.25;
 }
 
-.segments {
-  list-style: none;
-  margin: 2px 0 0;
-  padding: 0;
-}
-
-.segment {
+.piece-status {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: var(--tap);
-  padding: 6px 10px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  text-align: left;
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .segment:hover {
-    background: var(--surface);
-  }
-}
-
-.segment.selected {
-  background: var(--band);
-  font-weight: 700;
-}
-
-.seg-meta {
-  display: flex;
   gap: 6px;
-  align-items: center;
-  color: var(--muted);
-  font-size: 0.82rem;
-  font-weight: normal;
-  white-space: nowrap;
-}
-
-/* A segment's hand and tempo variants: rows of hands, columns of tempo. */
-.variants {
-  display: grid;
-  grid-template-columns: auto repeat(3, minmax(0, 1fr));
-  gap: 4px;
-  align-items: center;
-  margin: 4px 0 8px;
-  padding: 0 8px;
-  font-size: 0.85rem;
-}
-
-.variants-head {
-  color: var(--muted);
-  text-align: center;
-}
-
-.variants-hand {
-  padding-right: 6px;
+  margin-top: auto;
+  padding-top: 8px;
   color: var(--muted);
 }
 
-.variant {
-  height: 40px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-  font-size: 0.9rem;
+.piece-hint {
+  color: var(--accent);
   font-weight: 700;
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .variant:hover {
-    border-color: var(--accent);
-  }
-}
-
-.variant.grade-again {
-  border-color: var(--again);
-  box-shadow: inset 0 -3px 0 var(--again);
-}
-
-.variant.grade-hard {
-  border-color: var(--hard);
-  box-shadow: inset 0 -3px 0 var(--hard);
-}
-
-.variant.grade-good {
-  border-color: var(--good);
-  box-shadow: inset 0 -3px 0 var(--good);
-}
-
-.variant.grade-easy {
-  border-color: var(--easy);
-  box-shadow: inset 0 -3px 0 var(--easy);
-}
-
-.variant.selected {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink);
-}
-
-.variant.missing {
-  border-style: dashed;
-  background: none;
-  cursor: default;
 }
 
 .log {
@@ -479,33 +511,105 @@ button.piece-head[aria-pressed="true"] {
   min-height: 0;
 }
 
-#heading {
-  padding: 14px 20px 10px;
+/* Above the score: back, the piece and segment, Settings; the segments as tabs. */
+#topbar {
+  padding: 10px 16px 0;
   border-bottom: 1px solid var(--line);
 }
 
-#heading:empty {
-  display: none;
+.topbar-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 10px;
 }
 
-#heading h2 {
-  margin: 0 0 2px;
-  font-size: 1.2rem;
+.topbar-row .back {
+  flex: none;
+}
+
+.titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.titles h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  line-height: 1.25;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .seg-line {
   color: var(--accent);
   font-weight: 700;
+  font-size: 0.92rem;
 }
 
-.key {
+.tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: var(--tap);
+  padding: 6px 14px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--muted);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .tab:hover {
+    color: var(--ink);
+  }
+}
+
+.tab[aria-pressed="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--ink);
+}
+
+.dot-grade {
   display: inline-block;
-  width: 0.9em;
-  height: 0.9em;
-  margin-right: 6px;
-  vertical-align: -0.1em;
-  background: var(--band);
-  border: 1px solid rgba(0, 0, 0, 0.15);
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: 5px;
+  border-radius: 50%;
+  vertical-align: 0.1em;
+  background: var(--muted);
+}
+
+.dot-grade.grade-again {
+  background: var(--again);
+}
+
+.dot-grade.grade-hard {
+  background: var(--hard);
+}
+
+.dot-grade.grade-good {
+  background: var(--good);
+}
+
+.dot-grade.grade-easy {
+  background: var(--easy);
 }
 
 #score {
@@ -516,6 +620,10 @@ button.piece-head[aria-pressed="true"] {
   background: var(--paper);
   color: #000;
   border-radius: 6px;
+}
+
+#app.focus #score {
+  margin: 8px 12px 12px;
 }
 
 #score svg {
@@ -642,14 +750,59 @@ button.piece-head[aria-pressed="true"] {
 #panel {
   overflow-y: auto;
   border-left: 1px solid var(--line);
-  border-top: 1px solid var(--line);
   padding: 16px 16px 24px;
   background: var(--surface);
 }
 
+#panel > * + * {
+  margin-top: 12px;
+}
+
 #panel h3 {
   font-size: 0.95rem;
-  margin: 18px 0 6px;
+  margin: 20px 0 6px;
+}
+
+#panel h3.first {
+  margin-top: 0;
+}
+
+#panel p {
+  margin-bottom: 0;
+}
+
+#panel .hint {
+  margin-top: 6px;
+}
+
+.credit {
+  margin-top: 28px !important;
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
+/* During a take: a strip across the top of the window. */
+#app.focus #panel {
+  overflow: visible;
+  border-left: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 8px 16px;
+}
+
+.recbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  min-height: 84px;
+}
+
+.recbar > :last-child {
+  justify-self: end;
+}
+
+.recbar .big-status {
+  padding: 0;
 }
 
 .muted {
@@ -682,10 +835,28 @@ button.piece-head[aria-pressed="true"] {
   font-size: 1.1rem;
 }
 
-.controls {
+/* Hands and speed: the open segment's variants. */
+.variant-picker {
   display: grid;
-  gap: 10px;
-  margin: 14px 0;
+  gap: 8px;
+}
+
+.variant-picker .field {
+  grid-template-columns: 56px minmax(0, 1fr);
+}
+
+.variant-picker .segmented > button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.variant-picker .segmented small {
+  color: inherit;
+  font-size: 0.75rem;
+  font-weight: normal;
+  opacity: 0.85;
 }
 
 .field {
@@ -754,11 +925,11 @@ button.piece-head[aria-pressed="true"] {
   gap: 6px;
 }
 
+/* The whole row: "Back to" goes below when it shows, so − and + stay put. */
 .stepper {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 100%;
   min-width: 0;
-  max-width: 260px;
   align-items: center;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -899,15 +1070,22 @@ button:disabled {
 }
 
 .stop {
-  margin-top: 14px;
+  width: 200px;
   background: var(--ink);
   color: var(--bg);
+}
+
+.stop .square {
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 2px;
+  background: currentColor;
 }
 
 .row {
   display: flex;
   gap: 8px;
-  margin-top: 18px;
+  margin-top: 16px;
 }
 
 .row .record {
@@ -921,23 +1099,111 @@ button:disabled {
   flex: 1;
 }
 
-.settings {
+.options,
+.full {
   margin-top: 16px;
   border-top: 1px solid var(--line);
-  padding-top: 10px;
+  padding-top: 4px;
 }
 
 /* Still a list item, so the disclosure triangle stays; the padding makes
    the row 44px tall. */
-.settings summary,
+.options summary,
 .full summary {
   padding: 10px 0;
   cursor: pointer;
   color: var(--muted);
 }
 
-.settings > *:not(summary) {
+.options summary {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* On a line of its own that never wraps: as the tempo steps, the controls
+   below stay where the finger is. */
+#options-summary {
+  display: block;
+  padding-left: 1.15em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: normal;
+}
+
+.options > *:not(summary) {
   margin-top: 10px;
+}
+
+/* The piano, clicks and sound: a sheet over the window. */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 48px 16px;
+  overflow-y: auto;
+  background: rgba(20, 26, 34, 0.45);
+}
+
+.overlay[hidden] {
+  display: none;
+}
+
+.sheet {
+  display: grid;
+  gap: 14px;
+  width: min(520px, 100%);
+  padding: 18px 20px 22px;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sheet-head h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.sheet .log {
+  margin: 4px 0 0;
+}
+
+#error {
+  position: fixed;
+  z-index: 20;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(640px, calc(100% - 32px));
+  padding: 8px 8px 8px 14px;
+  border-radius: 8px;
+  background: #fbe3e2;
+  color: #1c2430;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+}
+
+#error[hidden] {
+  display: none;
+}
+
+.notice.with-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 4px 4px 10px;
 }
 
 .takes,
@@ -1080,6 +1346,10 @@ button:disabled {
   font-size: 0.9rem;
 }
 
+.summary {
+  font-weight: 700;
+}
+
 .big-status {
   font-size: 1.4rem;
   font-weight: 800;
@@ -1091,9 +1361,7 @@ button:disabled {
   display: flex;
   justify-content: center;
   gap: 14px;
-  min-height: 120px;
   align-items: center;
-  margin: 12px 0;
 }
 
 .count .beat {
@@ -1121,9 +1389,15 @@ button:disabled {
 
 .bar-now {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 16px;
+}
+
+.bar-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 120px;
 }
 
 .bar-label {
@@ -1141,10 +1415,7 @@ button:disabled {
 
 .bar-track {
   display: flex;
-  align-self: stretch;
-  justify-content: center;
   gap: 3px;
-  margin-top: 4px;
 }
 
 .bar-track span {
@@ -1171,9 +1442,9 @@ button:disabled {
 
 .rec-line {
   display: flex;
-  justify-content: center;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  font-size: 1.05rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1197,17 +1468,6 @@ button:disabled {
   border-radius: 6px;
   background: var(--tint);
   color: var(--ink);
-}
-
-.error {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  align-items: start;
-  padding: 8px 10px;
-  margin-bottom: 12px;
-  border-radius: 6px;
-  background: rgba(211, 47, 47, 0.14);
 }
 
 .ratings {
@@ -1299,10 +1559,6 @@ button:disabled {
   border-bottom: 1px solid var(--line);
 }
 
-.full {
-  margin-top: 16px;
-}
-
 
 .full pre {
   font-size: 0.72rem;
@@ -1314,7 +1570,6 @@ button:disabled {
 /* ------------------------------------------------------- virtual piano */
 
 #keyboard {
-  grid-column: 1 / -1;
   border-top: 1px solid var(--line);
   background: var(--surface);
   padding: 4px 8px 8px;

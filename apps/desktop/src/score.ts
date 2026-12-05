@@ -55,12 +55,17 @@ export class ScoreView {
   onMark: ((target: { noteId?: number; markerKey?: string }) => void) | null = null;
   /** How far from a note a tap still hits it: wider for a finger. */
   private reach = 14;
+  /** Engraved large, for reading while playing. */
+  private large = false;
+  /** The layout for the size last asked for, once drawn. */
+  private layout: Promise<void> = Promise.resolve();
 
   constructor(private el: HTMLElement) {
     new ResizeObserver(() => {
       clearTimeout(this.resizeTimer);
       this.resizeTimer = window.setTimeout(() => {
-        if (this.view && Math.abs(this.el.clientWidth - this.width) >= 24) void this.render();
+        // A hidden pane (the pieces are shown) has no width to lay out for.
+        if (this.view && this.el.clientWidth > 0 && Math.abs(this.el.clientWidth - this.width) >= 24) void this.render();
       }, 200);
     }).observe(el);
     el.addEventListener("pointerdown", (e) => (this.reach = e.pointerType === "mouse" ? 14 : 32));
@@ -74,6 +79,20 @@ export class ScoreView {
 
   get picking(): boolean {
     return this.el.classList.contains("picking");
+  }
+
+  /** Engrave the score large, for a take, or back at its usual size. The
+   * promise settles once it is drawn at that size, in view. */
+  setLarge(on: boolean): Promise<void> {
+    if (on === this.large) return this.layout;
+    this.large = on;
+    this.layout = this.view
+      ? this.render().then(
+          () => (this.now === null ? this.scrollToSegment() : this.drawNow(true)),
+          (e) => this.status(`Could not engrave the score: ${e}`),
+        )
+      : Promise.resolve();
+    return this.layout;
   }
 
   private status(text: string) {
@@ -108,7 +127,10 @@ export class ScoreView {
     const tk = await getToolkit();
     const width = Math.max(this.el.clientWidth, 320);
     this.width = width;
-    const scale = width < 640 ? 30 : 38;
+    // The page is as wide as the pane, in Verovio's units: the same number
+    // of bars per line at any window size, and larger when large.
+    const units = this.large ? 1700 : 2100;
+    const scale = Math.max(26, Math.min(90, Math.round((width * 100) / units)));
     tk.setOptions({
       scale,
       pageWidth: Math.round((width * 100) / scale),
@@ -195,7 +217,16 @@ export class ScoreView {
     if (!scroll) return;
     const s = m.getBoundingClientRect();
     const v = this.el.getBoundingClientRect();
-    if (s.top < v.top || s.bottom > v.bottom) m.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (this.large) {
+      // While playing, the line being played stays at the top, with the
+      // next one below it to read ahead.
+      if (s.top < v.top || s.top - v.top > v.height * 0.3) this.scrollToTop(m, "smooth");
+    } else if (s.top < v.top || s.bottom > v.bottom) m.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+
+  private scrollToTop(m: Element, behavior: ScrollBehavior) {
+    const top = this.el.scrollTop + m.getBoundingClientRect().top - this.el.getBoundingClientRect().top - 16;
+    this.el.scrollTo({ top: Math.max(0, top), behavior });
   }
 
   /** Grey the notes a one-hand segment does not ask for, with the stems,
@@ -215,7 +246,9 @@ export class ScoreView {
 
   private scrollToSegment() {
     const first = this.view && this.measures()[this.view.bars[0]?.measure ?? -1];
-    first?.scrollIntoView({ block: "center" });
+    if (!first) return;
+    if (this.large) this.scrollToTop(first, "auto");
+    else first.scrollIntoView({ block: "center" });
   }
 
   private noteEl(noteId: number): SVGGElement | null {

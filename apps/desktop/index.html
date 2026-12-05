@@ -6,11 +6,13 @@
     <title>Piano Practice</title>
   </head>
   <body>
-    <div id="app">
-      <aside id="library" aria-label="Pieces and segments"></aside>
+    <!-- Two screens: the pieces (#library), or one piece's practice (the
+         rest). During a take the score takes the whole window. -->
+    <div id="app" data-screen="library">
+      <section id="library" aria-label="Pieces"></section>
+      <header id="topbar"></header>
       <main id="stage">
-        <header id="heading"></header>
-        <section id="score" aria-label="Score"><div class="status">Choose a segment on the left.</div></section>
+        <section id="score" aria-label="Score"><div class="status">Choose a piece.</div></section>
       </main>
       <aside id="panel" aria-label="Practice"></aside>
       <footer id="keyboard" aria-label="Piano" hidden>
@@ -18,10 +20,12 @@
           <button id="octave-down" class="ghost octave" aria-label="Letters an octave lower">‹</button>
           <span id="keyboard-range"></span>
           <button id="octave-up" class="ghost octave" aria-label="Letters an octave higher">›</button>
-          <span class="muted">‹ › or ←/→ move the letters by an octave · tap or click the keys to play</span>
+          <span class="muted">‹ › or ←/→ move the letters</span>
         </div>
       </footer>
     </div>
+    <div id="settings" class="overlay" hidden></div>
+    <div id="error" role="alert" hidden></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

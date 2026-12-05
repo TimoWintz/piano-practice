@@ -54,37 +54,53 @@ The window is made for a touchscreen as much as for a mouse: large
 buttons, no typing except in the optional search box, and several fingers
 at once on the on-screen piano.
 
-On first start every piece in the repertoire is listed. Tapping a piece not
-added yet previews it: its score and the segments adding it would define,
-each shaded on the score when picked; **Add this piece** in the panel
-defines them; pick one to see it on the score, with its bars
-shaded and the first notes named. The open segment shows a small grid of
-its **hand and tempo variants**: both hands, right hand or left hand, at
-60 %, 80 % or 100 % of the target tempo. Each variant is practised and
-tracked on its own; a one-hand variant greys the other hand on the score
-and does not expect it (see *Hand and tempo variants* in
-[docs/DESIGN.md](docs/DESIGN.md)). Then:
+The window has two screens, so that each shows only what it is for.
+**The pieces** come first: every piece in the repertoire, as cards, with
+a search box and, folded behind **Filters**, level, tag and order. Tapping
+a piece not added yet previews it: its score, with the segments adding it
+would define as tabs above it, each shaded on the score when tapped;
+**Add this piece** defines them. Tapping an added piece opens **its
+practice**: the score, with the segments as tabs above it (the one you last
+opened is open), and beside it one panel. **‹ Pieces** goes back; the
+gear opens **Settings** (below). The panel starts with the segment's
+**hand and tempo variants**, as two rows of buttons: *Hands* (both, right
+or left) and *Speed* (60 %, 80 % or 100 % of the target tempo). Each
+variant is practised and tracked on its own, and a dot in a grade's
+colour shows how the last take went; a one-hand variant greys the other
+hand on the score and does not expect it (see *Hand and tempo variants* in
+[docs/DESIGN.md](docs/DESIGN.md)). Under them, where the segment starts and
+its first notes, then:
 
 1. **Record** (or Space) counts in one bar, on screen and with clicks sent
-   to the piano, and records while you play. The bar you are at is marked
-   on the score and named in the panel. It follows your playing at your own
+   to the piano, and records while you play. For the take the score fills
+   the window, engraved larger, with the line you are on kept at the top
+   and the next one below it; a strip above it shows the count, the bar you
+   are at (also marked on the score) and Stop. It follows your playing at your own
    speed, without stalling on a wrong note and waiting while you pause; with
    the metronome on, it keeps to the tempo instead. The take ends by itself
    one beat after the segment's last bar, at your speed, or sooner when you
-   press Stop (or Space) or stop playing for 4 s. *Cold attempt*, the tempo (− and +, held to
-   step on), the count-in, the MIDI ports, the click sound and a metronome
-   are set in the panel.
-2. **How did that go?** Before seeing anything, choose your grade, then add
-   the slips you noticed: pick what happened and tap the note (or the bar)
+   press Stop (or Space) or stop playing for 4 s. The tempo (− and +,
+   held to step on), the count-in, *Cold attempt* and a metronome are
+   under **Take options** in the panel, folded under a line that says what
+   they are set to.
+2. **How did that go?** Before seeing anything, choose your grade; then,
+   if you like, add the slips you noticed: pick what happened and tap the note (or the bar)
    on the score. In repeated bars, choose the pass first. This is the
    `--label` step of the command line, and `piano validate` uses it.
-3. **The report** colours wrong notes red and missed ones orange, marks
-   extra notes, pauses, stops and restarts above the bar, and lists every
-   finding; tap one to find it on the score, or tap a coloured note or
-   marker to find its finding. Earlier takes reopen from the panel.
+3. **The report** gives the grade and **Record again** first. It colours
+   wrong notes red and missed ones orange, marks extra notes, pauses, stops
+   and restarts above the bar, and lists every finding; tap one to find it
+   on the score, or tap a coloured note or marker to find its finding.
+   Timing and the full report are folded below. Earlier takes reopen from
+   the panel.
 
-**Without a piano**, tick *Computer keyboard instead of the piano* under
-*Piano and clicks*. A full piano appears along the bottom of the window,
+**Settings** holds what is set once: the MIDI input, the click sound and
+where the clicks go, and the computer keyboard. When something there would
+stop a take (no piano found, several inputs and none chosen), the panel
+says so beside a button that opens it.
+
+**Without a piano**, turn on *Computer keyboard instead of the piano* in
+Settings. A full piano appears along the bottom of the window,
 playable at any time by touch (several fingers at once, sliding from key
 to key), with the mouse or with the computer keyboard. The keys
 the computer keyboard reaches are tinted and carry their letter, by place
@@ -131,8 +147,9 @@ score holds (chords, staccato, repeats, a pickup). `piano repertoire tags`
 lists them. `list` filters by `--level 2` or `--level 2-3`, `--tag` (repeat
 it to need several), `--search` and `--added`/`--new`, and sorts by level,
 title, composer, tempo or length; `add --all` takes the same filters. In the
-desktop app the same search, level, tag and order controls sit above the
-pieces, as rows of buttons; tap a tag to show the pieces that carry it.
+desktop app the same search sits above the pieces, with the level, tag and
+order controls behind **Filters** as rows of buttons (the button counts
+the filters that are on); tap a tag to show the pieces that carry it.
 
 Each segment also gets its hand and tempo variants, numbered after all the
 segments; `piano segment list` shows them with their hands and tempo, and
