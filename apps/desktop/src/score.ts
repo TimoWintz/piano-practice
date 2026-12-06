@@ -7,6 +7,7 @@
 import createVerovioModule from "verovio/wasm";
 import { VerovioToolkit } from "verovio/esm";
 import { engravedNotes, mapNotes, verovioQuery, type NoteMap } from "./notemap";
+import { withAccidentals } from "./accidentals";
 import type { Engraving, NoteEntry } from "./types";
 import type { ScoreSpot } from "./label";
 
@@ -148,7 +149,7 @@ export class ScoreView {
     });
     const fresh = view.xml !== this.xml;
     if (fresh) {
-      if (!tk.loadData(view.xml)) throw new Error("Verovio could not read this score");
+      if (!tk.loadData(withAccidentals(view.xml))) throw new Error("Verovio could not read this score");
       this.xml = view.xml;
     } else {
       tk.redoLayout();

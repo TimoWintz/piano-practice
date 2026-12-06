@@ -10,6 +10,7 @@ import { join } from "node:path";
 import createVerovioModule from "verovio/wasm";
 import { VerovioToolkit } from "verovio/esm";
 import { engravedNotes, mapNotes, verovioQuery } from "../src/notemap";
+import { withAccidentals } from "../src/accidentals";
 import type { NoteEntry } from "../src/types";
 
 const root = join(__dirname, "../../..");
@@ -33,7 +34,7 @@ describe("note map", () => {
         pageHeight: 60000,
         adjustPageHeight: true,
       });
-      expect(tk.loadData(readFileSync(join(root, score), "utf8"))).toBeTruthy();
+      expect(tk.loadData(withAccidentals(readFileSync(join(root, score), "utf8")))).toBeTruthy();
       let svg = "";
       for (let p = 1; p <= tk.getPageCount(); p++) svg += tk.renderToSVG(p);
       tk.renderToTimemap();
