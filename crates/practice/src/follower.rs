@@ -10,7 +10,10 @@
 //! median of the recent intervals between onsets, played against written,
 //! leaving out pauses. Between notes the position moves on at that speed,
 //! but never past the next onset not yet played: while the player pauses,
-//! the follower waits.
+//! the follower waits. After a pause, timing says nothing about which onset
+//! a key is: a wrong key is not guessed, and a key with a later onset's
+//! pitch moves the follower there only until the next note, which may show
+//! it was only tried; meanwhile the take does not end.
 
 use crate::cue::Cue;
 use std::collections::VecDeque;
@@ -58,6 +61,13 @@ pub struct Follower {
     undo: Option<Speed>,
     /// The position never goes back.
     floor: f64,
+    /// The last key tried in a pause that moved nothing: notes are timed
+    /// from it rather than from the onset reached last.
+    resumed: Option<Instant>,
+    /// After a pause, a key with a later onset's pitch moves the follower
+    /// there only for now: the onset waited at, and the follower as it was,
+    /// to go back to if the next note shows the key was only tried.
+    tentative: Option<(usize, Box<Follower>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -157,6 +167,8 @@ impl Follower {
             speed: Speed::default(),
             undo: None,
             floor: 0.0,
+            resumed: None,
+            tentative: None,
         }
     }
 
@@ -169,6 +181,8 @@ impl Follower {
         self.speed = Speed::default();
         self.undo = None;
         self.floor = 0.0;
+        self.resumed = None;
+        self.tentative = None;
     }
 
     /// Player seconds per score second at the set tempo.
@@ -201,11 +215,18 @@ impl Follower {
                     }
                     return;
                 }
+                if let Some((waited, was)) = self.tentative.take() {
+                    if self.onsets[waited].1.contains(&pitch) && !self.goes_on(r.index, pitch, t) {
+                        // The key tried in the pause was not that onset:
+                        // the player takes up again where they stopped.
+                        *self = *was;
+                        self.advance(waited, t, false);
+                        return;
+                    }
+                }
                 if r.guessed
                     && self.onsets[r.index].1.contains(&pitch)
-                    && !self
-                        .ahead(r.index + 1)
-                        .any(|j| self.onsets[j].1.contains(&pitch) && self.due(j, t))
+                    && !self.goes_on(r.index, pitch, t)
                 {
                     // The guess was an extra note: this is the onset itself.
                     self.correct(t);
@@ -214,6 +235,22 @@ impl Follower {
                 r.index + 1
             }
         };
+        if self.paused(next, t) && !self.onsets[next].1.contains(&pitch) {
+            // A key after a pause is not guessed, and moves the follower on
+            // only to a later onset of its pitch, and only for now: it may
+            // be a key tried while the player hesitates.
+            if let Some(j) = self
+                .ahead(next)
+                .find(|&j| self.onsets[j].1.contains(&pitch))
+            {
+                let was = Box::new(self.clone());
+                self.advance(j, t, false);
+                self.tentative = Some((next, was));
+            } else {
+                self.resumed = Some(t);
+            }
+            return;
+        }
         // Past the next onset, only if enough time has gone by to get there:
         // a wrong note that is a later onset's pitch does not jump ahead.
         if let Some(j) = self
@@ -221,21 +258,32 @@ impl Follower {
             .find(|&j| self.onsets[j].1.contains(&pitch) && (j == next || self.due(j, t)))
         {
             self.advance(j, t, false);
-        } else if next < self.onsets.len() && self.due(next, t) && !self.paused(next, t) {
+        } else if next < self.onsets.len() && self.due(next, t) {
             self.advance(next, t, true);
         }
     }
 
     /// Whether a note at `t` comes after a pause before onset `next`: so
-    /// long after the onset reached last that timing says nothing about
-    /// which onset it is. Keys tried while the player hesitates are not
-    /// taken for the onsets they hesitate over.
+    /// long after the onset reached last (or the last key tried since) that
+    /// timing says nothing about which onset it is. As in [`Speed::learn`],
+    /// before any interval the set tempo is only a guess, so nothing counts
+    /// as a pause.
     fn paused(&self, next: usize, t: Instant) -> bool {
         let Some(r) = self.reached else { return false };
+        if next >= self.onsets.len() || self.speed.ratios.is_empty() {
+            return false;
+        }
         let written = self.onsets[next].0 - self.onsets[r.index].0;
         let expected = written * self.stretch();
-        let played = secs(t, r.at);
+        let played = secs(t, self.resumed.unwrap_or(r.at));
         played > PAUSE_RATIO * expected && played - expected > PAUSE_MIN_EXCESS
+    }
+
+    /// Whether a note of `pitch` at `t` is one of the onsets after onset `i`,
+    /// due by then.
+    fn goes_on(&self, i: usize, pitch: u8, t: Instant) -> bool {
+        self.ahead(i + 1)
+            .any(|j| self.onsets[j].1.contains(&pitch) && self.due(j, t))
     }
 
     /// The onsets looked at for a pitch, from `next`.
@@ -246,7 +294,7 @@ impl Follower {
     /// Whether a note at `t` is late enough to be onset `next`.
     fn due(&self, next: usize, t: Instant) -> bool {
         let (at, from) = match (self.reached, self.anchor) {
-            (Some(r), _) => (r.at, self.onsets[r.index].0),
+            (Some(r), _) => (self.resumed.unwrap_or(r.at), self.onsets[r.index].0),
             // The first note, even a wrong one, is the first onset; notes
             // too early for it are left out before this.
             (None, _) if next == 0 => return true,
@@ -262,6 +310,7 @@ impl Follower {
             self.floor = self.floor.max(p.as_secs_f64());
         }
         self.undo = guessed.then(|| self.speed.clone());
+        self.resumed = None;
         if let Some(r) = self.reached {
             self.learn(r.index, r.at, j, t);
             self.before = Some((r.index, r.at));
@@ -293,6 +342,7 @@ impl Follower {
             guessed: false,
         });
         self.anchor = Some((t, self.onsets[r.index].0));
+        self.resumed = None;
     }
 
     /// Learn the speed from the interval from onset `i` at `ti` to `j` at `tj`.
@@ -337,9 +387,8 @@ impl Follower {
         let last = self.onsets.len().checked_sub(1);
         let done = match (last, self.reached) {
             (None, _) => true,
-            // A note taken for the last onset by its timing alone may be a
-            // key tried before it: the end waits for one of its pitches.
-            (Some(l), Some(r)) => r.index == l && !r.guessed,
+            // Not while the last onset may be a key tried in a pause.
+            (Some(l), Some(r)) => r.index == l && self.tentative.is_none(),
             (Some(_), None) => false,
         };
         done && self
@@ -749,5 +798,86 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_wrong_last_note_in_tempo_still_ends_it() {
+        let c = schumann(120.0);
+        let last = c.onsets.len() - 1;
+        let mut f = Follower::new(&c);
+        let t0 = Instant::now();
+        f.start_at(t0);
+        // Every key of the last onset a semitone off, nothing late.
+        let played = notes(&c, 1.0, |i, p| Some(if i == last { p + 1 } else { p }));
+        let (_, ended) = run(&mut f, t0, &played, c.length * 2);
+        assert!(close(ended.unwrap(), c.length + c.beat, 10), "{ended:?}");
+    }
+
+    #[test]
+    fn a_key_of_the_last_onset_tried_in_a_pause_does_not_end_it() {
+        let c = schumann(120.0);
+        let n = c.onsets.len();
+        let pause = Duration::from_secs(2);
+        let key = c.onsets[n - 1].pitches[0];
+        for back in 2..=4 {
+            let k = n - back;
+            assert!(!c.onsets[k].pitches.contains(&key));
+            let stall = c.onsets[k].at;
+            let mut played: Vec<_> = notes(&c, 1.0, |_, p| Some(p))
+                .into_iter()
+                .map(|(t, p)| (if t >= stall { t + pause } else { t }, p))
+                .collect();
+            played.push((stall + Duration::from_millis(1200), key));
+            played.sort_by_key(|x| x.0);
+            let mut f = Follower::new(&c);
+            let t0 = Instant::now();
+            f.start_at(t0);
+            let (_, ended) = run(&mut f, t0, &played, c.length * 2 + pause);
+            let due = c.length + c.beat + pause;
+            assert!(
+                close(ended.unwrap(), due, 10),
+                "{back} from the end: ended {ended:?}, due {due:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn after_a_pause_it_follows_past_a_skipped_onset() {
+        let c = schumann(120.0);
+        let pause = Duration::from_secs(2);
+        // Stop before an onset of the second bar, then go on without it.
+        let k = c
+            .onsets
+            .iter()
+            .position(|o| o.at >= c.bars[1].start)
+            .unwrap();
+        let played: Vec<_> = notes(&c, 1.0, |i, p| (i != k).then_some(p))
+            .into_iter()
+            .map(|(t, p)| (if t >= c.onsets[k].at { t + pause } else { t }, p))
+            .collect();
+        let mut f = Follower::new(&c);
+        let t0 = Instant::now();
+        f.start_at(t0);
+        let (bars, ended) = run(&mut f, t0, &played, c.length * 2 + pause);
+        assert_eq!(bars.len(), c.bars.len(), "{bars:?}");
+        let due = c.length + c.beat + pause;
+        assert!(close(ended.unwrap(), due, 10), "{ended:?}, due {due:?}");
+    }
+
+    #[test]
+    fn a_wrong_second_note_far_below_the_set_tempo_is_not_a_pause() {
+        let c = schumann(120.0);
+        let mut f = Follower::new(&c);
+        let t0 = Instant::now();
+        f.start_at(t0);
+        // No interval yet to learn the speed from: the late second note is
+        // the player's speed, not a pause.
+        let slow = 2.5;
+        for &p in &c.onsets[0].pitches {
+            f.note_on(t0, p);
+        }
+        f.note_on(t0 + c.onsets[1].at.mul_f64(slow), 20);
+        let r = f.reached.unwrap();
+        assert_eq!((r.index, r.guessed), (1, true));
     }
 }
