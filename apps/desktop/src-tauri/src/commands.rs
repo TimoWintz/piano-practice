@@ -238,9 +238,13 @@ pub fn library(state: State<AppState>) -> Res<Library> {
         Entry {
             piece: p, facts, ..
         },
-        rev,
+        current,
     ) in &state.pieces
     {
+        // A piece added before its score was rebuilt stays under the
+        // revision it was added with.
+        let added = repertoire::added_revision(&st, p).map_err(anyhow_err)?;
+        let rev = added.as_ref().unwrap_or(current);
         let rows: Vec<_> = all
             .iter()
             .filter(|s| &s.score_revision == rev)
@@ -257,15 +261,17 @@ pub fn library(state: State<AppState>) -> Res<Library> {
             bars: Some(facts.bars),
             time: Some(facts.time.clone()),
             tempo: Some(p.tempo),
-            added: !st.find_scores(rev).map_err(anyhow_err)?.is_empty(),
+            added: added.is_some(),
             segments: summaries(&st, rows).map_err(anyhow_err)?,
         });
     }
     // Scores imported with the CLI, in the order their segments were made.
     let mut others: Vec<String> = Vec::new();
     for s in &all {
-        if !state.pieces.iter().any(|(_, r)| r == &s.score_revision)
-            && !others.contains(&s.score_revision)
+        if !others.contains(&s.score_revision)
+            && repertoire::find(&s.score_revision)
+                .map_err(anyhow_err)?
+                .is_none()
         {
             others.push(s.score_revision.clone());
         }

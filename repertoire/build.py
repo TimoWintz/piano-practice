@@ -426,6 +426,14 @@ class Reader:
         return (pos, alter)
 
     @staticmethod
+    def spelled(p):
+        """(step, alter, octave) as the source writes the note: a B flat
+        stays a B flat, never an A sharp."""
+        pos, alter = p
+        octave, step = divmod(pos, 7)
+        return STEP_NAMES[step], alter, octave
+
+    @staticmethod
     def midi(p):
         pos, alter = p
         octave, step = divmod(pos, 7)
@@ -505,7 +513,7 @@ class Reader:
             self.take()
             self.post_event([])
             return dur
-        n = dict(t=t, dur=dur, pitch=self.midi(p), tie=False, staff=self.staff)
+        n = dict(t=t, dur=dur, pitch=self.midi(p), spelled=self.spelled(p), tie=False, staff=self.staff)
         self.notes.append(n)
         self.post_event([n])
         return dur
@@ -518,7 +526,7 @@ class Reader:
             p = self.pitch()
             if first is None:
                 first = p
-            n = dict(t=t, dur=None, pitch=self.midi(p), tie=False, staff=self.staff)
+            n = dict(t=t, dur=None, pitch=self.midi(p), spelled=self.spelled(p), tie=False, staff=self.staff)
             members.append(n)
             self.post_event([n])
         self.take()
@@ -724,6 +732,8 @@ def key_fifths(key):
 
 
 def spell(pitch, fifths):
+    """A spelling for a pitch, from the key: only for notes the source does
+    not spell."""
     table = SHARP_SPELL if fifths >= 0 else FLAT_SPELL
     step, alter = table[pitch % 12]
     octave = pitch // 12 - 1
@@ -872,7 +882,7 @@ def build_musicxml(piece, staves, repeats, length, meta):
                     tie_stop = n["t"] < p0
                     tie_start = n["t"] + n["dur"] > p1
                     xml.append(note_xml(
-                        spell(n["pitch"], fifths), val, typ, dots, tuplet, staff,
+                        n.get("spelled") or spell(n["pitch"], fifths), val, typ, dots, tuplet, staff,
                         tie_start, tie_stop, n.get("fingering") if starts else None,
                         n.get("staccato") and starts, dur_div, chord=ci > 0,
                     ))
@@ -1179,10 +1189,29 @@ def check_import(piano, path, staves, reps, length, xml):
     return [f"the app's importer disagrees: {len(a - b)} notes missing, {len(b - a)} unexpected, first {sorted(a - b)[:2]} / {sorted(b - a)[:2]}"]
 
 
+REVISIONS = HERE / "revisions.json"
+
+
+def sha256(text):
+    import hashlib
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def record_earlier(revisions, piece_id, old):
+    """Remember a score's revision before it is rewritten: a player who
+    added the piece then keeps it, under the revision they added (see
+    `crates/practice/src/repertoire.rs`)."""
+    earlier = revisions.setdefault(piece_id, [])
+    rev = sha256(old)
+    if rev not in earlier:
+        earlier.append(rev)
+
+
 def main():
     check_only = "--check" in sys.argv
     piano = sys.argv[sys.argv.index("--piano") + 1] if "--piano" in sys.argv else None
     library = json.loads((HERE / "library.json").read_text(encoding="utf-8"))
+    revisions = json.loads(REVISIONS.read_text(encoding="utf-8"))["earlier"] if REVISIONS.exists() else {}
     ok = True
     for piece in library["pieces"]:
         xml, staves, reps, length, info = build(piece)
@@ -1198,6 +1227,10 @@ def main():
                 ok = False
                 status = "OUT OF DATE"
         else:
+            if target.exists():
+                old = target.read_text(encoding="utf-8")
+                if old != xml:
+                    record_earlier(revisions, piece["id"], old)
             target.write_text(xml, encoding="utf-8")
         if piano and not problems:
             problems += check_import(piano, target if not check_only else target, staves, reps, length, xml)
@@ -1211,7 +1244,18 @@ def main():
         print(f"{status:<11} {piece['id']:<22} {notes:>4} notes, {len(reps)} repeats{'; ' + ', '.join(extra) if extra else ''}")
         for p in problems:
             print(f"            {p}")
+    if not check_only:
+        write_revisions(revisions)
     sys.exit(0 if ok else 1)
+
+
+def write_revisions(revisions):
+    doc = {
+        "about": "Revisions (SHA-256 of the MusicXML text) of each piece's earlier scores, "
+                 "oldest first. Written by build.py when it rewrites a score.",
+        "earlier": {k: revisions[k] for k in sorted(revisions)},
+    }
+    REVISIONS.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

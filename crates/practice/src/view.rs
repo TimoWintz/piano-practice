@@ -5,7 +5,7 @@
 use crate::catalogue::facts;
 use crate::cue::{cue, Cue};
 use crate::pipeline::load_segment;
-use crate::repertoire;
+use crate::repertoire::{self, Piece};
 use anyhow::{anyhow, Result};
 use score::{q_to_f64, Hand, Hands, Score, Segment};
 use serde::Serialize;
@@ -32,7 +32,7 @@ pub struct NoteEntry {
     pub tied: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BarInfo {
     pub label: String,
     pub beats: u32,
@@ -151,6 +151,32 @@ fn score_bars(score: &Score) -> Vec<BarInfo> {
         .collect()
 }
 
+/// Whether two scores have the same notes, bars and repeats: they differ at
+/// most in how they are written, such as a note's spelling.
+pub fn same_notes(a: &Score, b: &Score) -> bool {
+    note_table(a) == note_table(b)
+        && score_bars(a) == score_bars(b)
+        && a.unfolded.len() == b.unfolded.len()
+        && a.unfolded
+            .iter()
+            .zip(&b.unfolded)
+            .all(|(x, y)| x.measure == y.measure)
+}
+
+/// The MusicXML to draw for a stored score. A repertoire piece added under an
+/// earlier revision is drawn from its current score when that has the same
+/// notes, so a corrected spelling shows on a piece already added; the stored
+/// score, which takes are graded against, is unchanged.
+fn shown_xml(st: &Store, revision: &str, stored: &Score, piece: Option<&Piece>) -> Result<String> {
+    if let Some(p) = piece {
+        let (current, xml) = repertoire::score_of(p)?;
+        if current.revision != revision && same_notes(stored, &current) {
+            return Ok(xml.to_string());
+        }
+    }
+    st.score_xml(revision)
+}
+
 pub fn segment_view(st: &Store, id: i64) -> Result<SegmentView> {
     let l = load_segment(st, id)?;
     let score = &l.score;
@@ -166,7 +192,7 @@ pub fn segment_view(st: &Store, id: i64) -> Result<SegmentView> {
         tempo_percent: l.row.tempo_percent,
         unfolded_start: l.row.unfolded_start,
         unfolded_end: l.row.unfolded_end,
-        xml: st.score_xml(&l.row.score_revision)?,
+        xml: shown_xml(st, &l.row.score_revision, score, piece.as_ref())?,
         bars: segment_bars(score, &l.segment),
         cue: cue(&l, l.row.target_bpm, 1),
         notes: note_table(&l.score),
