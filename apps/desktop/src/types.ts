@@ -158,7 +158,22 @@ export interface LibraryPiece {
 
 export interface Library {
   db_path: string;
+  /** The name of the profile whose pieces these are. */
+  profile: string;
   pieces: LibraryPiece[];
+}
+
+/** A player on this computer, with the pieces they added and their takes. */
+export interface Profile {
+  /** "default" for the first profile. */
+  id: string;
+  name: string;
+}
+
+export interface Profiles {
+  /** The open profile's id; null when PIANO_DB names the one event log. */
+  current: string | null;
+  profiles: Profile[];
 }
 
 export interface Ports {

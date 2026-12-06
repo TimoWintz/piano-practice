@@ -7,6 +7,7 @@ import type {
   Library,
   PieceView,
   Ports,
+  Profiles,
   Saved,
   SegmentView,
   Slip,
@@ -38,6 +39,12 @@ export interface Backend {
   takeResult(takeId: number): Promise<TakeResult>;
   /** Save the player's review of a take; a null rating agrees with the evaluator's. */
   reviewTake(takeId: number, rating: Rating | null, disputed: number[], missed: Slip[]): Promise<Review>;
+  profiles(): Promise<Profiles>;
+  /** Open another profile: its pieces, segments and takes. */
+  switchProfile(id: string): Promise<Profiles>;
+  /** Make a profile with nothing added yet, and open it. */
+  createProfile(name: string): Promise<Profiles>;
+  renameProfile(id: string, name: string): Promise<Profiles>;
   /** Subscribe to the running take's events. */
   onTake(h: TakeHandlers): Promise<void>;
 }
@@ -57,6 +64,10 @@ async function tauriBackend(): Promise<Backend> {
     takes: (segment) => invoke("takes", { segment }),
     takeResult: (takeId) => invoke("take_result", { takeId }),
     reviewTake: (takeId, rating, disputed, missed) => invoke("review_take", { takeId, rating, disputed, missed }),
+    profiles: () => invoke("profiles"),
+    switchProfile: (id) => invoke("switch_profile", { id }),
+    createProfile: (name) => invoke("create_profile", { name }),
+    renameProfile: (id, name) => invoke("rename_profile", { id, name }),
     async onTake(h) {
       await listen<CaptureEvent>("take:event", (e) => h.event(e.payload));
       await listen<Saved>("take:saved", (e) => h.saved(e.payload));

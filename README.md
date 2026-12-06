@@ -94,6 +94,13 @@ its first notes, then:
    Timing and the full report are folded below. Earlier takes reopen from
    the panel.
 
+**Profiles** let several people practise on one computer. The button with
+the open profile's name, beside the gear on the pieces screen, opens them:
+tap a name to switch, **+ New profile** to make one with nothing added yet,
+or rename the open one. Each profile has the pieces it added, with their
+segments and variants, and its own takes, grades and reviews; the app opens
+the profile used last. A take must end before the profile can change.
+
 **Settings** holds what is set once: the MIDI input, the click sound and
 where the clicks go, and the computer keyboard. When something there would
 stop a take (no piano found, several inputs and none chosen), the panel
@@ -114,8 +121,10 @@ During a take they are also recorded, and the count-in clicks sound too;
 choose an output under *Clicks to* to hear a take on a MIDI device (such
 as the piano) instead. Such takes are saved with source `keyboard`.
 
-The app uses the same event log as the CLI (`PIANO_DB` overrides it), so
-segments defined with `piano segment add` appear in the app.
+The app uses the same event logs as the CLI, so segments defined with
+`piano segment add` (with `--profile` for another profile than the first)
+appear in the app. `PIANO_DB` overrides them with one log, and then there
+are no other profiles.
 
 `npm run dev` without Tauri serves the window in a browser with a stand-in
 backend made from real takes (`test/fixtures.json`), for trying the
@@ -187,6 +196,15 @@ piano export 7 take7.json
 - **The log** lives in the platform data directory (for example
   `%APPDATA%\piano-practice\piano.sqlite3` on Windows). Override it with
   `--db PATH` or `PIANO_DB`.
+- **Profiles**: each player on the computer has a log of their own, so
+  their pieces, segments, takes and reviews (and `piano validate`) stay
+  apart. The first profile is `piano.sqlite3`; the others are in
+  `profiles/` beside it. `piano profile list` shows them, `piano profile
+  add Anna` makes one and `piano profile rename Default Tim` renames one.
+  Pass `--profile Anna` (or set `PIANO_PROFILE`) to any command to use it;
+  without it, commands use the first profile. `--db` and `PIANO_DB` name
+  a log directly instead, and `PIANO_DATA_DIR` moves the profiles to
+  another directory.
 - **Cold attempts**: `--cold` marks a take as a cold review. It counts only if
   it is graded and its bars were not already played earlier that practice
   day (days roll over at 4 a.m.).

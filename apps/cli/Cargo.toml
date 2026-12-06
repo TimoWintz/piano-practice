@@ -20,7 +20,6 @@ serde_json.workspace = true
 clap.workspace = true
 crossterm.workspace = true
 chrono.workspace = true
-dirs.workspace = true
 score.workspace = true
 midi_io = { workspace = true, default-features = false }
 eval.workspace = true

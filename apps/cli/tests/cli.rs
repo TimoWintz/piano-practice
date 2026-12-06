@@ -804,3 +804,86 @@ fn repertoire_show_previews_a_piece_without_adding_it() {
     let (ok, out) = piano(&db, &["repertoire", "show", "no-such-piece"]);
     assert!(!ok && out.contains("repertoire list"), "{out}");
 }
+
+/// `piano` with its profiles in `data` and the given environment, and no
+/// `--db`.
+fn piano_profiles(data: &Path, env: &[(&str, &str)], args: &[&str]) -> (bool, String) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_piano"));
+    cmd.env("PIANO_DATA_DIR", data)
+        .env_remove("PIANO_DB")
+        .env_remove("PIANO_PROFILE")
+        .envs(env.iter().copied())
+        .args(args)
+        .current_dir(repo());
+    let out = cmd.output().expect("run piano");
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.success(), text)
+}
+
+#[test]
+fn profiles_keep_their_own_segments() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let run = |env: &[(&str, &str)], args: &[&str]| {
+        let (ok, out) = piano_profiles(data, env, args);
+        assert!(ok, "{args:?}: {out}");
+        out
+    };
+    let list = run(&[], &["profile", "list"]);
+    assert!(list.starts_with("* Default"), "{list}");
+    run(&[], &["profile", "add", "Anna Lee"]);
+    let (ok, out) = piano_profiles(data, &[], &["profile", "add", "anna lee"]);
+    assert!(!ok && out.contains("already a profile"), "{out}");
+
+    run(
+        &[],
+        &[
+            "--profile",
+            "anna lee",
+            "repertoire",
+            "add",
+            "twinkle-twinkle",
+        ],
+    );
+    assert!(run(&[], &["--profile", "Anna Lee", "segment", "list"]).contains("Twinkle"));
+    assert!(run(&[("PIANO_PROFILE", "anna-lee")], &["segment", "list"]).contains("Twinkle"));
+    assert!(run(&[], &["segment", "list"]).contains("No segments yet"));
+
+    // --profile wins over PIANO_DB, and PIANO_DB over PIANO_PROFILE; an
+    // empty PIANO_DB counts as unset.
+    let other = data.join("elsewhere.sqlite3");
+    let other = other.to_str().unwrap();
+    assert!(run(
+        &[("PIANO_DB", other)],
+        &["--profile", "Anna Lee", "segment", "list"]
+    )
+    .contains("Twinkle"));
+    assert!(run(
+        &[("PIANO_DB", other), ("PIANO_PROFILE", "Anna Lee")],
+        &["segment", "list"]
+    )
+    .contains("No segments yet"));
+    assert!(run(
+        &[("PIANO_DB", ""), ("PIANO_PROFILE", "Anna Lee")],
+        &["segment", "list"]
+    )
+    .contains("Twinkle"));
+    let (ok, out) = piano_profiles(data, &[], &["--profile", "Bob", "segment", "list"]);
+    assert!(!ok && out.contains("there are: Default, Anna Lee"), "{out}");
+
+    run(&[], &["profile", "rename", "Default", "Tim"]);
+    let list = run(&[], &["--profile", "anna lee", "profile", "list"]);
+    let lines: Vec<_> = list.lines().collect();
+    assert!(
+        lines[0].starts_with("  Tim") && lines[1].starts_with("* Anna Lee"),
+        "{list}"
+    );
+    // A log named directly is marked even inside the data directory.
+    let backup = data.join("backup.sqlite3");
+    let list = run(&[], &["--db", backup.to_str().unwrap(), "profile", "list"]);
+    assert!(
+        list.contains("* ") && list.contains("backup.sqlite3 (from --db"),
+        "{list}"
+    );
+}

@@ -26,6 +26,7 @@ import type {
   LibraryPiece,
   PieceView,
   Ports,
+  Profiles,
   Rating,
   Review,
   Saved,
@@ -165,6 +166,16 @@ const state = {
   portsError: null as string | null,
   /** The Settings sheet is open. */
   settingsShown: false,
+  /** The players on this computer, and the one whose pieces are shown. */
+  profiles: null as Profiles | null,
+  /** The Profiles sheet is open. */
+  profilesShown: false,
+  /** A name being typed in the Profiles sheet: for a new profile, or the open one's. */
+  profileEdit: null as { mode: "new" | "rename"; name: string } | null,
+  /** A change to the profiles is on its way: nothing else can start until it is done. */
+  profileBusy: false,
+  /** Why the last change in the Profiles sheet did not go through. */
+  profileMessage: null as string | null,
   /** "Take options" as last opened or closed, kept while the panel is redrawn. */
   optionsOpen: false,
   takes: [] as TakeSummary[],
@@ -244,7 +255,7 @@ function renderLibrary() {
   const lib = state.library;
   if (!lib || !document.getElementById("library-list")) {
     el.innerHTML = "";
-    el.append(h("div", { class: "library-head" }, h("h1", {}, "Piano Practice"), h("span", { id: "library-back" }), settingsButton()));
+    el.append(h("div", { class: "library-head" }, h("h1", {}, "Piano Practice"), h("span", { id: "library-back" }), h("span", { id: "library-profile" }), settingsButton()));
     if (!lib) {
       el.append(h("p", { class: "muted" }, "Loading…"));
       return;
@@ -253,6 +264,7 @@ function renderLibrary() {
     syncTools();
   }
   renderBack();
+  renderProfileButton();
   renderPieces();
 }
 
@@ -476,9 +488,19 @@ function pieceKey(p: LibraryPiece): string {
   return p.id ?? p.title;
 }
 
+/** Where the segment last opened in each piece is kept: segment ids are
+ * those of the open profile's log. */
+function lastSegmentsKey(): string {
+  const id = state.profiles?.current;
+  if (id === "default") return "lastSegments";
+  if (id) return `lastSegments:${id}`;
+  // PIANO_DB names the log (or the profiles could not be read).
+  return `lastSegments:db:${state.library?.db_path ?? ""}`;
+}
+
 function lastSegments(): Record<string, number> {
   try {
-    return JSON.parse(storageGet("lastSegments") ?? "{}");
+    return JSON.parse(storageGet(lastSegmentsKey()) ?? "{}");
   } catch {
     return {};
   }
@@ -590,7 +612,7 @@ async function selectSegment(id: number) {
       state.piano.base = baseFor(state.view.cue.range);
     }
     const piece = currentPiece();
-    if (piece) storageSet("lastSegments", { ...lastSegments(), [pieceKey(piece)]: id });
+    if (piece) storageSet(lastSegmentsKey(), { ...lastSegments(), [pieceKey(piece)]: id });
     await refreshTakes();
     // The phase first: the top bar reads it (a preview's is drawn differently).
     setPhase({ kind: "ready" });
@@ -1056,6 +1078,262 @@ function renderSettings() {
   if (focused) [...sheet.querySelectorAll<HTMLElement>("button, input")].find((c) => controlKey(c) === focused)?.focus();
 }
 
+// --------------------------------------------------------------- profiles
+
+/** On the pieces screen, whose pieces they are; tapping it opens Profiles. */
+function renderProfileButton() {
+  const el = document.getElementById("library-profile");
+  if (!el) return;
+  el.innerHTML = "";
+  const name = state.library?.profile;
+  if (!name) return;
+  el.append(
+    h(
+      "button",
+      { class: "ghost profile-open", "aria-label": `Profile: ${name}. Change profile`, title: "Who is practising", onclick: () => openProfiles() },
+      h("span", { class: "avatar", "aria-hidden": "true" }, initial(name)),
+      h("span", { class: "profile-name" }, name),
+    ),
+  );
+}
+
+function initial(name: string): string {
+  return [...name.trim()][0]?.toUpperCase() ?? "?";
+}
+
+let profilesOpener: HTMLElement | null = null;
+/** Counts the changes to the profiles made from this window: a list asked
+ * for before one of them is out of date when it arrives. */
+let profilesGen = 0;
+
+/** Keep the open profile's name, as the list read from disk gives it (the
+ * CLI may have renamed it), on the button and in the library. */
+function syncProfileName() {
+  const ps = state.profiles;
+  const open = ps && (ps.current === null ? ps.profiles[0] : ps.profiles.find((p) => p.id === ps.current));
+  if (open && state.library && state.library.profile !== open.name) {
+    state.library.profile = open.name;
+    renderProfileButton();
+  }
+}
+
+function openProfiles() {
+  profilesOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  state.profilesShown = true;
+  state.profileEdit = null;
+  state.profileMessage = null;
+  renderProfiles();
+  document.querySelector<HTMLElement>("#profiles .sheet-close")?.focus();
+  // The list may have changed outside the window (`piano profile add`).
+  const gen = profilesGen;
+  void state.api
+    .profiles()
+    .then((p) => {
+      if (gen !== profilesGen || state.profileBusy) return;
+      state.profiles = p;
+      syncProfileName();
+      if (state.profilesShown && !state.profileEdit) renderProfiles();
+    })
+    .catch(fail);
+}
+
+/** Close the sheet; give the focus back to what opened it, unless the
+ * pieces are about to be redrawn (`refocus` false). */
+function closeProfiles(refocus = true) {
+  state.profilesShown = false;
+  state.profileEdit = null;
+  renderProfiles();
+  if (refocus) {
+    const back = profilesOpener?.isConnected ? profilesOpener : document.querySelector<HTMLElement>("#library .profile-open");
+    back?.focus();
+  }
+  profilesOpener = null;
+}
+
+function startEdit(mode: "new" | "rename", name: string) {
+  state.profileEdit = { mode, name };
+  state.profileMessage = null;
+  renderProfiles();
+}
+
+/** Leave the name box, and put the focus on the button that opened it. */
+function cancelEdit() {
+  const mode = state.profileEdit?.mode;
+  state.profileEdit = null;
+  state.profileMessage = null;
+  renderProfiles();
+  document.querySelector<HTMLElement>(`#profiles [data-action="${mode}"]`)?.focus();
+}
+
+/** A change to the profiles, one at a time: the sheet's buttons are off
+ * until it is done. Returns the new list, or null if it was refused. */
+async function profileRequest(act: () => Promise<Profiles>): Promise<Profiles | null> {
+  if (state.profileBusy) return null;
+  state.profileBusy = true;
+  state.profileMessage = null;
+  profilesGen++;
+  renderProfiles();
+  try {
+    const ps = await act();
+    state.profiles = ps;
+    return ps;
+  } catch (e) {
+    state.profileMessage = e instanceof Error ? e.message : String(e);
+    return null;
+  } finally {
+    state.profileBusy = false;
+    if (state.profilesShown) renderProfiles();
+  }
+}
+
+/** Show another profile's pieces: whatever was open belonged to the last one. */
+async function changeProfile(act: () => Promise<Profiles>) {
+  if (isFocus(state.phase) || state.profileBusy) return;
+  // A correction still being saved belongs to the profile open now.
+  if (pendingReview) {
+    state.profileBusy = true;
+    renderProfiles();
+    while (pendingReview) await pendingReview;
+    state.profileBusy = false;
+  }
+  if (!(await profileRequest(act))) return;
+  state.view = null;
+  state.takes = [];
+  state.tempo = null;
+  setPhase({ kind: "empty" });
+  state.library = null;
+  closeProfiles(false);
+  setScreen("library");
+  try {
+    await refreshLibrary();
+  } catch (e) {
+    fail(e);
+  }
+  document.querySelector<HTMLElement>("#library .profile-open")?.focus();
+}
+
+async function saveProfileName() {
+  const edit = state.profileEdit;
+  const current = state.profiles?.current;
+  if (!edit || state.profileBusy) return;
+  const name = edit.name.trim();
+  if (!name) {
+    state.profileMessage = "Type a name first.";
+    renderProfiles();
+    return;
+  }
+  if (edit.mode === "new") {
+    await changeProfile(() => state.api.createProfile(name));
+    return;
+  }
+  if (current == null) return;
+  if (await profileRequest(() => state.api.renameProfile(current, name))) {
+    syncProfileName();
+    cancelEdit();
+  }
+}
+
+/** Who is practising: each profile has the pieces it added, its segments
+ * and its takes. Tap one to open it; the open one can be renamed. */
+function renderProfiles() {
+  const el = $("profiles");
+  // Redrawn on every change: the control that had the focus keeps it.
+  const focused = el.contains(document.activeElement) ? controlKey(document.activeElement!) : null;
+  el.hidden = !state.profilesShown;
+  el.innerHTML = "";
+  if (!state.profilesShown) return;
+  const ps = state.profiles;
+  const taking = isFocus(state.phase);
+  const waiting = state.profileBusy;
+  const edit = state.profileEdit;
+  const currentName = ps?.profiles.find((p) => p.id === ps.current)?.name ?? state.library?.profile ?? "";
+  const list = h("div", { class: "profile-list", role: "group", "aria-label": "Profiles" });
+  for (const p of ps?.profiles ?? []) {
+    const open = ps!.current === null || p.id === ps!.current;
+    list.append(
+      h(
+        "button",
+        {
+          class: `profile${open ? " open" : ""}`,
+          "aria-current": open ? "true" : undefined,
+          disabled: taking || waiting,
+          onclick: () => (open ? closeProfiles() : void changeProfile(() => state.api.switchProfile(p.id))),
+        },
+        h("span", { class: "avatar", "aria-hidden": "true" }, initial(p.name)),
+        h("span", { class: "profile-name" }, p.name),
+        open ? h("span", { class: "muted small" }, "Open") : null,
+      ),
+    );
+  }
+  const form = edit
+    ? h(
+        "form",
+        {
+          class: "profile-form",
+          onsubmit: (e: Event) => {
+            e.preventDefault();
+            void saveProfileName();
+          },
+        },
+        h(
+          "label",
+          { class: "field stacked" },
+          h("span", {}, edit.mode === "new" ? "Name of the new profile" : `New name for ${currentName}`),
+          h("input", {
+            type: "text",
+            id: "profile-name-input",
+            maxlength: 40,
+            autocomplete: "off",
+            value: edit.name,
+            oninput: (e: Event) => (edit.name = (e.target as HTMLInputElement).value),
+            onkeydown: (e: KeyboardEvent) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                cancelEdit();
+              }
+            },
+          }),
+        ),
+        h(
+          "div",
+          { class: "profile-actions" },
+          h("button", { type: "submit", class: "primary", disabled: waiting || (edit.mode === "new" && taking) }, edit.mode === "new" ? "Make it and open it" : "Rename"),
+          h("button", { type: "button", class: "ghost", disabled: waiting, onclick: cancelEdit }, "Cancel"),
+        ),
+      )
+    : ps?.current != null
+    ? h(
+        "div",
+        { class: "profile-actions" },
+        h("button", { class: "ghost", "data-action": "new", disabled: taking || waiting, onclick: () => startEdit("new", "") }, "+ New profile"),
+        h("button", { class: "ghost", "data-action": "rename", disabled: waiting, onclick: () => startEdit("rename", currentName) }, `Rename ${currentName}`),
+      )
+    : null;
+  const sheet = h(
+    "div",
+    { class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "profiles-title", "aria-busy": waiting ? "true" : undefined },
+    h("div", { class: "sheet-head" }, h("h2", { id: "profiles-title" }, "Who is practising?"), h("button", { class: "primary sheet-close", onclick: () => closeProfiles() }, "Done")),
+    h("p", { class: "muted small" }, "Each profile has the pieces it added, with their segments, and its own takes and grades."),
+    ps?.current === null ? h("p", { class: "notice" }, "PIANO_DB names the event log, so there are no other profiles.") : null,
+    taking ? h("p", { class: "notice" }, "Stop the take before changing profile.") : null,
+    list,
+    form,
+    state.profileMessage ? h("p", { class: "notice", role: "alert" }, state.profileMessage) : null,
+  );
+  el.append(sheet);
+  const input = sheet.querySelector<HTMLInputElement>("#profile-name-input");
+  if (input && !focused) {
+    // The name box has just opened.
+    input.focus();
+    input.select();
+  } else if (focused) {
+    const again = [...sheet.querySelectorAll<HTMLElement>("button, input")].find((c) => controlKey(c) === focused);
+    // A control that is off now (while waiting) cannot hold the focus: the dialog keeps it.
+    if (again && !(again as HTMLButtonElement).disabled) again.focus();
+    else (input ?? sheet.querySelector<HTMLElement>(".sheet-close"))?.focus();
+  }
+}
+
 async function loadPorts() {
   try {
     state.ports = await state.api.ports();
@@ -1407,6 +1685,10 @@ function reviewState(r: TakeResult): ReviewState | null {
  * snapshots are appended in the order they were made. A failed save puts the
  * corrections back as they were last saved.
  */
+/** The review being saved, if any: a change of profile waits for it, since
+ * take ids belong to the profile open when it started. */
+let pendingReview: Promise<void> | null = null;
+
 async function saveReview(p: Extract<Phase, { kind: "report" }>) {
   const rv = p.review;
   if (!rv) return;
@@ -1417,22 +1699,27 @@ async function saveReview(p: Extract<Phase, { kind: "report" }>) {
   }
   rv.saving = true;
   renderPanel();
-  try {
-    do {
+  const run = (async () => {
+    try {
+      do {
+        rv.again = false;
+        const saved: Review = await state.api.reviewTake(p.result.take.id, rv.rating, [...rv.disputed], [...rv.missed]);
+        p.result.review = saved;
+        rv.heldOut = saved.held_out;
+      } while (rv.again);
+    } catch (e) {
+      const last = reviewState(p.result);
+      if (last) Object.assign(rv, { rating: last.rating, disputed: last.disputed, missed: last.missed, heldOut: last.heldOut });
       rv.again = false;
-      const saved: Review = await state.api.reviewTake(p.result.take.id, rv.rating, [...rv.disputed], [...rv.missed]);
-      p.result.review = saved;
-      rv.heldOut = saved.held_out;
-    } while (rv.again);
-  } catch (e) {
-    const last = reviewState(p.result);
-    if (last) Object.assign(rv, { rating: last.rating, disputed: last.disputed, missed: last.missed, heldOut: last.heldOut });
-    rv.again = false;
-    fail(e);
-  } finally {
-    rv.saving = false;
-    if (state.phase === p) renderPanel();
-  }
+      fail(e);
+    } finally {
+      rv.saving = false;
+      if (state.phase === p) renderPanel();
+    }
+  })();
+  pendingReview = run;
+  await run;
+  if (pendingReview === run) pendingReview = null;
 }
 
 /** Whether the player agrees with the grade, and a way to say they do not. */
@@ -1599,7 +1886,7 @@ function onMark(target: { noteId?: number; markerKey?: string }) {
 /** The keys of the computer keyboard in keyboard mode; true if one was used. */
 function onPianoKey(e: KeyboardEvent, down: boolean): boolean {
   const piano = state.piano;
-  if (!piano || e.ctrlKey || e.metaKey || e.altKey || state.settingsShown) return false;
+  if (!piano || e.ctrlKey || e.metaKey || e.altKey || state.settingsShown || state.profilesShown) return false;
   if ((e.target as HTMLElement).closest?.("input, select, textarea")) return false;
   if (down && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
     e.preventDefault();
@@ -1656,6 +1943,10 @@ function syncKeyboard() {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (state.profilesShown) {
+    if (e.key === "Escape") closeProfiles();
+    return;
+  }
   if (state.settingsShown) {
     if (e.key === "Escape") closeSettings();
     return;
@@ -1680,6 +1971,7 @@ async function main() {
   score.onMark = onMark;
   // A tap on the dimmed window around the sheet closes it.
   $("settings").addEventListener("click", (e) => e.target === e.currentTarget && closeSettings());
+  $("profiles").addEventListener("click", (e) => e.target === e.currentTarget && closeProfiles());
   try {
     state.api = await backend();
   } catch (e) {
@@ -1716,6 +2008,13 @@ async function main() {
   renderLibrary();
   renderPanel();
   void loadPorts();
+  try {
+    // First, so that the segment last opened is looked up in the right
+    // profile; the pieces still load without it.
+    state.profiles = await state.api.profiles();
+  } catch (e) {
+    fail(e);
+  }
   try {
     await refreshLibrary();
   } catch (e) {

@@ -2797,7 +2797,6 @@ dependencies = [
  "chrono",
  "clap",
  "crossterm",
- "dirs 5.0.1",
  "eval",
  "midi_io",
  "practice",
@@ -2813,7 +2812,6 @@ name = "piano-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "dirs 5.0.1",
  "eval",
  "midi_io",
  "practice",
@@ -2899,12 +2897,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "dirs 5.0.1",
  "eval",
  "midi_io",
  "score",
  "serde",
  "serde_json",
  "store",
+ "tempfile",
 ]
 
 [[package]]
