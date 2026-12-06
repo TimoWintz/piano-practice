@@ -14,7 +14,7 @@ use tauri::{Manager, WindowEvent};
 /// The same event logs as the `piano` CLI: `$PIANO_DB` alone, else the
 /// profiles in the platform data directory, opening the one used last.
 fn open_log() -> Result<Log> {
-    if let Ok(p) = std::env::var("PIANO_DB") {
+    if let Some(p) = std::env::var_os("PIANO_DB").filter(|p| !p.is_empty()) {
         return Log::fixed(PathBuf::from(p));
     }
     let dir = practice::profiles::data_dir()?;

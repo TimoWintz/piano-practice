@@ -203,7 +203,8 @@ piano export 7 take7.json
   add Anna` makes one and `piano profile rename Default Tim` renames one.
   Pass `--profile Anna` (or set `PIANO_PROFILE`) to any command to use it;
   without it, commands use the first profile. `--db` and `PIANO_DB` name
-  a log directly instead.
+  a log directly instead, and `PIANO_DATA_DIR` moves the profiles to
+  another directory.
 - **Cold attempts**: `--cold` marks a take as a cold review. It counts only if
   it is graded and its bars were not already played earlier that practice
   day (days roll over at 4 a.m.).

@@ -231,7 +231,7 @@ fn db_path(db: &Option<PathBuf>, profile: &Option<String>) -> Result<PathBuf> {
     if let Some(name) = profile {
         return Ok(profiles::find(&profiles::data_dir()?, name)?.path);
     }
-    if let Ok(p) = std::env::var("PIANO_DB") {
+    if let Some(p) = std::env::var_os("PIANO_DB").filter(|p| !p.is_empty()) {
         return Ok(PathBuf::from(p));
     }
     let dir = profiles::data_dir().context("pass --db")?;
@@ -241,21 +241,18 @@ fn db_path(db: &Option<PathBuf>, profile: &Option<String>) -> Result<PathBuf> {
     }
 }
 
-fn profile_cmd(cmd: &ProfileCmd, used: Result<PathBuf>) -> Result<()> {
+fn profile_cmd(cmd: &ProfileCmd, db: &Option<PathBuf>, profile: &Option<String>) -> Result<()> {
     let dir = profiles::data_dir()?;
     match cmd {
         ProfileCmd::List => {
-            let used = used.ok();
-            for p in profiles::list(&dir)? {
-                let mark = if used.as_ref() == Some(&p.path) {
-                    "*"
-                } else {
-                    " "
-                };
+            let used = db_path(db, profile)?;
+            let all = profiles::list(&dir)?;
+            for p in &all {
+                let mark = if used == p.path { "*" } else { " " };
                 println!("{mark} {}  ({})", p.name, p.path.display());
             }
-            if let Some(u) = used.filter(|u| !u.starts_with(&dir)) {
-                println!("* {} (from --db or PIANO_DB)", u.display());
+            if !all.iter().any(|p| p.path == used) {
+                println!("* {} (from --db or PIANO_DB)", used.display());
             }
         }
         ProfileCmd::Add { name } => {
@@ -283,7 +280,7 @@ fn main() {
 fn run(cli: Cli) -> Result<()> {
     let open = || -> Result<store::Store> { store::Store::open(&db_path(&cli.db, &cli.profile)?) };
     match cli.command {
-        Command::Profile(ref cmd) => profile_cmd(cmd, db_path(&cli.db, &cli.profile)),
+        Command::Profile(ref cmd) => profile_cmd(cmd, &cli.db, &cli.profile),
         Command::Import { ref file } => pipeline::import(&open()?, file),
         Command::Bars { ref score } => pipeline::bars(&open()?, score),
         Command::Segment(SegmentCmd::Add {

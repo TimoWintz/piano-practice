@@ -274,6 +274,8 @@ impl Store {
     }
 
     fn init(conn: Connection) -> Result<Store> {
+        // The CLI and the desktop app may use one log at the same time.
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         conn.execute_batch(SCHEMA)?;
         for t in APPEND_ONLY {
@@ -325,6 +327,32 @@ impl Store {
             )?;
         }
         Ok(Store { conn })
+    }
+
+    /// The profile name kept in the log at `path`, read without changing
+    /// the file: no tables are made and nothing is migrated.
+    pub fn read_profile_name(path: &Path) -> Result<Option<String>> {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .with_context(|| format!("opening {}", path.display()))?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        let has_meta: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'meta'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_meta {
+            return Ok(None);
+        }
+        Ok(conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'profile_name'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     /// The name of the player this log belongs to, if one was given. Each
@@ -1020,6 +1048,29 @@ mod migration {
         s.set_profile_name("Anna").unwrap();
         s.set_profile_name("Anna B.").unwrap();
         assert_eq!(s.profile_name().unwrap().as_deref(), Some("Anna B."));
+    }
+
+    #[test]
+    fn profile_name_is_read_without_changing_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.sqlite3");
+        Connection::open(&path).unwrap();
+        assert_eq!(Store::read_profile_name(&path).unwrap(), None);
+        let tables: i64 = Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(tables, 0);
+        Store::open(&path)
+            .unwrap()
+            .set_profile_name("Anna")
+            .unwrap();
+        assert_eq!(
+            Store::read_profile_name(&path).unwrap().as_deref(),
+            Some("Anna")
+        );
+        std::fs::write(dir.path().join("bad.sqlite3"), "not a database").unwrap();
+        assert!(Store::read_profile_name(&dir.path().join("bad.sqlite3")).is_err());
     }
 
     #[test]

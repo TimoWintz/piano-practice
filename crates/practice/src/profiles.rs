@@ -30,8 +30,12 @@ pub struct Profile {
     pub path: PathBuf,
 }
 
-/// Where the profiles live: `piano-practice` in the platform data directory.
+/// Where the profiles live: `$PIANO_DATA_DIR`, else `piano-practice` in
+/// the platform data directory.
 pub fn data_dir() -> Result<PathBuf> {
+    if let Some(dir) = std::env::var_os("PIANO_DATA_DIR").filter(|d| !d.is_empty()) {
+        return Ok(PathBuf::from(dir));
+    }
     let dir = dirs::data_dir().context("no data directory on this platform; set PIANO_DB")?;
     Ok(dir.join("piano-practice"))
 }
@@ -44,23 +48,23 @@ fn path_of(dir: &Path, id: &str) -> PathBuf {
     }
 }
 
-fn name_in(st: &Store, id: &str) -> Result<String> {
-    Ok(st
-        .profile_name()?
-        .unwrap_or_else(|| if id == DEFAULT_ID { DEFAULT_NAME } else { id }.to_string()))
+/// What a profile is called when its log has no name: the first one
+/// `Default`, the others their id.
+pub fn unnamed(id: &str) -> String {
+    if id == DEFAULT_ID { DEFAULT_NAME } else { id }.to_string()
 }
 
 /// The profile with this id. The first one always exists, even before its
-/// log is made.
+/// log is made. Its log is only read, not opened for writing.
 pub fn get(dir: &Path, id: &str) -> Result<Profile> {
     let path = path_of(dir, id);
-    if id != DEFAULT_ID && (!valid_id(id) || !path.exists()) {
+    if id != DEFAULT_ID && (!valid_id(id) || !path.is_file()) {
         bail!("no profile {id:?}");
     }
-    let name = if path.exists() {
-        name_in(&Store::open(&path)?, id)?
+    let name = if path.is_file() {
+        Store::read_profile_name(&path)?.unwrap_or_else(|| unnamed(id))
     } else {
-        DEFAULT_NAME.to_string()
+        unnamed(id)
     };
     Ok(Profile {
         id: id.to_string(),
@@ -88,12 +92,23 @@ pub fn list(dir: &Path) -> Result<Vec<Profile>> {
             if path.extension().and_then(|e| e.to_str()) != Some(EXT) {
                 continue;
             }
-            let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+            let Some(id) = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::to_string)
+            else {
                 continue;
             };
-            if valid_id(id) && id != DEFAULT_ID {
-                others.push(get(dir, id)?);
+            if !valid_id(&id) || id == DEFAULT_ID || !path.is_file() {
+                continue;
             }
+            // A log whose name cannot be read is still listed, by its id:
+            // opening it says what is wrong, and the others stay usable.
+            others.push(get(dir, &id).unwrap_or_else(|_| Profile {
+                name: unnamed(&id),
+                id,
+                path,
+            }));
         }
     }
     others.sort_by(|a, b| {
@@ -102,7 +117,12 @@ pub fn list(dir: &Path) -> Result<Vec<Profile>> {
             .cmp(&b.name.to_lowercase())
             .then(a.id.cmp(&b.id))
     });
-    let mut all = vec![get(dir, DEFAULT_ID)?];
+    let first = get(dir, DEFAULT_ID).unwrap_or_else(|_| Profile {
+        id: DEFAULT_ID.to_string(),
+        name: DEFAULT_NAME.to_string(),
+        path: path_of(dir, DEFAULT_ID),
+    });
+    let mut all = vec![first];
     all.extend(others);
     Ok(all)
 }
@@ -158,11 +178,20 @@ fn new_id(dir: &Path, name: &str) -> String {
     let stem = if stem.is_empty() { "profile" } else { stem };
     let mut id = stem.to_string();
     let mut n = 2;
-    while id == DEFAULT_ID || path_of(dir, &id).exists() {
+    while id == DEFAULT_ID || reserved_on_windows(&id) || path_of(dir, &id).exists() {
         id = format!("{stem}-{n}");
         n += 1;
     }
     id
+}
+
+/// Names Windows keeps for devices, whatever the extension: a file
+/// `con.sqlite3` cannot be made there.
+fn reserved_on_windows(id: &str) -> bool {
+    matches!(id, "con" | "prn" | "aux" | "nul")
+        || ((id.starts_with("com") || id.starts_with("lpt"))
+            && id.len() == 4
+            && id.as_bytes()[3].is_ascii_digit())
 }
 
 /// Make a profile with nothing added yet.
@@ -230,6 +259,24 @@ mod tests {
         assert!(rename(d, "a-b", "TIM").is_err());
         assert_eq!(rename(d, "a-b", "a.b").unwrap().name, "a.b");
         assert!(get(d, "../piano").is_err());
+        assert_eq!(create(d, "Con").unwrap().id, "con-2");
+        assert_eq!(create(d, "LPT1").unwrap().id, "lpt1-2");
+        assert_eq!(create(d, "Comet").unwrap().id, "comet");
+    }
+
+    #[test]
+    fn a_stray_entry_does_not_stop_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        create(d, "Anna").unwrap();
+        std::fs::create_dir_all(d.join("profiles/folder.sqlite3")).unwrap();
+        std::fs::write(d.join("profiles/broken.sqlite3"), "not a database").unwrap();
+        std::fs::write(d.join("profiles/notes.txt"), "").unwrap();
+        let ids: Vec<_> = list(d).unwrap().into_iter().map(|p| p.id).collect();
+        assert_eq!(ids, ["default", "Anna".to_lowercase().as_str(), "broken"]);
+        assert!(get(d, "folder").is_err());
+        // Listing reads the logs without making their tables.
+        assert!(!d.join("piano.sqlite3").exists());
     }
 
     #[test]

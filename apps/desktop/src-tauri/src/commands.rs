@@ -56,15 +56,19 @@ impl Log {
         })
     }
 
+    /// The open profile's name, read from its log each time: the CLI may
+    /// have renamed it.
     fn name(&self) -> anyhow::Result<String> {
-        Ok(match &self.profile {
-            Some((_, p)) => p.name.clone(),
-            None => self.store.profile_name()?.unwrap_or_else(|| {
-                self.path
+        Ok(match self.store.profile_name()? {
+            Some(name) => name,
+            None => match &self.profile {
+                Some((_, p)) => profiles::unnamed(&p.id),
+                None => self
+                    .path
                     .file_stem()
                     .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            }),
+                    .unwrap_or_default(),
+            },
         })
     }
 }

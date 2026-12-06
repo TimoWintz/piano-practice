@@ -44,6 +44,7 @@ export function mockBackend(): Backend {
   const checkName = (name: string, except?: string): string => {
     const n = name.trim().replace(/\s+/g, " ");
     if (!n) throw new Error("a profile needs a name");
+    if ([...n].length > 40) throw new Error("a profile's name can have at most 40 characters");
     const taken = profiles.find((p) => p.id !== except && p.name.toLowerCase() === n.toLowerCase());
     if (taken) throw new Error(`there is already a profile called "${taken.name}"`);
     return n;
