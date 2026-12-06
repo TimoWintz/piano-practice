@@ -51,7 +51,7 @@
       <note><chord/><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><staff>2</staff><notations><technical><fingering>4</fingering></technical></notations></note>
       <note><chord/><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><staff>2</staff><notations><technical><fingering>2</fingering></technical></notations></note>
       <note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><staff>2</staff><notations><technical><fingering>3</fingering></technical></notations></note>
-      <note><chord/><pitch><step>A</step><alter>1</alter><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><staff>2</staff><notations><technical><fingering>1</fingering></technical></notations></note>
+      <note><chord/><pitch><step>B</step><alter>-1</alter><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><staff>2</staff><notations><technical><fingering>1</fingering></technical></notations></note>
     </measure>
     <measure number="5">
       <note><pitch><step>F</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><type>eighth</type><staff>1</staff><notations><technical><fingering>4</fingering></technical></notations></note>
@@ -152,7 +152,7 @@
       <note><pitch><step>E</step><octave>3</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><staff>2</staff><notations><articulations><staccato/></articulations><technical><fingering>4</fingering></technical></notations></note>
       <note><chord/><pitch><step>G</step><alter>1</alter><octave>3</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><staff>2</staff><notations><articulations><staccato/></articulations><technical><fingering>2</fingering></technical></notations></note>
       <note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><staff>2</staff><notations><technical><fingering>5</fingering></technical></notations></note>
-      <note><chord/><pitch><step>A</step><alter>1</alter><octave>3</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><staff>2</staff><notations><technical><fingering>1</fingering></technical></notations></note>
+      <note><chord/><pitch><step>B</step><alter>-1</alter><octave>3</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type><staff>2</staff><notations><technical><fingering>1</fingering></technical></notations></note>
     </measure>
     <measure number="15">
       <note><pitch><step>D</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><type>eighth</type><staff>1</staff></note>

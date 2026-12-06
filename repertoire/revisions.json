@@ -1,0 +1,35 @@
+{
+  "about": "Revisions (SHA-256 of the MusicXML text) of each piece's earlier scores, oldest first. Written by build.py when it rewrites a score.",
+  "earlier": {
+    "bartok-for-children-2": [
+      "580ac70056693ff977573e728daffc2c3c0fcbb62e9a0ab680c0452a8650556f"
+    ],
+    "bartok-for-children-5": [
+      "4a9cea626ad74726f8f4cfc8d78ff37fc16a234f8ba37c1a9be039f1ae2f571c"
+    ],
+    "bartok-for-children-6": [
+      "778adf2b1e5e4e5ab953243ed4a69805d343e6bc43e29c04b1800ad0e67a237f"
+    ],
+    "bartok-for-children-7": [
+      "5ce7c8e1985c61102cb68cbf95042b125c18f17e15d70ee07d131907832ac42a"
+    ],
+    "schumann-op68-12": [
+      "c2a6bc14bb65c3d6fbe156c99bf896c30b228007ecf792a16bfe73f06ea0e855"
+    ],
+    "schumann-op68-13": [
+      "1612423485376d578f55760ce26448c672416a73e43eac30b93b1dcd372aeab8"
+    ],
+    "schumann-op68-14": [
+      "968b1df03330bd680ed15e8508e8e0a1a693473856d7758faa315239f3bcb04e"
+    ],
+    "schumann-op68-18": [
+      "30fee44eb785f574a7ae2818823abeba4cb4213b5f9a467b0c22a7b7587eeb38"
+    ],
+    "schumann-op68-7": [
+      "39e79387f5982fd8c6766976ea8346e3b53395ab8217241f272d44b46e9e7f72"
+    ],
+    "schumann-op68-9": [
+      "a796e0af5b7edf6d8e464013e12c76fb5b01d998c53253e134a3f4dbcc715d26"
+    ]
+  }
+}

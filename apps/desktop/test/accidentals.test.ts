@@ -82,7 +82,7 @@ describe("withAccidentals", () => {
     expect(withAccidentals(xml)).toBe(xml);
   });
 
-  it("prints the sharp in Süss fel nap, bar 12", async () => {
+  it("prints the sharp in Süss fel nap, bar 12, and the flat in bar 13", async () => {
     const xml = readFileSync(join(root, "repertoire/scores/bartok-for-children-2.musicxml"), "utf8");
     const tk = new VerovioToolkit(await createVerovioModule());
     tk.setOptions({ svgAdditionalAttribute: ["measure@n"], breaks: "none" });
@@ -98,5 +98,11 @@ describe("withAccidentals", () => {
     const svg = tk.renderToSVG(1);
     expect(accidentalsIn(svg, "12")).toBe(1);
     expect(accidentalsIn(svg, "11")).toBe(0);
+    // Bar 13's B flat, as the source spells it: a flat, not a sharp.
+    const div = document.createElement("div");
+    div.innerHTML = svg;
+    const glyphs = [...div.querySelectorAll('g.measure[data-n="13"] g.accid use')]
+      .map((u) => u.getAttribute("xlink:href")?.slice(1, 5));
+    expect(glyphs).toEqual(["E260"]);
   });
 });

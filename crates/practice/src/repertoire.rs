@@ -1,6 +1,13 @@
 //! The starter repertoire: public-domain and openly licensed pieces with
 //! segments already defined. The library and its MusicXML are compiled into
 //! the binary; `repertoire/build.py` makes them from Mutopia sources.
+//!
+//! A score can be rebuilt after players have added its piece: a later build
+//! may spell a note differently. Its revision then changes, and the log keeps
+//! the score the player added, with the segments and takes made on it.
+//! `repertoire/revisions.json` lists each piece's earlier revisions, so that
+//! a piece added under one of them is still known as that piece and still
+//! counts as added.
 
 use crate::pipeline::now;
 use crate::variants;
@@ -8,11 +15,13 @@ use anyhow::{anyhow, bail, Result};
 use score::{parse_musicxml, Score, Segment};
 use serde::Deserialize;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use store::{NewSegment, SegmentRow, Store};
 
 const LIBRARY: &str = include_str!("../../../repertoire/library.json");
+const REVISIONS: &str = include_str!("../../../repertoire/revisions.json");
 
 /// Every score the library names, by piece id.
 const SCORES: &[(&str, &str)] = &[
@@ -248,10 +257,41 @@ pub fn revision_of(piece: &Piece) -> Result<String> {
         .ok_or_else(|| anyhow!("no score built for {}", piece.id))
 }
 
-/// The repertoire piece whose score has this revision, if any.
+/// Each piece's earlier revisions, oldest first.
+fn earlier() -> Result<&'static HashMap<String, Vec<String>>> {
+    #[derive(Deserialize)]
+    struct Revisions {
+        earlier: HashMap<String, Vec<String>>,
+    }
+    static EARLIER: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
+    if let Some(e) = EARLIER.get() {
+        return Ok(e);
+    }
+    let read = serde_json::from_str::<Revisions>(REVISIONS)?.earlier;
+    Ok(EARLIER.get_or_init(|| read))
+}
+
+/// Every revision a piece's score has had: the current one, then the
+/// earlier ones from the latest back.
+pub fn revisions_of(piece: &Piece) -> Result<Vec<String>> {
+    let mut all = vec![revision_of(piece)?];
+    if let Some(e) = earlier()?.get(&piece.id) {
+        all.extend(e.iter().rev().cloned());
+    }
+    Ok(all)
+}
+
+/// The repertoire piece whose score has, or once had, this revision.
 pub fn find(revision: &str) -> Result<Option<Piece>> {
-    let Some((id, _)) = revisions()?.iter().find(|(_, rev)| rev == revision) else {
-        return Ok(None);
+    let id = match revisions()?.iter().find(|(_, rev)| rev == revision) {
+        Some((id, _)) => id,
+        None => match earlier()?
+            .iter()
+            .find(|(_, revs)| revs.iter().any(|r| r == revision))
+        {
+            Some((id, _)) => id,
+            None => return Ok(None),
+        },
     };
     Ok(library()?.into_iter().find(|p| &p.id == id))
 }
@@ -263,9 +303,20 @@ pub fn segment_name(piece: &Piece, def: &SegmentDef) -> String {
     }
 }
 
-/// Whether a piece's score is already in the log.
+/// The revision under which the log holds a piece, if it was added: the
+/// current one, or else the latest earlier one there.
+pub fn added_revision(st: &Store, piece: &Piece) -> Result<Option<String>> {
+    for rev in revisions_of(piece)? {
+        if st.find_scores(&rev)?.iter().any(|(r, _)| *r == rev) {
+            return Ok(Some(rev));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether a piece's score, current or earlier, is already in the log.
 pub fn is_added(st: &Store, piece: &Piece) -> Result<bool> {
-    Ok(!st.find_scores(&revision_of(piece)?)?.is_empty())
+    Ok(added_revision(st, piece)?.is_some())
 }
 
 /// A segment defined (or found already defined) by [`add_piece`].
@@ -323,16 +374,24 @@ pub fn add_pieces(st: &Store, pieces: &[Piece]) -> Result<Vec<Vec<AddedSegment>>
     Ok(out)
 }
 
-/// Store a piece's score and its segments, without variants.
+/// Store a piece's score and its segments, without variants. A piece added
+/// under an earlier revision keeps it: its segments are defined there, with
+/// the player's takes, rather than on a second copy of the piece.
 fn add_segments(st: &Store, p: &Piece) -> Result<(Score, Vec<SegmentRow>, Vec<AddedSegment>)> {
-    let (score, xml) = score_of(p)?;
-    st.put_score(
-        &score.revision,
-        &score.title,
-        Some(&format!("repertoire/{}.musicxml", p.id)),
-        xml,
-        &now(),
-    )?;
+    let (current, xml) = score_of(p)?;
+    let score = match added_revision(st, p)? {
+        Some(rev) if rev != current.revision => parse_musicxml(&st.score_xml(&rev)?)?,
+        _ => {
+            st.put_score(
+                &current.revision,
+                &current.title,
+                Some(&format!("repertoire/{}.musicxml", p.id)),
+                xml,
+                &now(),
+            )?;
+            current
+        }
+    };
     let mut out = Vec::new();
     let mut bases = Vec::new();
     for def in &p.segments {
@@ -471,5 +530,91 @@ mod add_tests {
             again.iter().map(|a| &a.variants).collect::<Vec<_>>(),
             added.iter().map(|a| &a.variants).collect::<Vec<_>>()
         );
+    }
+}
+
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+    use crate::view::{same_notes, segment_view};
+
+    #[test]
+    fn earlier_revisions_name_pieces_and_no_current_score() {
+        let lib = library().unwrap();
+        let current: Vec<String> = lib.iter().map(|p| revision_of(p).unwrap()).collect();
+        let mut seen = Vec::new();
+        for (id, revs) in earlier().unwrap() {
+            assert!(
+                lib.iter().any(|p| &p.id == id),
+                "{id} is not in the library"
+            );
+            for r in revs {
+                assert_eq!(r.len(), 64, "{id}: {r} is not a SHA-256");
+                assert!(!current.contains(r), "{id}: {r} is a current score");
+                assert!(!seen.contains(r), "{r} is listed twice");
+                seen.push(r.clone());
+            }
+        }
+    }
+
+    /// Süss fel nap as it was built before notes kept the source's
+    /// spelling: its B flats were written as A sharps.
+    fn spelled_with_sharps() -> (Piece, String) {
+        let p = pick(&["bartok-for-children-2".into()], false)
+            .unwrap()
+            .remove(0);
+        let (_, xml) = score_of(&p).unwrap();
+        let old = xml.replace(
+            "<step>B</step><alter>-1</alter>",
+            "<step>A</step><alter>1</alter>",
+        );
+        assert_ne!(old, xml);
+        (p, old)
+    }
+
+    #[test]
+    fn a_piece_added_before_a_rebuild_keeps_its_score_and_shows_the_new_spelling() {
+        let (p, old_xml) = spelled_with_sharps();
+        let old = parse_musicxml(&old_xml).unwrap();
+        let (current, xml) = score_of(&p).unwrap();
+        assert!(earlier().unwrap()[&p.id].contains(&old.revision));
+        assert!(same_notes(&old, &current));
+
+        // A log that added the piece before the rebuild.
+        let st = Store::open_in_memory().unwrap();
+        st.put_score(&old.revision, &old.title, None, &old_xml, &now())
+            .unwrap();
+        assert!(is_added(&st, &p).unwrap());
+        assert_eq!(added_revision(&st, &p).unwrap(), Some(old.revision.clone()));
+        assert_eq!(
+            find(&old.revision).unwrap().map(|f| f.id),
+            Some(p.id.clone())
+        );
+
+        // Adding it again defines its segments on the score already there.
+        let added = add_piece(&st, &p).unwrap();
+        assert!(st.find_scores(&current.revision).unwrap().is_empty());
+        let rows = st.segments().unwrap();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|r| r.score_revision == old.revision));
+
+        // It is drawn from the current score, with its notes unchanged.
+        let v = segment_view(&st, added[0].id).unwrap();
+        assert_eq!(v.xml, xml);
+        assert_eq!(v.notes, crate::view::note_table(&old));
+        assert!(v.credit.is_some());
+    }
+
+    #[test]
+    fn a_score_with_other_notes_is_not_the_same() {
+        let (p, _) = spelled_with_sharps();
+        let (current, xml) = score_of(&p).unwrap();
+        // Bar 12's C sharp played as C.
+        let changed = xml.replacen(
+            "<step>C</step><alter>1</alter><octave>4</octave>",
+            "<step>C</step><octave>4</octave>",
+            1,
+        );
+        assert!(!same_notes(&parse_musicxml(&changed).unwrap(), &current));
     }
 }

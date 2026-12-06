@@ -159,6 +159,14 @@ python3 repertoire/build.py                              # rebuild scores/
 python3 repertoire/build.py --check --piano target/debug/piano
 ```
 
+Notes keep the spelling the source gives them: a B flat stays a B flat.
+
+A score that changes when it is rebuilt gets a new revision (the SHA-256 of
+its text), while players who added the piece keep the score they added, with
+its segments and takes. `build.py` records the revision it replaces in
+`revisions.json`, so the app still knows such a piece as added, and draws it
+from the new score when the notes are the same.
+
 Every piece is checked twice:
 
 1. **Against the source's MIDI.** Each note read from the source must match a
