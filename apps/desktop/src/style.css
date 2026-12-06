@@ -286,6 +286,90 @@ input[type="checkbox"]:checked::after {
   font-size: 0.9rem;
 }
 
+/* Whose pieces these are: opens Profiles. */
+.profile-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  padding-left: 6px;
+}
+
+.profile-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+/* The Profiles sheet: one big button per player. */
+.profile-list {
+  display: grid;
+  gap: 8px;
+}
+
+.profile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  text-align: left;
+  font-size: 1.05rem;
+}
+
+.profile .profile-name {
+  flex: 1;
+}
+
+.profile.open {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+@media (hover: hover) {
+  .profile:not(:disabled):hover {
+    border-color: var(--accent);
+  }
+}
+
+.profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.profile-form {
+  display: grid;
+  gap: 10px;
+}
+
+.profile-form input[type="text"] {
+  width: 100%;
+  min-height: var(--tap);
+  padding: 8px 12px;
+  font-size: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--ink);
+}
+
 /* Search and the filters, above the pieces. */
 .library-tools {
   display: flex;

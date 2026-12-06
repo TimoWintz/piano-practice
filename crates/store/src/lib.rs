@@ -327,6 +327,30 @@ impl Store {
         Ok(Store { conn })
     }
 
+    /// The name of the player this log belongs to, if one was given. Each
+    /// profile is a log of its own (see `practice::profiles`).
+    pub fn profile_name(&self) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'profile_name'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Name the player this log belongs to. Unlike the event tables, `meta`
+    /// can change.
+    pub fn set_profile_name(&self, name: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('profile_name', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [name],
+        )?;
+        Ok(())
+    }
+
     /// Store a score revision; returns false if it was already there.
     pub fn put_score(
         &self,
@@ -988,6 +1012,15 @@ mod tests {
 #[cfg(test)]
 mod migration {
     use super::*;
+
+    #[test]
+    fn profile_name_can_be_set_and_changed() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(s.profile_name().unwrap(), None);
+        s.set_profile_name("Anna").unwrap();
+        s.set_profile_name("Anna B.").unwrap();
+        assert_eq!(s.profile_name().unwrap().as_deref(), Some("Anna B."));
+    }
 
     #[test]
     fn version_1_database_upgrades() {

@@ -9,7 +9,7 @@
 import fixtures from "./fixtures.json";
 import { fixtureViews } from "./fixtureviews";
 import type { Backend, TakeHandlers } from "../src/api";
-import type { Library, PieceView, Review, Saved, TakeResult, TakeSummary } from "../src/types";
+import type { Library, PieceView, Profiles, Review, Saved, TakeResult, TakeSummary } from "../src/types";
 
 interface FixtureTake {
   segment: number;
@@ -20,21 +20,47 @@ interface FixtureTake {
 export function mockBackend(): Backend {
   const segments = fixtureViews();
   const pool = fixtures.takes as unknown as FixtureTake[];
-  const recorded: FixtureTake[] = [];
-  // The latest review of each take, as the store keeps its latest snapshot.
-  const reviews = new Map<number, Review>();
   let handlers: TakeHandlers | null = null;
   let stop: (() => void) | null = null;
   const bundled = "The Reaper's Song, Album for the Young op. 68 no. 18";
-  const added = new Set<string>([bundled]);
+  // Each profile is a log of its own: what it added, its takes and their
+  // reviews. The first has the fixtures' pieces; a new one has nothing.
+  interface MockProfile {
+    id: string;
+    name: string;
+    added: Set<string>;
+    recorded: FixtureTake[];
+    /** The latest review of each take, as the store keeps its latest snapshot. */
+    reviews: Map<number, Review>;
+    /** Has the scores the fixtures' other segments come from (imported with the CLI). */
+    imported: boolean;
+  }
+  const profiles: MockProfile[] = [{ id: "default", name: "Default", added: new Set([bundled]), recorded: [], reviews: new Map(), imported: true }];
+  let open = profiles[0];
+  const listing = (): Profiles => ({
+    current: open.id,
+    profiles: [profiles[0], ...profiles.slice(1).sort((a, b) => a.name.localeCompare(b.name))].map(({ id, name }) => ({ id, name })),
+  });
+  const checkName = (name: string, except?: string): string => {
+    const n = name.trim().replace(/\s+/g, " ");
+    if (!n) throw new Error("a profile needs a name");
+    const taken = profiles.find((p) => p.id !== except && p.name.toLowerCase() === n.toLowerCase());
+    if (taken) throw new Error(`there is already a profile called "${taken.name}"`);
+    return n;
+  };
+  const busy = () => {
+    if (stop) throw new Error("Stop the take before changing profile.");
+  };
 
-  const summary = (t: FixtureTake): TakeSummary => ({ ...t.result.take, labelled: reviews.has(t.saved.take_id) });
+  const summary = (t: FixtureTake): TakeSummary => ({ ...t.result.take, labelled: open.reviews.has(t.saved.take_id) });
 
   return {
     async library(): Promise<Library> {
-      const titles = [...new Set(segments.map((s) => s.title))];
+      const titles = [...new Set(segments.map((s) => s.title))].filter((t) => t === bundled || open.imported);
+      const added = open.added;
       return {
         db_path: "(browser preview: nothing is saved)",
+        profile: open.name,
         pieces: [
           ...titles.map((title) => ({
             id: title === bundled ? "schumann-op68-18" : null,
@@ -51,7 +77,7 @@ export function mockBackend(): Backend {
             segments: segments
               .filter((s) => s.title === title)
               .map((s) => {
-                const mine = recorded.filter((t) => t.segment === s.segment_id);
+                const mine = open.recorded.filter((t) => t.segment === s.segment_id);
                 return {
                   id: s.segment_id,
                   name: s.name,
@@ -101,7 +127,7 @@ export function mockBackend(): Backend {
     async addPiece(id) {
       // The fixtures have no segments for the other pieces: they show as
       // added, with none.
-      added.add(id);
+      open.added.add(id);
     },
     async previewPiece(id) {
       const p = (fixtures.previews as unknown as Record<string, PieceView>)[id];
@@ -120,7 +146,7 @@ export function mockBackend(): Backend {
       // Kept for the end-to-end test.
       (window as unknown as { lastTake?: unknown }).lastTake = req;
       const s = await this.segment(req.segment);
-      const take = pool.find((t) => t.segment === req.segment && !recorded.includes(t));
+      const take = pool.find((t) => t.segment === req.segment && !open.recorded.includes(t));
       const beat = (s.cue.beat * s.target_bpm) / (req.tempo ?? s.target_bpm) * 1000;
       const timers: number[] = [];
       const at = (ms: number, f: () => void) => timers.push(window.setTimeout(f, ms));
@@ -129,12 +155,13 @@ export function mockBackend(): Backend {
       const finish = () => {
         if (finished) return;
         finished = true;
+        stop = null;
         timers.forEach(clearTimeout);
         if (!take) {
           h.error("The browser preview has no more recorded takes for this segment.");
           return;
         }
-        recorded.push(take);
+        open.recorded.push(take);
         h.saved({ ...take.saved, cold_review: req.cold && take.saved.cold_review, cold_note: req.cold ? take.saved.cold_note : null });
       };
       stop = finish;
@@ -163,12 +190,12 @@ export function mockBackend(): Backend {
       ((window as unknown as { playedKeys?: number[][] }).playedKeys ??= []).push(bytes);
     },
     async takes(segment) {
-      return recorded.filter((t) => t.segment === segment).map(summary).reverse();
+      return open.recorded.filter((t) => t.segment === segment).map(summary).reverse();
     },
     async takeResult(takeId) {
-      const t = recorded.find((x) => x.saved.take_id === takeId);
+      const t = open.recorded.find((x) => x.saved.take_id === takeId);
       if (!t) throw new Error(`no take ${takeId}`);
-      return { ...t.result, take: summary(t), label: null, review: reviews.get(takeId) ?? null };
+      return { ...t.result, take: summary(t), label: null, review: open.reviews.get(takeId) ?? null };
     },
     async reviewTake(takeId, rating, disputed, missed) {
       // The e2e test slows saves down, or fails the next one.
@@ -181,13 +208,13 @@ export function mockBackend(): Backend {
           throw new Error("the review could not be saved (test)");
         }
       }
-      const t = recorded.find((x) => x.saved.take_id === takeId);
+      const t = open.recorded.find((x) => x.saved.take_id === takeId);
       if (!t) throw new Error(`no take ${takeId}`);
       const o = t.result.evaluation.outcome;
       if (o.status !== "graded") throw new Error(`take ${takeId} is ungraded, so there is nothing to review`);
       if (disputed.some((i) => i >= t.result.evaluation.findings.length)) throw new Error("no such finding");
       // The first review of every fourth reviewed take holds it out.
-      const held = reviews.get(takeId)?.held_out ?? reviews.size % 4 === 3;
+      const held = open.reviews.get(takeId)?.held_out ?? open.reviews.size % 4 === 3;
       const r: Review = {
         rating: rating ?? o.rating,
         corrected: (rating !== null && rating !== o.rating) || disputed.length > 0 || missed.length > 0,
@@ -195,8 +222,34 @@ export function mockBackend(): Backend {
         missed: [...missed],
         held_out: held,
       };
-      reviews.set(takeId, r);
+      open.reviews.set(takeId, r);
       return r;
+    },
+    async profiles() {
+      return listing();
+    },
+    async switchProfile(id) {
+      busy();
+      const p = profiles.find((x) => x.id === id);
+      if (!p) throw new Error(`no profile "${id}"`);
+      open = p;
+      return listing();
+    },
+    async createProfile(name) {
+      busy();
+      const n = checkName(name);
+      const stem = n.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "profile";
+      let id = stem;
+      for (let i = 2; id === "default" || profiles.some((p) => p.id === id); i++) id = `${stem}-${i}`;
+      open = { id, name: n, added: new Set(), recorded: [], reviews: new Map(), imported: false };
+      profiles.push(open);
+      return listing();
+    },
+    async renameProfile(id, name) {
+      const p = profiles.find((x) => x.id === id);
+      if (!p) throw new Error(`no profile "${id}"`);
+      p.name = checkName(name, id);
+      return listing();
     },
     async onTake(h) {
       handlers = h;

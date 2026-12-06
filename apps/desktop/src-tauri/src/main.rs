@@ -7,25 +7,26 @@ mod commands;
 mod titlebar;
 
 use anyhow::{Context, Result};
+use commands::Log;
 use std::path::PathBuf;
 use tauri::{Manager, WindowEvent};
 
-/// The same event log as the `piano` CLI: `$PIANO_DB`, else the platform
-/// data directory.
-fn db_path() -> Result<PathBuf> {
+/// The same event logs as the `piano` CLI: `$PIANO_DB` alone, else the
+/// profiles in the platform data directory, opening the one used last.
+fn open_log() -> Result<Log> {
     if let Ok(p) = std::env::var("PIANO_DB") {
-        return Ok(PathBuf::from(p));
+        return Log::fixed(PathBuf::from(p));
     }
-    let dir = dirs::data_dir().context("no data directory on this platform; set PIANO_DB")?;
-    Ok(dir.join("piano-practice").join("piano.sqlite3"))
+    let dir = practice::profiles::data_dir()?;
+    let last = commands::last_profile(&dir);
+    let profile = practice::profiles::get(&dir, &last)
+        .or_else(|_| practice::profiles::get(&dir, practice::profiles::DEFAULT_ID))?;
+    Log::profile(dir, profile)
 }
 
 fn main() -> Result<()> {
-    let path = db_path()?;
-    let st = store::Store::open(&path)?;
-    // Logs made before hand and tempo variants existed get them now.
-    practice::variants::ensure_variants(&st)?;
-    let state = commands::AppState::new(st, path.display().to_string())?;
+    let log = open_log().context("opening the event log")?;
+    let state = commands::AppState::new(log)?;
     tauri::Builder::default()
         .manage(state)
         .setup(|app| {
@@ -52,6 +53,10 @@ fn main() -> Result<()> {
             commands::takes,
             commands::take_result,
             commands::review_take,
+            commands::profiles,
+            commands::switch_profile,
+            commands::create_profile,
+            commands::rename_profile,
         ])
         .run(tauri::generate_context!())
         .context("running the window")?;
