@@ -17,6 +17,7 @@ mod validate;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use practice::profiles;
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -26,9 +27,13 @@ use std::path::PathBuf;
     about = "Piano practice: grade MIDI takes against a score"
 )]
 struct Cli {
-    /// SQLite event log (default: the platform data directory, or $PIANO_DB)
+    /// SQLite event log (default: the profile's, or $PIANO_DB)
     #[arg(long, global = true)]
     db: Option<PathBuf>,
+    /// Whose pieces, segments and takes: a profile's name (default: the
+    /// first profile, or $PIANO_PROFILE). See `piano profile list`
+    #[arg(long, global = true, conflicts_with = "db")]
+    profile: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -118,6 +123,20 @@ enum Command {
     /// Run every milestone 1 check: corpus, replay of stored takes, and
     /// agreement with your labelled takes
     Validate(validate::ValidateArgs),
+    /// Players on this computer, each with the pieces and segments they
+    /// added and their own takes
+    #[command(subcommand)]
+    Profile(ProfileCmd),
+}
+
+#[derive(Subcommand)]
+enum ProfileCmd {
+    /// List the profiles; `*` marks the one used
+    List,
+    /// Make a profile with nothing added yet: `piano profile add Anna`
+    Add { name: String },
+    /// Give a profile another name: `piano profile rename Default Tim`
+    Rename { name: String, new_name: String },
 }
 
 #[derive(Subcommand)]
@@ -203,15 +222,54 @@ pub struct TakeOpts {
     json: bool,
 }
 
-fn db_path(cli: &Option<PathBuf>) -> Result<PathBuf> {
-    if let Some(p) = cli {
+/// The log to use: `--db`, else `--profile`'s, else `$PIANO_DB`, else
+/// `$PIANO_PROFILE`'s, else the first profile's.
+fn db_path(db: &Option<PathBuf>, profile: &Option<String>) -> Result<PathBuf> {
+    if let Some(p) = db {
         return Ok(p.clone());
+    }
+    if let Some(name) = profile {
+        return Ok(profiles::find(&profiles::data_dir()?, name)?.path);
     }
     if let Ok(p) = std::env::var("PIANO_DB") {
         return Ok(PathBuf::from(p));
     }
-    let dir = dirs::data_dir().context("no data directory on this platform; pass --db")?;
-    Ok(dir.join("piano-practice").join("piano.sqlite3"))
+    let dir = profiles::data_dir().context("pass --db")?;
+    match std::env::var("PIANO_PROFILE") {
+        Ok(name) if !name.trim().is_empty() => Ok(profiles::find(&dir, &name)?.path),
+        _ => Ok(profiles::get(&dir, profiles::DEFAULT_ID)?.path),
+    }
+}
+
+fn profile_cmd(cmd: &ProfileCmd, used: Result<PathBuf>) -> Result<()> {
+    let dir = profiles::data_dir()?;
+    match cmd {
+        ProfileCmd::List => {
+            let used = used.ok();
+            for p in profiles::list(&dir)? {
+                let mark = if used.as_ref() == Some(&p.path) {
+                    "*"
+                } else {
+                    " "
+                };
+                println!("{mark} {}  ({})", p.name, p.path.display());
+            }
+            if let Some(u) = used.filter(|u| !u.starts_with(&dir)) {
+                println!("* {} (from --db or PIANO_DB)", u.display());
+            }
+        }
+        ProfileCmd::Add { name } => {
+            let p = profiles::create(&dir, name)?;
+            println!("Profile {:?} made, with nothing added yet.", p.name);
+            println!("Use it with --profile {:?}, or PIANO_PROFILE.", p.name);
+        }
+        ProfileCmd::Rename { name, new_name } => {
+            let old = profiles::find(&dir, name)?;
+            let p = profiles::rename(&dir, &old.id, new_name)?;
+            println!("Profile {:?} is now called {:?}.", old.name, p.name);
+        }
+    }
+    Ok(())
 }
 
 fn main() {
@@ -223,8 +281,9 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    let open = || -> Result<store::Store> { store::Store::open(&db_path(&cli.db)?) };
+    let open = || -> Result<store::Store> { store::Store::open(&db_path(&cli.db, &cli.profile)?) };
     match cli.command {
+        Command::Profile(ref cmd) => profile_cmd(cmd, db_path(&cli.db, &cli.profile)),
         Command::Import { ref file } => pipeline::import(&open()?, file),
         Command::Bars { ref score } => pipeline::bars(&open()?, score),
         Command::Segment(SegmentCmd::Add {

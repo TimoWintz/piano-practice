@@ -10,10 +10,12 @@ use practice::capture::CaptureSettings;
 use practice::catalogue::{self, Entry};
 use practice::labels::{review_events, Annotated, KINDS};
 use practice::pipeline::{self, load_segment};
+use practice::profiles::{self, Profile};
 use practice::repertoire;
 use practice::report::{self, ReportContext};
 use practice::view::{piece_view, segment_view, PieceView, SegmentView};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
@@ -23,9 +25,84 @@ use tauri::{AppHandle, Emitter, Manager, State};
 /// Sends the virtual piano's MIDI messages, with when each was played.
 type KeySender = mpsc::Sender<(Instant, Vec<u8>)>;
 
+/// The open event log: one profile's, or the one `$PIANO_DB` names.
+pub struct Log {
+    store: Store,
+    path: PathBuf,
+    /// Where the profiles are, and the one open; `None` with `$PIANO_DB`.
+    profile: Option<(PathBuf, Profile)>,
+}
+
+impl Log {
+    /// The log `$PIANO_DB` names: no other profiles.
+    pub fn fixed(path: PathBuf) -> anyhow::Result<Log> {
+        Ok(Log {
+            store: open_store(&path)?,
+            path,
+            profile: None,
+        })
+    }
+
+    /// A profile's log, remembered as the one to open next time.
+    pub fn profile(dir: PathBuf, p: Profile) -> anyhow::Result<Log> {
+        let store = open_store(&p.path)?;
+        // Not being able to remember it only means opening the first
+        // profile next time.
+        let _ = std::fs::write(dir.join(LAST_PROFILE), &p.id);
+        Ok(Log {
+            store,
+            path: p.path.clone(),
+            profile: Some((dir, p)),
+        })
+    }
+
+    fn name(&self) -> anyhow::Result<String> {
+        Ok(match &self.profile {
+            Some((_, p)) => p.name.clone(),
+            None => self.store.profile_name()?.unwrap_or_else(|| {
+                self.path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            }),
+        })
+    }
+}
+
+fn open_store(path: &Path) -> anyhow::Result<Store> {
+    let st = Store::open(path)?;
+    // Logs made before hand and tempo variants existed get them now.
+    practice::variants::ensure_variants(&st)?;
+    Ok(st)
+}
+
+impl std::ops::Deref for Log {
+    type Target = Store;
+    fn deref(&self) -> &Store {
+        &self.store
+    }
+}
+
+impl std::ops::DerefMut for Log {
+    fn deref_mut(&mut self) -> &mut Store {
+        &mut self.store
+    }
+}
+
+/// The file in the profiles' directory naming the profile used last.
+const LAST_PROFILE: &str = "last-profile";
+
+/// The id of the profile used last, or the first one's.
+pub fn last_profile(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join(LAST_PROFILE))
+        .map(|s| s.trim().to_string())
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| profiles::DEFAULT_ID.to_string())
+}
+
 pub struct AppState {
-    pub store: Mutex<Store>,
-    pub db_path: String,
+    pub log: Mutex<Log>,
     /// The repertoire, with what each score says about its piece and the
     /// score's revision.
     pub pieces: Vec<(Entry, String)>,
@@ -37,7 +114,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(store: Store, db_path: String) -> anyhow::Result<AppState> {
+    pub fn new(log: Log) -> anyhow::Result<AppState> {
         let pieces = catalogue::catalogue()?
             .into_iter()
             .map(|e| {
@@ -46,8 +123,7 @@ impl AppState {
             })
             .collect();
         Ok(AppState {
-            store: Mutex::new(store),
-            db_path,
+            log: Mutex::new(log),
             pieces,
             running: Mutex::new(None),
             keys: Mutex::new(None),
@@ -111,6 +187,8 @@ pub struct LibraryPiece {
 #[derive(Serialize)]
 pub struct Library {
     db_path: String,
+    /// The name of the profile whose pieces these are.
+    profile: String,
     pieces: Vec<LibraryPiece>,
 }
 
@@ -149,7 +227,7 @@ fn summaries(st: &Store, rows: Vec<store::SegmentRow>) -> anyhow::Result<Vec<Seg
 
 #[tauri::command]
 pub fn library(state: State<AppState>) -> Res<Library> {
-    let st = state.store.lock().map_err(err)?;
+    let st = state.log.lock().map_err(err)?;
     let all = st.segments().map_err(anyhow_err)?;
     let mut pieces = Vec::new();
     for (
@@ -216,14 +294,15 @@ pub fn library(state: State<AppState>) -> Res<Library> {
         });
     }
     Ok(Library {
-        db_path: state.db_path.clone(),
+        db_path: st.path.display().to_string(),
+        profile: st.name().map_err(anyhow_err)?,
         pieces,
     })
 }
 
 #[tauri::command]
 pub fn add_piece(state: State<AppState>, id: String) -> Res<()> {
-    let st = state.store.lock().map_err(err)?;
+    let st = state.log.lock().map_err(err)?;
     let p = repertoire::pick(&[id], false).map_err(anyhow_err)?;
     repertoire::add_piece(&st, &p[0]).map_err(anyhow_err)?;
     Ok(())
@@ -237,7 +316,7 @@ pub fn preview_piece(id: String) -> Res<PieceView> {
 
 #[tauri::command]
 pub fn get_segment(state: State<AppState>, id: i64) -> Res<SegmentView> {
-    let st = state.store.lock().map_err(err)?;
+    let st = state.log.lock().map_err(err)?;
     segment_view(&st, id).map_err(anyhow_err)
 }
 
@@ -296,7 +375,7 @@ pub fn start_take(app: AppHandle, state: State<AppState>, req: TakeRequest) -> R
         return Err("a take is already being recorded".into());
     }
     let (cue, target) = {
-        let st = state.store.lock().map_err(err)?;
+        let st = state.log.lock().map_err(err)?;
         let l = load_segment(&st, req.segment).map_err(anyhow_err)?;
         let target =
             pipeline::valid_tempo(req.tempo.unwrap_or(l.row.target_bpm)).map_err(anyhow_err)?;
@@ -367,7 +446,7 @@ fn record_and_save(
         None => (record_midi(cue, &req.capture, stop, sink)?, "live"),
     };
     let state = app.state::<AppState>();
-    let mut st = state.store.lock().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut st = state.log.lock().map_err(|e| anyhow::anyhow!("{e}"))?;
     let saved = pipeline::save_take(
         &mut st,
         req.segment,
@@ -466,7 +545,7 @@ fn summary(st: &Store, t: &store::TakeRow) -> anyhow::Result<TakeSummary> {
 /// The latest takes of a segment, newest first.
 #[tauri::command]
 pub fn takes(state: State<AppState>, segment: i64) -> Res<Vec<TakeSummary>> {
-    let st = state.store.lock().map_err(err)?;
+    let st = state.log.lock().map_err(err)?;
     let mut rows = st.takes(Some(segment)).map_err(anyhow_err)?;
     rows.sort_by_key(|t| std::cmp::Reverse(t.id));
     rows.truncate(20);
@@ -496,7 +575,7 @@ pub struct TakeResult {
 
 #[tauri::command]
 pub fn take_result(state: State<AppState>, take_id: i64) -> Res<TakeResult> {
-    let st = state.store.lock().map_err(err)?;
+    let st = state.log.lock().map_err(err)?;
     let (row, _) = st.take(take_id).map_err(anyhow_err)?;
     let evals = st.evaluations(take_id).map_err(anyhow_err)?;
     let latest = evals
@@ -608,7 +687,7 @@ pub fn review_take(
     if let Some(e) = missed.iter().find(|e| !KINDS.contains(&e.kind.as_str())) {
         return Err(format!("unknown slip {:?}", e.kind));
     }
-    let st = state.store.lock().map_err(err)?;
+    let st = state.log.lock().map_err(err)?;
     let evals = st.evaluations(take_id).map_err(anyhow_err)?;
     let latest = evals
         .last()
@@ -632,4 +711,79 @@ pub fn review_take(
     };
     let held_out = st.insert_review(&row).map_err(anyhow_err)?;
     review_of(ReviewRow { held_out, ..row }, Some(&shown), &e.findings)
+}
+
+#[derive(Serialize)]
+pub struct Profiles {
+    /// The open profile's id, or `None` when `$PIANO_DB` names the log.
+    current: Option<String>,
+    /// Every profile; only the open log with `$PIANO_DB`.
+    profiles: Vec<Profile>,
+}
+
+fn list_profiles(log: &Log) -> anyhow::Result<Profiles> {
+    Ok(match &log.profile {
+        Some((dir, p)) => Profiles {
+            current: Some(p.id.clone()),
+            profiles: profiles::list(dir)?,
+        },
+        None => Profiles {
+            current: None,
+            profiles: vec![Profile {
+                id: String::new(),
+                name: log.name()?,
+                path: log.path.clone(),
+            }],
+        },
+    })
+}
+
+#[tauri::command]
+pub fn profiles(state: State<AppState>) -> Res<Profiles> {
+    list_profiles(&*state.log.lock().map_err(err)?).map_err(anyhow_err)
+}
+
+/// Open another profile's log, unless a take is being recorded (it is saved
+/// in the log it started in).
+fn open_profile(
+    state: &AppState,
+    pick: impl FnOnce(&Path) -> anyhow::Result<Profile>,
+) -> Res<Profiles> {
+    let running = state.running.lock().map_err(err)?;
+    if running.is_some() {
+        return Err("Stop the take before changing profile.".into());
+    }
+    let mut log = state.log.lock().map_err(err)?;
+    let Some((dir, _)) = &log.profile else {
+        return Err("PIANO_DB names the event log, so there are no other profiles.".into());
+    };
+    let dir = dir.clone();
+    let p = pick(&dir).map_err(anyhow_err)?;
+    *log = Log::profile(dir, p).map_err(anyhow_err)?;
+    drop(running);
+    list_profiles(&log).map_err(anyhow_err)
+}
+
+#[tauri::command]
+pub fn switch_profile(state: State<AppState>, id: String) -> Res<Profiles> {
+    open_profile(&state, |dir| profiles::get(dir, &id))
+}
+
+/// Make a profile, with nothing added yet, and open it.
+#[tauri::command]
+pub fn create_profile(state: State<AppState>, name: String) -> Res<Profiles> {
+    open_profile(&state, |dir| profiles::create(dir, &name))
+}
+
+#[tauri::command]
+pub fn rename_profile(state: State<AppState>, id: String, name: String) -> Res<Profiles> {
+    let mut log = state.log.lock().map_err(err)?;
+    let Some((dir, open)) = &mut log.profile else {
+        return Err("PIANO_DB names the event log, so it has no profile to rename.".into());
+    };
+    let renamed = profiles::rename(dir, &id, &name).map_err(anyhow_err)?;
+    if open.id == renamed.id {
+        *open = renamed;
+    }
+    list_profiles(&log).map_err(anyhow_err)
 }

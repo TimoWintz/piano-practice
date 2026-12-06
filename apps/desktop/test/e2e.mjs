@@ -461,5 +461,61 @@ check(fit.scroll <= fit.width && fit.right <= fit.edge, `the tempo stepper fits 
 await shot("11-narrow", touch);
 await touch.close();
 
+// Profiles: each player has the pieces they added, and their own takes.
+const prof = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: shots ? 2 : 1 });
+prof.on("pageerror", (e) => errors.push(String(e)));
+prof.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+await prof.goto(url);
+await prof.waitForSelector("#library-list .piece");
+const profileButton = prof.locator("#library .profile-open");
+const pieceButtons = async (verb) => (await prof.locator("#library-list .piece").evaluateAll((ps) => ps.map((p) => p.getAttribute("aria-label")))).filter((l) => l.startsWith(verb));
+check((await profileButton.textContent()).includes("Default"), "the pieces say whose they are");
+const defaultAdded = await pieceButtons("Open");
+check(defaultAdded.some((l) => l.includes("Reaper")), "the first profile has its pieces");
+await profileButton.click();
+const sheet = prof.locator("#profiles .sheet");
+check(await sheet.isVisible(), "the profile button opens Profiles");
+check((await sheet.locator(".profile").count()) === 1 && (await sheet.locator(".profile.open").textContent()).includes("Default"), "there is one profile at first, open");
+await sheet.getByRole("button", { name: "+ New profile" }).click();
+check(await prof.locator("#profile-name-input").evaluate((e) => e === document.activeElement), "the name box has the focus");
+await prof.keyboard.type("Anna");
+await shot("12-new-profile", prof);
+await sheet.getByRole("button", { name: "Make it and open it" }).click();
+await prof.waitForFunction(() => document.querySelector("#library .profile-open")?.textContent.includes("Anna"));
+check(await prof.locator("#profiles").isHidden(), "making a profile opens it and closes the sheet");
+check((await pieceButtons("Open")).length === 0, "a new profile has no pieces added");
+// Add a piece in the new profile.
+await prof.getByRole("button", { name: /^Preview Süssünk/ }).click();
+await prof.waitForSelector("#score g.measure");
+await prof.getByRole("button", { name: /^Add this piece/ }).click();
+await prof.waitForSelector("#library", { state: "visible" });
+await prof.waitForFunction(() => document.querySelector('#library-list .piece[aria-label^="Open Süssünk"]'));
+check((await pieceButtons("Open")).length === 1, "a piece added in one profile is added there");
+await shot("13-profile-pieces", prof);
+// Back to the first: its pieces, without the one added for Anna.
+await profileButton.click();
+check((await sheet.locator(".profile").allTextContents()).map((t) => t.replace(/Open$/, "")).join() === "DDefault,AAnna", "the first profile comes first, then the others");
+await sheet.getByRole("button", { name: /Default/ }).click();
+await prof.waitForFunction(() => document.querySelector("#library .profile-open")?.textContent.includes("Default"));
+check((await pieceButtons("Open")).join() === defaultAdded.join(), "the first profile keeps its own pieces");
+check((await pieceButtons("Preview")).some((l) => l.startsWith("Preview Süssünk")), "and not the ones another profile added");
+// Names are unique; the open profile can be renamed.
+await profileButton.click();
+await sheet.getByRole("button", { name: "+ New profile" }).click();
+await prof.keyboard.type("anna");
+await prof.keyboard.press("Enter");
+await prof.waitForSelector("#profiles .notice[role=alert]");
+check((await prof.locator("#profiles .notice[role=alert]").textContent()).includes("already a profile"), "a name already taken is refused");
+await sheet.getByRole("button", { name: "Cancel" }).click();
+await sheet.getByRole("button", { name: "Rename Default" }).click();
+await prof.locator("#profile-name-input").fill("Tim");
+await prof.keyboard.press("Enter");
+await prof.waitForFunction(() => document.querySelector("#library .profile-open")?.textContent.includes("Tim"));
+check((await sheet.locator(".profile.open").textContent()).includes("Tim"), "renaming changes the name, not the pieces");
+await shot("14-profiles", prof);
+await prof.keyboard.press("Escape");
+check(await prof.locator("#profiles").isHidden(), "Escape closes Profiles");
+await prof.close();
+
 check(errors.length === 0, `no errors in the page ${errors.join("; ")}`);
 await browser.close();

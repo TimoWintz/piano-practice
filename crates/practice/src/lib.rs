@@ -8,6 +8,7 @@ pub mod cue;
 pub mod follower;
 pub mod labels;
 pub mod pipeline;
+pub mod profiles;
 pub mod repertoire;
 pub mod report;
 pub mod variants;

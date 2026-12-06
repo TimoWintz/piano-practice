@@ -20,7 +20,6 @@ live = ["practice/live"]
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-dirs.workspace = true
 tauri = { version = "~2.12", features = [] }
 practice.workspace = true
 midi_io = { workspace = true, default-features = false }
