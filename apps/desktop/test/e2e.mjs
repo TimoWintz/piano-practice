@@ -1,7 +1,7 @@
 // End-to-end check of the window in a browser, against the mock backend:
 // `npm run dev` in one terminal, then `node test/e2e.mjs [screenshot-dir]`.
-// It records a take, labels it by clicking the score, and checks the report
-// colours the right notes.
+// It records a take, checks the report colours the right notes, and corrects
+// the report: the grade, a finding, and a slip placed by clicking the score.
 
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -84,35 +84,15 @@ check((await nowBar()) === "5" && (await page.locator(".bar-label").textContent(
 await shot("2b-bar-5");
 await page.waitForFunction(() => document.querySelector(".bar-label")?.textContent === "Bar 6");
 check((await nowBar()) === "6" && (await page.locator("#score .now-bar").count()) === 1, "the mark moves on to bar 6");
-// Nobody presses Stop: the take ends after bar 8.
-await page.waitForSelector("text=How did that go?", { timeout: 15000 });
+// Nobody presses Stop: the take ends after bar 8, and the report comes at once.
+await page.waitForSelector(".verdict", { timeout: 15000 });
 check(!(await page.locator("#score .now-bar").count()), "the mark is gone once the take ends");
 check(await page.locator("#topbar").isVisible(), "and the top bar is back");
-check(!(await page.getByRole("radio", { name: "Wrong note", exact: true }).count()), "the slips come once a grade is chosen");
-check(!(await page.locator("#score.picking").count()), "and the score takes none before");
-check(!(await page.locator("#score g.note.n-wrong").count()), "no results are shown before the label");
-
-// Label: Hard, a wrong note clicked on bar 6, a hesitation on bar 8.
-await page.getByRole("radio", { name: /Hard/ }).click();
-check((await page.locator("#score.picking").count()) === 1, "with a grade, the score takes slips");
-await page.getByRole("radio", { name: "Wrong note", exact: true }).click();
-const bar6 = page.locator("#score g.measure").nth(5);
-const head = await bar6.locator("g.staff").first().locator("g.note").first().boundingBox();
-await page.mouse.click(head.x + head.width / 2, head.y + head.height * 0.8);
-check(await page.getByText("Wrong note, bar 6 beat 1").isVisible(), "a clicked note becomes a slip at its bar and beat");
-await page.getByRole("radio", { name: "Hesitation", exact: true }).click();
-const bar8 = page.locator("#score g.measure").nth(7);
-const box = await bar8.boundingBox();
-await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.9);
-check(await page.getByText(/Hesitation, bar 8/).isVisible(), "a click in a bar places a slip there");
-const bar12 = await page.locator("#score g.measure").nth(11).boundingBox();
-await page.mouse.click(bar12.x + bar12.width / 2, bar12.y + bar12.height / 2);
-check(await page.getByText("Bar 12 is not part of this segment.").isVisible(), "bars outside the segment are refused");
-await shot("3-label");
-await page.getByRole("button", { name: "Save and see the report" }).click();
+await page.waitForSelector("text=Counted as agreeing with the evaluator");
+check(true, "a report left alone counts as agreeing with the evaluator");
+check(!(await page.locator("#score.picking").count()), "the score takes no slips until asked");
 
 // Report.
-await page.waitForSelector(".verdict");
 check((await page.locator(".verdict-grade").textContent()) === "Again", "the evaluator's grade is shown");
 check((await page.locator("#score g.note.n-wrong").count()) === 1, "one note is coloured wrong");
 check((await page.locator("#score g.note.n-missed").count()) === 1, "one note is coloured missed");
@@ -124,9 +104,76 @@ check(wrongBar === "6", "the wrong note is in bar 6");
 const wrongHead = await page.locator("#score g.note.n-wrong").boundingBox();
 await page.mouse.click(wrongHead.x + wrongHead.width / 2, wrongHead.y + wrongHead.height / 2);
 check(await page.locator("#panel .finding-wrong_note.lit").count() === 1, "clicking a coloured note lights its finding in the report");
-check(await page.getByText("You said Hard.").isVisible(), "the player's label is recalled");
 await page.locator(".finding-hesitation").click();
+
+// Corrections, each saved at once: the grade, a finding that was not a
+// mistake, and a slip the evaluator missed.
+await page.getByRole("button", { name: "Not the right grade?" }).click();
+await page.getByRole("radio", { name: /Hard/ }).click();
+await page.waitForSelector("text=you would give it Hard");
+check(true, "a corrected grade is saved");
+await page.locator("#panel li:has(.finding-hesitation) .dispute").click();
+await page.waitForSelector("#panel li.disputed .finding-hesitation");
+check((await page.locator("#panel li:has(.finding-hesitation) .dispute").getAttribute("aria-pressed")) === "true", "a finding can be marked as not a mistake");
+await page.getByRole("button", { name: "Missed a slip?" }).click();
+check((await page.locator("#score.picking").count()) === 1, "asked for a missed slip, the score takes one");
+await page.getByRole("radio", { name: "Wrong note", exact: true }).click();
+const bar7 = page.locator("#score g.measure").nth(6);
+const head = await bar7.locator("g.staff").first().locator("g.note").first().boundingBox();
+await page.mouse.click(head.x + head.width / 2, head.y + head.height * 0.8);
+check(await page.getByText(/Wrong note, bar 7 beat/).isVisible(), "a clicked note becomes a missed slip at its bar and beat");
+await page.getByRole("radio", { name: "Stop", exact: true }).click();
+const bar8 = page.locator("#score g.measure").nth(7);
+const box = await bar8.boundingBox();
+await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.9);
+check(await page.getByText(/Stop, bar 8/).isVisible(), "a click in a bar places a slip there");
+const bar12 = await page.locator("#score g.measure").nth(11).boundingBox();
+await page.mouse.click(bar12.x + bar12.width / 2, bar12.y + bar12.height / 2);
+check(await page.getByText("Bar 12 is not part of this segment.").isVisible(), "bars outside the segment are refused");
+await shot("3-review");
+await page.getByRole("button", { name: `Remove Stop, bar 8` }).click();
+check(!(await page.getByText(/Stop, bar 8/).count()), "a missed slip can be removed");
+await page.getByRole("button", { name: "Done adding" }).click();
+check(!(await page.locator("#score.picking").count()), "and the score stops taking slips");
 await shot("4-report");
+
+// The tempo along the take, and how far each onset was from a steady pulse.
+check(await page.getByRole("heading", { name: "Tempo" }).isVisible(), "the report shows the tempo");
+const chart = page.locator("#panel svg.tempo-chart");
+check((await chart.locator(".tempo-line").count()) >= 1 && (await chart.locator(".onset").count()) > 10, "with a tempo line and a dot per onset");
+check((await chart.locator(".onset.worst").count()) === 1, "the most uneven onset is ringed");
+check(await page.getByText(/^Onsets .*Easy (needs|allows)/).isVisible(), "evenness is told against what Easy allows");
+await page.getByRole("button", { name: /^Most uneven: bar/ }).click();
+check((await page.locator("#score g.note.flash").count()) === 1, "the most uneven onset can be shown on the score");
+await page.evaluate(() => document.querySelectorAll("#score g.note.flash").forEach((n) => n.classList.remove("flash")));
+await chart.locator(".onset[tabindex='0']").first().focus();
+await page.keyboard.press("Enter");
+check((await page.locator("#score g.note.flash").count()) === 1, "an onset of the chart can be reached and pressed from the keyboard");
+
+// The corrections come back with the take.
+await page.getByRole("button", { name: "Done", exact: true }).click();
+await page.locator("#panel .take").first().click();
+await page.waitForSelector(".verdict");
+await page.waitForSelector("text=you would give it Hard");
+check((await page.locator("#panel li.disputed .finding-hesitation").count()) === 1, "a reopened take shows its disputed finding");
+check(await page.getByText(/Wrong note, bar 7 beat/).isVisible(), "and its missed slip");
+
+// Corrections made while a save is on its way go in the next save, in order;
+// a save that fails puts the corrections back as they were last saved.
+await page.evaluate(() => (window.mockReviews = { delayMs: 300, failNext: false, calls: [] }));
+await page.locator("#panel li:has(.finding-wrong_note) .dispute").click();
+await page.locator("#panel li:has(.finding-missed_note) .dispute").click();
+check(await page.getByText("Saving your corrections…").isVisible(), "a save on its way says so");
+await page.waitForSelector("text=Your corrections are saved");
+const calls = await page.evaluate(() => window.mockReviews.calls);
+check(calls.length === 2 && calls[1].length === 3 && calls[0].length === 2, `two quick corrections are saved one after the other (${JSON.stringify(calls)})`);
+await page.evaluate(() => (window.mockReviews.failNext = true));
+await page.locator("#panel li:has(.finding-extra_note) .dispute").click();
+await page.waitForSelector("#error:not([hidden])");
+check((await page.locator("#panel li:has(.finding-extra_note) .dispute").getAttribute("aria-pressed")) === "false", "a failed save puts the correction back");
+check((await page.locator("#panel li.disputed").count()) === 3, "and keeps the ones that were saved");
+await page.locator("#error").getByRole("button", { name: "Dismiss" }).click();
+await page.evaluate(() => (window.mockReviews = undefined));
 
 // A repeat: the error on the second pass is coloured and says which pass.
 await openSegment(page, "Repeat study");
@@ -161,9 +208,7 @@ check((await page.evaluate(() => window.lastTake)).tempo === target + 2, "the ta
 // The whole piece would take a minute: stop it once it is under way.
 await page.waitForSelector(".bar-now");
 await page.getByRole("button", { name: "Stop" }).click();
-await page.waitForSelector("text=How did that go?", { timeout: 15000 });
-await page.getByRole("button", { name: "Skip" }).click();
-await page.waitForSelector(".verdict");
+await page.waitForSelector(".verdict", { timeout: 15000 });
 const title = await page.locator("#score g.note.n-wrong title").textContent();
 check(title === "pass 2: played G4 instead of F4", `the second-pass error names its pass (${title})`);
 await shot("5-repeat");
@@ -325,8 +370,8 @@ await tap(tTempo.getByRole("button", { name: "Faster" }));
 check(Number(await tTempo.locator("strong").textContent()) === tTarget + 2, "a tap on + steps the tempo once");
 await tap(touch.getByRole("button", { name: `Back to ${tTarget}` }));
 await tap(touch.getByRole("button", { name: "Record" }));
-await touch.waitForSelector("text=How did that go?", { timeout: 15000 });
-await tap(touch.getByRole("radio", { name: /Good/ }));
+await touch.waitForSelector(".verdict", { timeout: 15000 });
+await tap(touch.getByRole("button", { name: "Missed a slip?" }));
 await tap(touch.getByRole("radio", { name: "Wrong note", exact: true }));
 // A finger lands beside the first beat, further off than a mouse may miss
 // by: a point in bar 6, 18 to 28 px from it, where it is still the nearest.
@@ -359,9 +404,8 @@ await touch.touchscreen.tap(spot.x, spot.y);
 check(await touch.getByText("Wrong note, bar 6 beat 1").isVisible(), "a tap near a note places the slip on it");
 await tap(touch.getByRole("button", { name: /^Remove Wrong note/ }));
 check(!(await touch.getByText("Wrong note, bar 6 beat 1").count()), "and the slip's button removes it");
-await tap(touch.getByRole("button", { name: "Skip" }));
-await touch.waitForSelector(".verdict");
-await tap(touch.getByRole("button", { name: "Done" }));
+await tap(touch.getByRole("button", { name: "Done adding" }));
+await tap(touch.getByRole("button", { name: "Done", exact: true }));
 await tap(touch.getByRole("button", { name: "Settings" }));
 await tap(touch.getByText("Computer keyboard instead of the piano"));
 check(await touch.locator("#keyboard").isVisible(), "a tap on the switch's label turns keyboard mode on");

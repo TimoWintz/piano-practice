@@ -3,7 +3,7 @@
 
 use anyhow::{bail, Result};
 use eval::Finding;
-use score::parse_pitch;
+use score::{parse_pitch, pitch_name};
 use serde::{Deserialize, Serialize};
 
 /// An event someone expects at a score position.
@@ -44,6 +44,32 @@ fn kind_matches(want: &str, got: &str) -> bool {
 }
 
 impl Annotated {
+    /// The finding as an annotation precise enough to match only it: its
+    /// kind, position, hand and pitches.
+    pub fn from_finding(f: &Finding) -> Annotated {
+        let p = f.position();
+        let (hand, written, played) = match f {
+            Finding::WrongNote {
+                hand,
+                written,
+                played,
+                ..
+            } => (Some(*hand), Some(*written), Some(*played)),
+            Finding::MissedNote { hand, written, .. } => (Some(*hand), Some(*written), None),
+            Finding::ExtraNote { played, .. } => (None, None, Some(*played)),
+            _ => (None, None, None),
+        };
+        Annotated {
+            kind: f.kind().to_string(),
+            bar: p.bar.clone(),
+            beat: Some(p.beat),
+            pass: p.repeated.then_some(p.pass),
+            hand: hand.map(|h| h.to_string()),
+            written: written.map(pitch_name),
+            played: played.map(pitch_name),
+        }
+    }
+
     pub fn describe(&self) -> String {
         let mut s = format!("{} at bar {}", self.kind.replace('_', " "), self.bar);
         if let Some(b) = self.beat {
@@ -137,6 +163,30 @@ pub fn match_events<'a>(
     (missing, extra)
 }
 
+/// The player's view of a take from their review of its report: every
+/// finding shown except those at `disputed` (indices into `findings`), plus
+/// the slips the evaluator `missed`. Returns (events, disputed findings),
+/// both as annotations. Indices out of range are an error.
+pub fn review_events(
+    findings: &[Finding],
+    disputed: &[usize],
+    missed: &[Annotated],
+) -> Result<(Vec<Annotated>, Vec<Annotated>)> {
+    if let Some(i) = disputed.iter().find(|&&i| i >= findings.len()) {
+        bail!("there is no finding {i}");
+    }
+    let (mut events, mut not) = (Vec::new(), Vec::new());
+    for (i, f) in findings.iter().enumerate() {
+        if disputed.contains(&i) {
+            not.push(Annotated::from_finding(f));
+        } else {
+            events.push(Annotated::from_finding(f));
+        }
+    }
+    events.extend(missed.iter().cloned());
+    Ok((events, not))
+}
+
 /// Parse one line of a player's notes: `BAR[.PASS][:BEAT] WHAT`, for
 /// example `5 wrong`, `3:2 missed`, `2.2:1 hes`, `7 stop`.
 pub fn parse_player_event(line: &str) -> Result<Annotated> {
@@ -192,6 +242,105 @@ pub fn parse_player_event(line: &str) -> Result<Annotated> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use score::{Hand, NoteId, OccurrenceId, Position};
+
+    fn at(bar: &str, beat: f64, pass: u32, repeated: bool) -> Position {
+        Position {
+            bar: bar.into(),
+            beat,
+            pass,
+            repeated,
+            unfolded_measure: 0,
+        }
+    }
+
+    fn findings() -> Vec<Finding> {
+        let occ = OccurrenceId {
+            note: NoteId(1),
+            pass: 2,
+        };
+        vec![
+            Finding::WrongNote {
+                position: at("3", 2.0, 2, true),
+                hand: Hand::Right,
+                occurrence: occ,
+                written: 64,
+                played: 65,
+                t_ms: 0.0,
+            },
+            Finding::MissedNote {
+                position: at("3", 2.0, 2, true),
+                hand: Hand::Left,
+                occurrence: occ,
+                written: 48,
+            },
+            Finding::ExtraNote {
+                position: at("4", 1.5, 1, false),
+                played: 70,
+                t_ms: 0.0,
+            },
+            Finding::Hesitation {
+                position: at("5", 1.0, 1, false),
+                gap_ms: 0.0,
+                expected_ms: 0.0,
+                excess_ms: 0.0,
+                excess_quarters: 0.0,
+            },
+            Finding::Stop {
+                position: at("6", 3.0, 1, false),
+                gap_ms: None,
+            },
+            Finding::Restart {
+                position: at("1", 1.0, 1, false),
+                t_ms: 0.0,
+                notes: 3,
+            },
+        ]
+    }
+
+    #[test]
+    fn a_finding_as_an_annotation_matches_only_itself() {
+        let fs = findings();
+        for (i, f) in fs.iter().enumerate() {
+            let a = Annotated::from_finding(f);
+            for (j, g) in fs.iter().enumerate() {
+                assert_eq!(
+                    a.matches(g, 0.0),
+                    i == j,
+                    "{} against {}",
+                    a.describe(),
+                    describe_finding(g)
+                );
+            }
+            // It survives the trip through the store.
+            let back: Annotated =
+                serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
+            assert_eq!(back, a);
+        }
+        let all: Vec<Annotated> = fs.iter().map(Annotated::from_finding).collect();
+        let (missing, extra) = match_events(&all, &fs, 0.0);
+        assert!(missing.is_empty() && extra.is_empty());
+    }
+
+    #[test]
+    fn a_review_keeps_the_findings_not_disputed_and_adds_the_missed() {
+        let fs = findings();
+        let missed = parse_player_event("7 wrong").unwrap();
+        let (events, disputed) =
+            review_events(&fs, &[0, 3], std::slice::from_ref(&missed)).unwrap();
+        assert_eq!(events.len(), fs.len() - 2 + 1);
+        assert_eq!(
+            disputed.iter().map(|a| a.kind.as_str()).collect::<Vec<_>>(),
+            ["wrong_note", "hesitation"]
+        );
+        assert_eq!(events.last(), Some(&missed));
+        // Measured against the same findings: the two disputed are false
+        // alarms and the missed slip was not found.
+        let (not_found, unnoted) = match_events(&events, &fs, 0.5);
+        assert_eq!(not_found, [&missed]);
+        assert_eq!(unnoted.len(), 2);
+        assert!(review_events(&fs, &[6], &[]).is_err());
+    }
 
     #[test]
     fn player_lines() {

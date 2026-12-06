@@ -1,0 +1,20 @@
+{
+  "description": "a substituted note that is the next written pitch: E4 for D4, then E4 again",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/wrong_is_next_pitch.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [
+      {
+        "kind": "wrong_note",
+        "bar": "1",
+        "beat": 2,
+        "written": "D4",
+        "played": "E4"
+      }
+    ]
+  }
+}

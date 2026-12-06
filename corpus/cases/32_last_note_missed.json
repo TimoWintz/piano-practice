@@ -1,0 +1,21 @@
+{
+  "description": "the top of the final chord left out: a missed G4, not a stop",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/last_note_missed.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [
+      {
+        "kind": "missed_note",
+        "bar": "5",
+        "beat": 1,
+        "hand": "right",
+        "written": "G4"
+      }
+    ],
+    "reached_to": "5"
+  }
+}

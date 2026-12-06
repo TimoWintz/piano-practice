@@ -1,5 +1,5 @@
-// The player's own judgement of a take, given before the report: a grade
-// and the slips they noticed, placed by clicking the score.
+// Slips placed on the score by the player (the ones the evaluator missed),
+// and the grades they can give a take instead of the evaluator's.
 
 import type { Rating, SegmentView, Slip, SlipKind } from "./types";
 

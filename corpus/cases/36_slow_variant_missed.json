@@ -1,0 +1,24 @@
+{
+  "description": "the 60% variant (60 bpm target), played at its target with E4 left out at bar 2 beat 3",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 60,
+  "take": "../takes/slow_variant_missed.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [
+      {
+        "kind": "missed_note",
+        "bar": "2",
+        "beat": 3,
+        "hand": "right",
+        "written": "E4"
+      }
+    ],
+    "playing_bpm": [
+      58,
+      62
+    ]
+  }
+}

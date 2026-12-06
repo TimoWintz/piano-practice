@@ -6,7 +6,8 @@
 //! is one group while two fast notes in succession stay two attacks: pitch
 //! decides which group each note belongs to. Unassigned played notes are
 //! extra. A second pass adds a timing cost from a tempo map fitted to the
-//! first pass, which settles ties between equally good pitch alignments.
+//! first pass, smoothed so that one misplaced anchor does not bend it, which
+//! settles ties between equally good pitch alignments.
 
 use midi_io::PlayedNote;
 use score::ExpectedNote;
@@ -68,6 +69,34 @@ impl TempoMap {
             pts: mono,
             default_q_ms,
         }
+    }
+
+    /// A map through the anchors smoothed by a least-squares line over the
+    /// anchors within `window_q` quarters of each. One anchor put on the
+    /// wrong note (a missing note among repeated pitches, say) then bends
+    /// the map only a little, so the timing cost can still tell the right
+    /// alignment from the wrong one.
+    pub fn smoothed(pts: Vec<(f64, f64)>, default_q_ms: f64, window_q: f64) -> Self {
+        let fitted = pts
+            .iter()
+            .map(|&(q, t)| {
+                let near: Vec<&(f64, f64)> =
+                    pts.iter().filter(|p| (p.0 - q).abs() <= window_q).collect();
+                if near.len() < 3 {
+                    return (q, t);
+                }
+                let n = near.len() as f64;
+                let mq = near.iter().map(|p| p.0).sum::<f64>() / n;
+                let mt = near.iter().map(|p| p.1).sum::<f64>() / n;
+                let sqq: f64 = near.iter().map(|p| (p.0 - mq).powi(2)).sum();
+                if sqq <= 0.0 {
+                    return (q, t);
+                }
+                let sqt: f64 = near.iter().map(|p| (p.0 - mq) * (p.1 - mt)).sum();
+                (q, mt + sqt / sqq * (q - mq))
+            })
+            .collect();
+        TempoMap::new(fitted, default_q_ms)
     }
 
     fn segment(&self, q: f64) -> Option<((f64, f64), (f64, f64))> {

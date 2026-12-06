@@ -261,6 +261,8 @@ export interface Metrics {
   effective_bpm: number | null;
   tempo_ratio: number | null;
   timing_rms_quarters: number | null;
+  timing_max_quarters: number | null;
+  timing_max_at: Position | null;
   hand_sync_mean_abs_ms: number | null;
   chord_spread_max_ms: number | null;
   right: HandStats;
@@ -271,9 +273,33 @@ export type Outcome =
   | { status: "graded"; rating: Rating; reasons: string[] }
   | { status: "ungraded"; reason: string };
 
+/** When a written chord or note was played, and how far off the pulse. */
+export interface GroupTiming {
+  group: number;
+  position: Position;
+  onset_q: number;
+  t_ms: number | null;
+  residual_ms: number | null;
+  /** Offset from the local pulse in beats; absent in older evaluations. */
+  residual_quarters?: number | null;
+  /** Local tempo fitted on the neighbouring onsets; absent in older evaluations. */
+  local_bpm?: number | null;
+  /** The first onset after a stop, hesitation or restart. */
+  run_start?: boolean;
+}
+
+/** The grading thresholds the report explains a grade with. */
+export interface Thresholds {
+  pass_min_tempo_ratio: number;
+  good_min_tempo_ratio: number;
+  easy_min_tempo_ratio: number;
+  easy_max_timing_rms_quarters: number;
+}
+
 export interface Evaluation {
   evaluator_version: string;
-  alignment: { notes: AlignedNote[] };
+  thresholds: Thresholds;
+  alignment: { notes: AlignedNote[]; groups: GroupTiming[] };
   findings: Finding[];
   metrics: Metrics;
   passages: { from: Position; to: Position }[];
@@ -289,7 +315,7 @@ export type SlipKind =
   | "stop"
   | "restart";
 
-/** A slip the player noticed (practice::labels::Annotated). */
+/** A slip on the score (practice::labels::Annotated). */
 export interface Slip {
   kind: SlipKind;
   bar: string;
@@ -297,9 +323,23 @@ export interface Slip {
   pass?: number;
 }
 
+/** A label from before reviews: a grade and slips, given blind. */
 export interface Label {
   rating: Rating;
   events: Slip[];
+  held_out: boolean;
+}
+
+/** The player's review of a take's report. Leaving the report alone is a
+ * review with nothing corrected. */
+export interface Review {
+  /** The player's grade: the evaluator's unless corrected. */
+  rating: Rating;
+  corrected: boolean;
+  /** Findings marked as not a mistake, as indices into the evaluation's. */
+  disputed: number[];
+  /** Slips the evaluator did not find. */
+  missed: Slip[];
   held_out: boolean;
 }
 
@@ -322,4 +362,5 @@ export interface TakeResult {
   evaluation: Evaluation;
   report: string;
   label: Label | null;
+  review: Review | null;
 }

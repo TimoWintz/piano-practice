@@ -1,0 +1,26 @@
+{
+  "description": "two slips in a row: D#4 for D4, then E4 left out",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/adjacent_errors.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [
+      {
+        "kind": "wrong_note",
+        "bar": "1",
+        "beat": 2,
+        "written": "D4",
+        "played": "D#4"
+      },
+      {
+        "kind": "missed_note",
+        "bar": "1",
+        "beat": 3,
+        "written": "E4"
+      }
+    ]
+  }
+}

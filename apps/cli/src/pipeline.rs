@@ -227,13 +227,17 @@ pub fn save_and_report(
 pub fn check(
     score_path: &Path,
     bars: &str,
+    hands: score::Hands,
     take: &Path,
     tempo: Option<f64>,
     th: Option<&Path>,
     json: bool,
 ) -> Result<()> {
     let (score, _) = load_file(score_path)?;
-    let segment = Segment::resolve(&score, bars)?;
+    let segment = Segment {
+        hands,
+        ..Segment::resolve(&score, bars)?
+    };
     let raw = RawTake::load(take)?;
     let th = load_thresholds(th)?;
     let target = valid_tempo(tempo.or(score.tempo_bpm).unwrap_or(DEFAULT_BPM))?;

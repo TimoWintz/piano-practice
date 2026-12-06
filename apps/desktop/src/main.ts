@@ -1,7 +1,8 @@
 // The window has two screens. The pieces: find one, and open it (or preview
 // one not added yet). One piece's practice: its segments as tabs above the
 // score, and a panel beside it that walks through one take:
-// ready → count-in → recording → your label → the report.
+// ready → count-in → recording → the report, where the player can correct
+// the grade or the findings (and otherwise agrees with them).
 // During a take the score fills the window, engraved large, under a strip
 // with the count and Stop. The piano and its sounds are set in a sheet of
 // their own (Settings), out of the way.
@@ -14,16 +15,19 @@ import { RATINGS, SLIP_KINDS, addSlip, describeSlip, hasRepeats, slipAt, type Sc
 import { VirtualPiano, baseFor, codesAt, keyLabels, keyOffset, pitchName, SPAN } from "./keys";
 import { PianoView } from "./pianoview";
 import { Synth, parseNote } from "./synth";
-import { findingHand, findingTarget, findingText, fmtPosition, resultsOnScore, summaryLine, timingLines } from "./report";
+import { detailLines, findingHand, findingTarget, findingText, fmtPosition, resultsOnScore, summaryLine, tempoLines, tempoView } from "./report";
+import { offText, tempoChart } from "./tempochart";
 import type {
   CaptureEvent,
   ClickSound,
+  Evaluation,
   Hands,
   Library,
   LibraryPiece,
   PieceView,
   Ports,
   Rating,
+  Review,
   Saved,
   SegmentView,
   Slip,
@@ -125,8 +129,26 @@ type Phase =
       notices: string[];
     }
   | { kind: "saving"; notices: string[] }
-  | { kind: "label"; saved: Saved; rating: Rating | null; slips: Slip[]; slipKind: SlipKind; pass: number; message: string | null }
-  | { kind: "report"; result: TakeResult; saved: Saved | null; heldOut: boolean | null };
+  | { kind: "report"; result: TakeResult; saved: Saved | null; review: ReviewState | null };
+
+/** The player's corrections of a graded take's report, saved as they are made. */
+interface ReviewState {
+  /** The grade the player gives, if not the evaluator's. */
+  rating: Rating | null;
+  disputed: number[];
+  missed: Slip[];
+  /** Null until the take has a review. */
+  heldOut: boolean | null;
+  gradeOpen: boolean;
+  /** Whether taps on the score add missed slips. */
+  picking: boolean;
+  slipKind: SlipKind;
+  pass: number;
+  message: string | null;
+  /** A save is on its way, and whether another must follow it. */
+  saving: boolean;
+  again: boolean;
+}
 
 type Screen = "library" | "practice";
 
@@ -492,7 +514,6 @@ function currentGroup(): SegmentGroup | undefined {
 async function previewPiece(id: string) {
   const p = state.phase.kind;
   if (p === "starting" || p === "recording" || p === "saving") return;
-  if (p === "label" && !confirm("Leave this take without labelling it?")) return;
   const before = state.phase;
   try {
     state.error = null;
@@ -558,7 +579,6 @@ async function refreshTakes() {
 async function selectSegment(id: number) {
   const p = state.phase.kind;
   if (p === "starting" || p === "recording" || p === "saving") return;
-  if (p === "label" && !confirm("Leave this take without labelling it?")) return;
   try {
     state.error = null;
     renderError();
@@ -660,9 +680,9 @@ function renderPanel() {
   const el = $("panel");
   el.innerHTML = "";
   const p = state.phase;
-  // The score takes slips (crosshair, notes lit under the mouse) once the
-  // grade is chosen: the slips come after it.
-  score.picking = p.kind === "label" && p.rating !== null;
+  // The score takes missed slips (crosshair, notes lit under the mouse)
+  // while the player is adding them.
+  score.picking = p.kind === "report" && p.review?.picking === true;
   switch (p.kind) {
     case "empty":
       el.append(h("p", { class: "muted" }, "Choose a piece."));
@@ -681,9 +701,6 @@ function renderPanel() {
       break;
     case "saving":
       el.append(h("div", { class: "recbar" }, h("span"), h("div", { class: "big-status" }, "Grading…"), h("span")), ...p.notices.map((n) => h("p", { class: "notice" }, n)));
-      break;
-    case "label":
-      el.append(...labelPanel(p));
       break;
     case "report":
       el.append(...reportPanel(p));
@@ -1207,149 +1224,27 @@ function onCaptureEvent(e: CaptureEvent) {
 }
 
 function onSaved(s: Saved) {
-  if (s.graded) {
-    setPhase({ kind: "label", saved: s, rating: null, slips: [], slipKind: "pitch", pass: 1, message: null });
-  } else {
-    void showReport(s.take_id, s, null);
-  }
-}
-
-// ------------------------------------------------------------------ label
-
-/** Your own grade first; once it is chosen, the slips you noticed. */
-function labelPanel(p: Extract<Phase, { kind: "label" }>): Node[] {
-  const v = state.view!;
-  const out: Node[] = [];
-  out.push(h("h3", { class: "first" }, "How did that go?"), h("p", { class: "muted small" }, "Your own grade, before you see the evaluator's."));
-  out.push(
-    h(
-      "div",
-      { class: "ratings", role: "radiogroup", "aria-label": "Your grade" },
-      ...RATINGS.map((r) =>
-        h(
-          "button",
-          {
-            class: `rating grade-${r.rating}${p.rating === r.rating ? " chosen" : ""}`,
-            role: "radio",
-            "aria-checked": p.rating === r.rating ? "true" : "false",
-            onclick: () => ((p.rating = r.rating), renderPanel()),
-          },
-          h("strong", {}, r.label),
-          h("small", {}, r.hint),
-        ),
-      ),
-    ),
-  );
-  if (!p.rating) {
-    out.push(h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => void showReport(p.saved.take_id, p.saved, null) }, "Skip")));
-    return out;
-  }
-  out.push(
-    h("h3", {}, "Slips you noticed"),
-    h("p", { class: "muted small" }, "Optional. Choose what happened, then tap the note (or the bar) on the score."),
-    h(
-      "div",
-      { class: "kinds", role: "radiogroup", "aria-label": "What happened" },
-      ...SLIP_KINDS.map((k) =>
-        h(
-          "button",
-          {
-            class: `kind${p.slipKind === k.kind ? " chosen" : ""}`,
-            role: "radio",
-            "aria-checked": String(p.slipKind === k.kind),
-            onclick: () => ((p.slipKind = k.kind), renderPanel()),
-          },
-          k.label,
-        ),
-      ),
-    ),
-  );
-  // Shown, not a tooltip: a finger has no hover.
-  const hint = SLIP_KINDS.find((k) => k.kind === p.slipKind)?.hint;
-  if (hint) out.push(h("p", { class: "muted small kind-hint" }, `${capitalize(hint)}.`));
-  if (hasRepeats(v)) {
-    out.push(
-      h(
-        "div",
-        { class: "passes", role: "radiogroup", "aria-label": "Pass" },
-        h("span", { class: "muted small" }, "In repeated bars, on pass"),
-        ...[1, 2].map((n) =>
-          h(
-            "button",
-            { class: `kind${p.pass === n ? " chosen" : ""}`, role: "radio", "aria-checked": String(p.pass === n), "aria-label": `Pass ${n}`, onclick: () => ((p.pass = n), renderPanel()) },
-            String(n),
-          ),
-        ),
-      ),
-    );
-  }
-  if (p.message) out.push(h("p", { class: "notice" }, p.message));
-  if (p.slips.length) {
-    out.push(
-      h(
-        "ul",
-        { class: "slips" },
-        ...p.slips.map((s, i) =>
-          h(
-            "li",
-            {},
-            describeSlip(s),
-            h("button", { class: "ghost remove", "aria-label": `Remove ${describeSlip(s)}`, onclick: () => ((p.slips = p.slips.filter((_, j) => j !== i)), renderPanel()) }, "×"),
-          ),
-        ),
-      ),
-    );
-  }
-  out.push(
-    h(
-      "div",
-      { class: "row" },
-      h("button", { class: "primary", onclick: () => void submitLabel(p) }, "Save and see the report"),
-      h("button", { class: "ghost", onclick: () => void showReport(p.saved.take_id, p.saved, null) }, "Skip"),
-    ),
-  );
-  return out;
-}
-
-function onSpot(spot: ScoreSpot) {
-  const p = state.phase;
-  if (p.kind !== "label" || !state.view) return;
-  // The slips come after the grade.
-  if (!p.rating) return;
-  const s = slipAt(state.view, spot, p.slipKind, p.pass);
-  if (typeof s === "string") p.message = s;
-  else {
-    p.message = null;
-    p.slips = addSlip(p.slips, s);
-  }
-  renderPanel();
-}
-
-async function submitLabel(p: Extract<Phase, { kind: "label" }>) {
-  if (!p.rating) return;
-  try {
-    const held = await state.api.saveLabel(p.saved.take_id, p.rating, p.slips);
-    await showReport(p.saved.take_id, p.saved, held);
-  } catch (e) {
-    fail(e);
-  }
+  void showReport(s.take_id, s);
 }
 
 // ----------------------------------------------------------------- report
 
 async function openTake(id: number) {
-  await showReport(id, null, null);
+  await showReport(id, null);
 }
 
-async function showReport(takeId: number, saved: Saved | null, heldOut: boolean | null) {
+async function showReport(takeId: number, saved: Saved | null) {
   try {
+    // A report shown straight after the take counts as agreeing with the
+    // evaluator until the player says otherwise.
+    if (saved?.graded) await state.api.reviewTake(takeId, null, [], []);
     const result = await state.api.takeResult(takeId);
     if (state.view && result.take.segment_id !== state.view.segment_id) {
       await selectSegment(result.take.segment_id);
     }
     const { marks, markers } = resultsOnScore(state.view!, result.evaluation);
     score.setResults(marks, markers);
-    setPhase({ kind: "report", result, saved, heldOut });
+    setPhase({ kind: "report", result, saved, review: reviewState(result) });
     await refreshTakes();
     await refreshLibrary();
   } catch (e) {
@@ -1382,10 +1277,12 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
         "p",
         { class: "small" },
         `You said ${GRADE_LABEL[r.label.rating]}${agree ? ", and so does the evaluator." : "."}`,
-        p.heldOut ? " This take is held out for the final check." : "",
+        r.label.held_out ? " This take is held out for the final check." : "",
       ),
     );
   }
+  const rv = p.review;
+  if (rv) out.push(...gradeReview(p, rv, grade as Rating));
   out.push(
     h(
       "div",
@@ -1396,6 +1293,7 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
   );
   const pitch = e.findings.map((f, i) => [f, i] as const).filter(([f]) => ["wrong_note", "missed_note", "extra_note"].includes(f.kind));
   const flow = e.findings.map((f, i) => [f, i] as const).filter(([f]) => ["hesitation", "stop", "restart"].includes(f.kind));
+  if (rv && (pitch.length || flow.length)) out.push(h("p", { class: "muted small" }, "Tap ✗ beside anything that was not a mistake."));
   for (const [title, list] of [
     ["Notes", pitch],
     ["Flow", flow],
@@ -1406,21 +1304,41 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
       h(
         "ul",
         { class: "findings" },
-        ...list.map(([f, i]) =>
-          h(
+        ...list.map(([f, i]) => {
+          const disputed = rv?.disputed.includes(i) ?? false;
+          const where = `${f.kind === "extra_note" ? "near " : ""}${fmtPosition(f.position)}`;
+          return h(
             "li",
-            {},
+            { class: disputed ? "disputed" : "" },
             h(
               "button",
               { class: `finding finding-${f.kind}`, "data-finding": String(i), onclick: () => score.flash(findingTarget(f, i)) },
-              h("span", { class: "where" }, `${f.kind === "extra_note" ? "near " : ""}${fmtPosition(f.position)}`, findingHand(f) ? ` · ${findingHand(f)}` : ""),
+              h("span", { class: "where" }, where, findingHand(f) ? ` · ${findingHand(f)}` : ""),
               h("span", {}, findingText(f)),
             ),
-          ),
-        ),
+            rv
+              ? h(
+                  "button",
+                  {
+                    class: "ghost dispute",
+                    "aria-pressed": String(disputed),
+                    "aria-label": `${findingText(f)}, ${where}: not a mistake`,
+                    title: disputed ? "It was a mistake after all" : "Not a mistake",
+                    onclick: () => {
+                      rv.disputed = disputed ? rv.disputed.filter((j) => j !== i) : [...rv.disputed, i].sort((x, y) => x - y);
+                      void saveReview(p);
+                    },
+                  },
+                  "✗",
+                )
+              : null,
+          );
+        }),
       ),
     );
   }
+  if (rv) out.push(...missedReview(p, rv));
+  out.push(...tempoSection(e));
   const cold =
     r.take.mode === "cold"
       ? r.take.cold_review
@@ -1436,11 +1354,224 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
       h("summary", {}, "Timing and details"),
       h("p", { class: "muted small" }, `Take ${r.take.id} · ${r.take.practice_day} · ${r.take.mode === "cold" ? "cold attempt" : "practice"}`),
       cold ? h("p", { class: "small" }, cold) : null,
-      h("ul", { class: "plain" }, ...timingLines(e).map((t) => h("li", {}, t))),
+      h("ul", { class: "plain" }, ...detailLines(e).map((t) => h("li", {}, t))),
       h("pre", {}, r.report),
     ),
   );
   return out;
+}
+
+/** The tempo along the take and how even it was, with the most uneven onset. */
+function tempoSection(e: Evaluation): Node[] {
+  if (e.outcome.status !== "graded") return [];
+  const v = tempoView(e);
+  const flash = (noteId: number | null) => noteId !== null && score.flash({ noteId });
+  const worst = v?.worst;
+  const out: (Node | null)[] = [
+    h("h3", {}, "Tempo"),
+    v ? h("div", { class: "tempo" }, tempoChart(v, (pt) => flash(pt.noteId))) : null,
+    h("ul", { class: "plain small" }, ...tempoLines(e).map((t) => h("li", {}, t))),
+    worst && worst.noteId !== null
+      ? h(
+          "button",
+          { class: "ghost uneven", onclick: () => flash(worst.noteId), title: "Show it on the score" },
+          `Most uneven: ${offText(worst)}`,
+        )
+      : null,
+  ];
+  return out.filter((n): n is Node => n !== null);
+}
+
+function reviewState(r: TakeResult): ReviewState | null {
+  const o = r.evaluation.outcome;
+  if (o.status !== "graded") return null;
+  const v = r.review;
+  return {
+    rating: v && v.rating !== o.rating ? v.rating : null,
+    disputed: v?.disputed ?? [],
+    missed: v?.missed ?? [],
+    heldOut: v?.held_out ?? null,
+    gradeOpen: false,
+    picking: false,
+    slipKind: "pitch",
+    pass: 1,
+    message: null,
+    saving: false,
+    again: false,
+  };
+}
+
+/**
+ * Save the corrections as they stand, as a new snapshot of the review. One
+ * save at a time: edits made while one is on its way go in the next, so
+ * snapshots are appended in the order they were made. A failed save puts the
+ * corrections back as they were last saved.
+ */
+async function saveReview(p: Extract<Phase, { kind: "report" }>) {
+  const rv = p.review;
+  if (!rv) return;
+  if (rv.saving) {
+    rv.again = true;
+    renderPanel();
+    return;
+  }
+  rv.saving = true;
+  renderPanel();
+  try {
+    do {
+      rv.again = false;
+      const saved: Review = await state.api.reviewTake(p.result.take.id, rv.rating, [...rv.disputed], [...rv.missed]);
+      p.result.review = saved;
+      rv.heldOut = saved.held_out;
+    } while (rv.again);
+  } catch (e) {
+    const last = reviewState(p.result);
+    if (last) Object.assign(rv, { rating: last.rating, disputed: last.disputed, missed: last.missed, heldOut: last.heldOut });
+    rv.again = false;
+    fail(e);
+  } finally {
+    rv.saving = false;
+    if (state.phase === p) renderPanel();
+  }
+}
+
+/** Whether the player agrees with the grade, and a way to say they do not. */
+function gradeReview(p: Extract<Phase, { kind: "report" }>, rv: ReviewState, grade: Rating): Node[] {
+  const corrected = rv.rating !== null || rv.disputed.length > 0 || rv.missed.length > 0;
+  const status = rv.saving
+    ? "Saving your corrections…"
+    : corrected
+    ? `Your corrections are saved${rv.rating ? `: you would give it ${GRADE_LABEL[rv.rating]}` : ""}.`
+    : rv.heldOut === null
+      ? "Anything wrong? Correct the grade or a finding below."
+      : "Counted as agreeing with the evaluator; correct anything that is wrong.";
+  const out: Node[] = [h("p", { class: "muted small review-status" }, status, rv.heldOut ? " This take is held out for the final check." : "")];
+  if (!rv.gradeOpen && rv.rating === null) {
+    out.push(h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => ((rv.gradeOpen = true), renderPanel()) }, "Not the right grade?")));
+    return out;
+  }
+  const chosen = rv.rating ?? grade;
+  out.push(
+    h("p", { class: "small" }, "What would you give it?"),
+    h(
+      "div",
+      { class: "ratings", role: "radiogroup", "aria-label": "Your grade" },
+      ...RATINGS.map((x) =>
+        h(
+          "button",
+          {
+            class: `rating grade-${x.rating}${chosen === x.rating ? " chosen" : ""}`,
+            role: "radio",
+            "aria-checked": String(chosen === x.rating),
+            onclick: () => {
+              rv.rating = x.rating === grade ? null : x.rating;
+              rv.gradeOpen = rv.rating !== null;
+              void saveReview(p);
+            },
+          },
+          h("strong", {}, x.label),
+          h("small", {}, x.hint),
+        ),
+      ),
+    ),
+  );
+  return out;
+}
+
+/** Slips the evaluator did not find, placed by tapping the score. */
+function missedReview(p: Extract<Phase, { kind: "report" }>, rv: ReviewState): Node[] {
+  const v = state.view!;
+  const out: Node[] = [];
+  if (rv.missed.length || rv.picking) out.push(h("h3", {}, "Missed by the evaluator"));
+  if (!rv.picking) {
+    out.push(h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => ((rv.picking = true), renderPanel()) }, "Missed a slip?")));
+  } else {
+    out.push(
+      h("p", { class: "muted small" }, "Choose what happened, then tap the note (or the bar) on the score."),
+      h(
+        "div",
+        { class: "kinds", role: "radiogroup", "aria-label": "What happened" },
+        ...SLIP_KINDS.map((k) =>
+          h(
+            "button",
+            {
+              class: `kind${rv.slipKind === k.kind ? " chosen" : ""}`,
+              role: "radio",
+              "aria-checked": String(rv.slipKind === k.kind),
+              onclick: () => ((rv.slipKind = k.kind), renderPanel()),
+            },
+            k.label,
+          ),
+        ),
+      ),
+    );
+    // Shown, not a tooltip: a finger has no hover.
+    const hint = SLIP_KINDS.find((k) => k.kind === rv.slipKind)?.hint;
+    if (hint) out.push(h("p", { class: "muted small kind-hint" }, `${capitalize(hint)}.`));
+    if (hasRepeats(v)) {
+      out.push(
+        h(
+          "div",
+          { class: "passes", role: "radiogroup", "aria-label": "Pass" },
+          h("span", { class: "muted small" }, "In repeated bars, on pass"),
+          ...[1, 2].map((n) =>
+            h(
+              "button",
+              { class: `kind${rv.pass === n ? " chosen" : ""}`, role: "radio", "aria-checked": String(rv.pass === n), "aria-label": `Pass ${n}`, onclick: () => ((rv.pass = n), renderPanel()) },
+              String(n),
+            ),
+          ),
+        ),
+      );
+    }
+    if (rv.message) out.push(h("p", { class: "notice" }, rv.message));
+  }
+  if (rv.missed.length) {
+    out.push(
+      h(
+        "ul",
+        { class: "slips" },
+        ...rv.missed.map((s, i) =>
+          h(
+            "li",
+            {},
+            describeSlip(s),
+            h(
+              "button",
+              {
+                class: "ghost remove",
+                "aria-label": `Remove ${describeSlip(s)}`,
+                onclick: () => {
+                  rv.missed = rv.missed.filter((_, j) => j !== i);
+                  void saveReview(p);
+                },
+              },
+              "×",
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+  if (rv.picking) out.push(h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => ((rv.picking = false), (rv.message = null), renderPanel()) }, "Done adding")));
+  return out;
+}
+
+function onSpot(spot: ScoreSpot) {
+  const p = state.phase;
+  if (p.kind !== "report" || !p.review?.picking || !state.view) return;
+  const rv = p.review;
+  const s = slipAt(state.view, spot, rv.slipKind, rv.pass);
+  if (typeof s === "string") {
+    rv.message = s;
+    renderPanel();
+    return;
+  }
+  rv.message = null;
+  const next = addSlip(rv.missed, s);
+  if (next === rv.missed) return renderPanel();
+  rv.missed = next;
+  void saveReview(p);
 }
 
 /** A coloured note or marker tapped on the score: show its finding in the

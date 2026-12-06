@@ -156,8 +156,9 @@ pub fn render(ctx: &ReportContext, e: &Evaluation) -> String {
     ) {
         let _ = writeln!(
             s,
-            "  onsets within {} of a beat of a steady pulse on average; largest {} at {}",
+            "  onsets within {} of a beat of a steady pulse on average (Easy needs {} or less); largest {} at {}",
             pct(rms),
+            pct(e.thresholds.easy_max_timing_rms_quarters),
             pct(max.abs()),
             at
         );

@@ -314,16 +314,16 @@ fn labelled_takes_validate_and_the_final_check_opens_held_out_takes_once() {
         assert!(out.contains("Before you see the report"), "{out}");
         if i == 2 {
             // Too few held-out takes for the final check yet.
-            let (ok, out) = piano(&db, &["validate", "--final"]);
+            let (ok, out) = piano(&db, &["validate", "--final", "--sweep-seeds", "0"]);
             assert!(!ok);
             assert!(out.contains("needs at least 3 held-out takes"), "{out}");
         }
     }
 
-    let (ok, out) = piano(&db, &["validate"]);
+    let (ok, out) = piano(&db, &["validate", "--sweep-seeds", "0"]);
     assert!(ok, "{out}");
     assert!(
-        out.contains("Controlled corpus   19 of 19 cases pass  ok"),
+        out.contains("Controlled corpus   33 of 33 cases pass  ok"),
         "{out}"
     );
     assert!(
@@ -331,24 +331,102 @@ fn labelled_takes_validate_and_the_final_check_opens_held_out_takes_once() {
         "{out}"
     );
     assert!(
-        out.contains("9 labelled, need 8; 3 held out, not opened"),
+        out.contains("9 judged, need 8; 3 held out, not opened"),
         "{out}"
     );
     assert!(out.contains("9 of 9 agree"), "{out}");
     assert!(!out.contains("NOT MET"), "{out}");
     assert!(out.contains("run `piano validate --final` once"), "{out}");
 
-    let (ok, out) = piano(&db, &["validate", "--final"]);
+    let (ok, out) = piano(&db, &["validate", "--final", "--sweep-seeds", "0"]);
     assert!(ok, "{out}");
     assert!(out.contains("held-out takes (3)"), "{out}");
     assert!(out.contains("milestone 1 passes"), "{out}");
     assert!(!out.contains("no longer blind"), "{out}");
-    let (_, out) = piano(&db, &["validate", "--final"]);
+    let (_, out) = piano(&db, &["validate", "--final", "--sweep-seeds", "0"]);
     assert!(out.contains("no longer blind"), "{out}");
 }
 
+/// Save a review of a take as the desktop app does: the findings shown, less
+/// those at `disputed`, plus `missed`.
+fn review(db: &Path, take_id: i64, rating: Option<&str>, disputed: &[usize], missed: &[&str]) {
+    let st = store::Store::open(db).unwrap();
+    let evals = st.evaluations(take_id).unwrap();
+    let latest = evals.last().unwrap();
+    let e = practice::pipeline::from_record(&latest.record).unwrap();
+    let missed: Vec<_> = missed
+        .iter()
+        .map(|m| practice::labels::parse_player_event(m).unwrap())
+        .collect();
+    let (events, not) = practice::labels::review_events(&e.findings, disputed, &missed).unwrap();
+    st.insert_review(&store::ReviewRow {
+        take_id,
+        evaluation_id: latest.id,
+        created_at: "now".into(),
+        rating: rating
+            .map(String::from)
+            .unwrap_or_else(|| latest.record.rating.clone().unwrap()),
+        events: serde_json::to_string(&events).unwrap(),
+        disputed: serde_json::to_string(&not).unwrap(),
+        missed: serde_json::to_string(&missed).unwrap(),
+        held_out: false,
+    })
+    .unwrap();
+}
+
 #[test]
-fn disagreements_are_listed_and_block_the_verdict() {
+fn reviewed_takes_validate_with_their_corrections() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(
+        &db,
+        &[
+            "segment",
+            "add",
+            "corpus/scores/five_finger_c.musicxml",
+            "all",
+        ],
+    );
+    assert!(ok, "{out}");
+    for take in ["clean", "wrong_note", "hesitation", "slower"] {
+        let (ok, out) = piano(&db, &["grade", "1", &format!("corpus/takes/{take}.json")]);
+        assert!(ok, "{out}");
+    }
+    // Left alone: agrees.
+    review(&db, 1, None, &[], &[]);
+    // The wrong note was not a mistake.
+    review(&db, 2, None, &[], &[]);
+    review(&db, 2, None, &[0], &[]);
+    // A stop the evaluator did not find, and another grade.
+    review(&db, 3, Some("again"), &[], &["4 stop"]);
+    // Take 4 is not reviewed: it does not count.
+    let (ok, out) = piano(
+        &db,
+        &[
+            "validate",
+            "--corpus",
+            "does-not-exist",
+            "--sweep-seeds",
+            "0",
+        ],
+    );
+    assert!(ok, "{out}");
+    assert!(out.contains("3 judged, need 8"), "{out}");
+    assert!(out.contains("2 of 3 agree"), "{out}");
+    assert!(out.contains("you said again, the evaluator hard"), "{out}");
+    assert!(
+        out.contains("found wrong note at bar 3 beat 2, which you marked as not a mistake"),
+        "{out}"
+    );
+    assert!(out.contains("your slip stop at bar 4, not found"), "{out}");
+    assert!(
+        out.contains("record more takes in the desktop app"),
+        "{out}"
+    );
+}
+
+#[test]
+fn disagreements_are_listed() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("log.sqlite3");
     piano(
@@ -378,17 +456,138 @@ fn disagreements_are_listed_and_block_the_verdict() {
         out.contains("unknown event") || out.contains("write the bar"),
         "{out}"
     );
-    let (ok, out) = piano(&db, &["validate", "--corpus", "does-not-exist"]);
+    let (ok, out) = piano(
+        &db,
+        &[
+            "validate",
+            "--corpus",
+            "does-not-exist",
+            "--sweep-seeds",
+            "0",
+        ],
+    );
     assert!(ok, "{out}");
     assert!(out.contains("Controlled corpus   skipped"), "{out}");
     assert!(out.contains("1 of 2 agree"), "{out}");
     assert!(
-        out.contains("you noted hesitation at bar 4, not found"),
+        out.contains("your slip hesitation at bar 4, not found"),
         "{out}"
     );
     assert!(out.contains("you said good, the evaluator hard"), "{out}");
     assert!(
-        out.contains("found wrong note at bar 3 beat 2, which you did not note"),
+        out.contains("found wrong note at bar 3 beat 2, which is not one of your slips"),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_sweep_measures_one_piece_and_names_how_to_reproduce_a_take() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("unused.sqlite3");
+    let (ok, out) = piano(
+        &db,
+        &[
+            "sweep",
+            "--piece",
+            "twinkle-twinkle",
+            "--seeds",
+            "3",
+            "--json",
+        ],
+    );
+    let v = json(&out);
+    let stats = v["stats"].as_array().unwrap();
+    assert_eq!(stats.len(), 2, "both profiles: {out}");
+    for s in stats {
+        assert!(s["takes"].as_u64().unwrap() > 10, "{s}");
+        assert!(s["injected"].as_u64().unwrap() > 0, "{s}");
+        assert_eq!(s["rules_broken"], 0, "{s}");
+    }
+    assert_eq!(ok, v["passed"].as_bool().unwrap());
+    // The same seeds give the same takes.
+    let (_, again) = piano(
+        &db,
+        &[
+            "sweep",
+            "--piece",
+            "twinkle-twinkle",
+            "--seeds",
+            "3",
+            "--json",
+        ],
+    );
+    assert_eq!(out, again);
+    let (ok, out) = piano(&db, &["sweep", "--profile", "sloppy", "--seeds", "1"]);
+    assert!(!ok && out.contains("unknown profile"), "{out}");
+    // A sweep that grades nothing does not pass.
+    let (ok, out) = piano(
+        &db,
+        &["sweep", "--piece", "twinkle-twinkle", "--seeds", "0"],
+    );
+    assert!(!ok && out.contains("no take was graded"), "{out}");
+}
+
+#[test]
+fn the_sweep_grades_with_candidate_thresholds() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("unused.sqlite3");
+    // Thresholds under which no pause is long enough to be a hesitation.
+    let th = dir.path().join("th.json");
+    std::fs::write(&th, r#"{"hesitation_min_ratio": 100.0}"#).unwrap();
+    let hesitations = |extra: &[&str]| {
+        let mut args = vec![
+            "sweep",
+            "--piece",
+            "twinkle-twinkle",
+            "--profile",
+            "steady",
+            "--seeds",
+            "6",
+            "--json",
+        ];
+        args.extend_from_slice(extra);
+        let (_, out) = piano(&db, &args);
+        let by_kind = json(&out)["stats"][0]["by_kind"]["hesitation"].clone();
+        (by_kind[0].as_u64().unwrap(), by_kind[1].as_u64().unwrap())
+    };
+    let (n, found) = hesitations(&[]);
+    assert!(n > 0 && found == n, "{found} of {n} hesitations found");
+    let (n, found) = hesitations(&["--thresholds", th.to_str().unwrap()]);
+    assert!(n > 0 && found == 0, "{found} of {n} hesitations found");
+}
+
+#[test]
+fn validate_runs_the_sweep_and_checks_the_grade_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(
+        &db,
+        &[
+            "segment",
+            "add",
+            "corpus/scores/five_finger_c.musicxml",
+            "all",
+        ],
+    );
+    assert!(ok, "{out}");
+    for take in ["clean", "wrong_note", "stop", "disconnect_five"] {
+        let (ok, out) = piano(&db, &["grade", "1", &format!("corpus/takes/{take}.json")]);
+        assert!(ok, "{out}");
+    }
+    let (ok, out) = piano(
+        &db,
+        &[
+            "validate",
+            "--corpus",
+            "does-not-exist",
+            "--sweep-seeds",
+            "0",
+        ],
+    );
+    assert!(ok, "{out}");
+    assert!(out.contains("Synthetic sweep     skipped"), "{out}");
+    assert!(
+        out.contains("4 of 4 stored grades follow them  ok"),
         "{out}"
     );
 }

@@ -29,6 +29,31 @@ reproduce the same alignment, metrics and grade.
 | 14 | three pitch errors fall below the passing standard |
 | 15, 23 | a disconnected input mid-take is ungraded, and the passage reached is kept |
 | 21, 22 | repeats; an error on the second pass is reported on pass 2 |
+| 31, 32 | the segment's edges: its first note substituted, the top of its final chord missed (not a stop) |
+| 33, 34 | slips next to each other, and a substituted note that is the next written pitch |
+| 35, 36 | one hand alone (`"hands": "left"`), and the 60% variant played at its own target |
+| 37, 38 | a pause just under and just over the hesitation threshold |
+| 39, 40 | two hesitations fail the passing standard; two pitch errors still pass it |
+| 41–43 | tempo around Good's 97% and the passing 60% |
+| 44 | a missed note among repeated pitches is placed on the right one, with no false hesitation |
+
+Every case also checks that its grade follows the grading rules from the
+evaluation's own findings and metrics.
+
+## The sweep
+
+`piano sweep` complements the cases: it plays every repertoire segment
+(both hands or one, at 100%, 80% or 60%) several times with up to three
+random slips whose truth is known, under two timing profiles: `steady`
+(onsets ±8 ms) and `human` (±25 ms, tempo drifting ±4%, the left hand
+15 ms late). It reports, per profile, the share of slips found with their
+kind and position, false alarms per take, and that every grade follows the
+rules. Slips stay away from the segment's first onset and last three, and
+at least four onsets apart: the cases above cover the edges and
+neighbouring slips. Every failing take is printed with the `piano synth`
+and `piano check` commands that reproduce it. `piano validate` runs it with
+4 takes per segment and profile; it must find 98% of the slips with at
+most 0.05 false alarms per take.
 
 ## Case format
 

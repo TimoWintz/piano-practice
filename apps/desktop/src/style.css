@@ -1281,6 +1281,42 @@ button:disabled {
   border-left-color: var(--wrong);
 }
 
+/* A finding with its "not a mistake" toggle beside it. */
+.findings li {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.findings li .finding {
+  flex: 1;
+  min-width: 0;
+}
+
+.ghost.dispute {
+  flex: none;
+  width: var(--tap);
+  padding: 0;
+  margin-bottom: 4px;
+  color: var(--muted);
+}
+
+.ghost.dispute[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+/* Marked by the player as not a mistake. */
+.findings li.disputed .finding {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
+.review-status {
+  margin: 6px 0;
+}
+
 /* The finding of a note or marker tapped on the score. */
 .finding.lit {
   animation: lit 1.6s ease-out;
@@ -1669,4 +1705,93 @@ button:disabled {
 .pkey .octave {
   color: #999;
   padding-bottom: 3px;
+}
+
+/* The tempo along the take and the evenness of its onsets. */
+.tempo {
+  margin: 4px 0 6px;
+}
+
+.tempo-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  font: 10px system-ui, sans-serif;
+}
+
+.tempo-chart .title {
+  fill: var(--ink);
+  font-weight: 700;
+}
+
+.tempo-chart .tick {
+  fill: var(--muted);
+}
+
+.tempo-chart .grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.tempo-chart .target,
+.tempo-chart .zero {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+
+.tempo-chart .target {
+  stroke-dasharray: 4 3;
+}
+
+.tempo-chart .band {
+  fill: var(--band);
+}
+
+.tempo-chart .tempo-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.tempo-chart .tempo-dot,
+.tempo-chart .dot {
+  fill: var(--accent);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.tempo-chart .onset.out .dot {
+  fill: var(--hard);
+}
+
+.tempo-chart .ring {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.tempo-chart .hit {
+  fill: transparent;
+  cursor: pointer;
+}
+
+.tempo-chart .onset:hover .dot {
+  stroke: var(--ink);
+}
+
+.tempo-chart .onset:focus {
+  outline: none;
+}
+
+.tempo-chart .onset:focus-visible .dot {
+  stroke: var(--focus);
+  stroke-width: 3;
+}
+
+.ghost.uneven {
+  text-align: left;
+  font-size: 0.85rem;
 }

@@ -14,6 +14,7 @@ import type {
   TakeResult,
   TakeSummary,
   Rating,
+  Review,
 } from "./types";
 
 export interface TakeHandlers {
@@ -35,7 +36,8 @@ export interface Backend {
   playKey(bytes: number[]): Promise<void>;
   takes(segment: number): Promise<TakeSummary[]>;
   takeResult(takeId: number): Promise<TakeResult>;
-  saveLabel(takeId: number, rating: Rating, events: Slip[]): Promise<boolean>;
+  /** Save the player's review of a take; a null rating agrees with the evaluator's. */
+  reviewTake(takeId: number, rating: Rating | null, disputed: number[], missed: Slip[]): Promise<Review>;
   /** Subscribe to the running take's events. */
   onTake(h: TakeHandlers): Promise<void>;
 }
@@ -54,7 +56,7 @@ async function tauriBackend(): Promise<Backend> {
     playKey: (bytes) => invoke("virtual_midi", { bytes }),
     takes: (segment) => invoke("takes", { segment }),
     takeResult: (takeId) => invoke("take_result", { takeId }),
-    saveLabel: (takeId, rating, events) => invoke("save_label", { takeId, rating, events }),
+    reviewTake: (takeId, rating, disputed, missed) => invoke("review_take", { takeId, rating, disputed, missed }),
     async onTake(h) {
       await listen<CaptureEvent>("take:event", (e) => h.event(e.payload));
       await listen<Saved>("take:saved", (e) => h.saved(e.payload));

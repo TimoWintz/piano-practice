@@ -2,7 +2,7 @@
 // that opens with how it went and talks about the sound.
 
 import type { Marker, NoteMark, NoteMarkStatus } from "./score";
-import type { Evaluation, Finding, Position, SegmentView } from "./types";
+import type { Evaluation, Finding, GroupTiming, Position, SegmentView } from "./types";
 import { fmtBeat } from "./label";
 
 const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -90,9 +90,10 @@ export function findingTarget(f: Finding, i: number): { noteId?: number; markerK
   return { markerKey: `f${i}` };
 }
 
-function pct(x: number): string {
+export function pct(x: number): string {
   const p = x * 100;
-  return Math.abs(p) < 9.95 ? `${p.toFixed(1)}%` : `${p.toFixed(0)}%`;
+  const t = Math.abs(p) < 9.95 ? p.toFixed(1).replace(/\.0$/, "") : p.toFixed(0);
+  return `${t}%`;
 }
 
 /** `24 of 26 notes right; 1 wrong, 1 missed, 1 extra.` */
@@ -109,8 +110,8 @@ export function summaryLine(e: Evaluation): string {
   return parts.join("; ") + ".";
 }
 
-/** Tempo and evenness, in a few short lines. */
-export function timingLines(e: Evaluation): string[] {
+/** The tempo while playing, and how even the timing was against what Easy needs. */
+export function tempoLines(e: Evaluation): string[] {
   const m = e.metrics;
   const out: string[] = [];
   if (m.playing_bpm !== null && m.effective_bpm !== null) {
@@ -120,7 +121,93 @@ export function timingLines(e: Evaluation): string[] {
   } else {
     out.push("Too few notes to measure the tempo.");
   }
-  if (m.timing_rms_quarters !== null) out.push(`Onsets within ${pct(m.timing_rms_quarters)} of a beat of a steady pulse on average`);
-  if (m.hand_sync_mean_abs_ms !== null) out.push(`Hands together within ${m.hand_sync_mean_abs_ms.toFixed(0)} ms on average`);
+  if (m.timing_rms_quarters !== null) {
+    const limit = e.thresholds?.easy_max_timing_rms_quarters;
+    let s = `Onsets ${pct(m.timing_rms_quarters)} of a beat off a steady pulse on average`;
+    if (limit !== undefined) s += m.timing_rms_quarters <= limit ? `, within the ${pct(limit)} Easy allows` : `; Easy needs ${pct(limit)} or less`;
+    out.push(s);
+  }
   return out;
+}
+
+/** How the hands lined up, for the details. */
+export function detailLines(e: Evaluation): string[] {
+  const m = e.metrics;
+  return m.hand_sync_mean_abs_ms !== null ? [`Hands together within ${m.hand_sync_mean_abs_ms.toFixed(0)} ms on average`] : [];
+}
+
+export interface OffsetPoint {
+  /** Quarters from the start of the segment. */
+  q: number;
+  /** Beats ahead (negative) or behind (positive) the local pulse. */
+  off: number;
+  group: number;
+  position: Position;
+  /** A note of the chord, to show on the score. */
+  noteId: number | null;
+}
+
+export interface TempoView {
+  /** The local tempo along the take, broken at stops, hesitations and restarts. */
+  runs: { q: number; bpm: number }[][];
+  offsets: OffsetPoint[];
+  /** Where each bar's first onset falls. */
+  bars: { q: number; label: string }[];
+  span: [number, number];
+  targetBpm: number;
+  /** The average offset Easy allows, in beats. */
+  band: number | null;
+  rms: number | null;
+  worst: OffsetPoint | null;
+}
+
+/** The tempo and evenness of a take, ready to draw; null without timing to show. */
+export function tempoView(e: Evaluation): TempoView | null {
+  const groups: GroupTiming[] = e.alignment.groups ?? [];
+  const timed = groups.filter((g) => g.t_ms !== null && g.residual_quarters != null && g.local_bpm != null);
+  if (!timed.length) return null;
+  // A note of each timed chord to show on the score: a right one if there
+  // is one, else a wrong one, which was timed as well.
+  const noteOf = new Map<number, number>();
+  for (const status of ["correct", "wrong"])
+    for (const n of e.alignment.notes) if (n.status === status && !noteOf.has(n.group)) noteOf.set(n.group, n.occurrence.note);
+
+  const runs: TempoView["runs"] = [];
+  let run: TempoView["runs"][number] = [];
+  for (const g of groups) {
+    if (g.t_ms === null) continue;
+    if (run.length && g.run_start) {
+      runs.push(run);
+      run = [];
+    }
+    if (g.local_bpm != null) run.push({ q: g.onset_q, bpm: g.local_bpm });
+  }
+  if (run.length) runs.push(run);
+
+  const offsets = timed.map((g) => ({
+    q: g.onset_q,
+    off: g.residual_quarters!,
+    group: g.group,
+    position: g.position,
+    noteId: noteOf.get(g.group) ?? null,
+  }));
+  const worst = offsets.reduce((a, b) => (Math.abs(b.off) > Math.abs(a.off) ? b : a));
+
+  const bars: TempoView["bars"] = [];
+  let measure = -1;
+  for (const g of groups) {
+    if (g.position.unfolded_measure === measure) continue;
+    measure = g.position.unfolded_measure;
+    bars.push({ q: g.onset_q, label: g.position.bar });
+  }
+  return {
+    runs,
+    offsets,
+    bars,
+    span: [groups[0].onset_q, groups[groups.length - 1].onset_q],
+    targetBpm: e.metrics.target_bpm,
+    band: e.thresholds?.easy_max_timing_rms_quarters ?? null,
+    rms: e.metrics.timing_rms_quarters,
+    worst,
+  };
 }

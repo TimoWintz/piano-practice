@@ -9,7 +9,7 @@
 import fixtures from "./fixtures.json";
 import { fixtureViews } from "./fixtureviews";
 import type { Backend, TakeHandlers } from "../src/api";
-import type { Label, Library, PieceView, Saved, TakeResult, TakeSummary } from "../src/types";
+import type { Library, PieceView, Review, Saved, TakeResult, TakeSummary } from "../src/types";
 
 interface FixtureTake {
   segment: number;
@@ -21,13 +21,14 @@ export function mockBackend(): Backend {
   const segments = fixtureViews();
   const pool = fixtures.takes as unknown as FixtureTake[];
   const recorded: FixtureTake[] = [];
-  const labels = new Map<number, Label>();
+  // The latest review of each take, as the store keeps its latest snapshot.
+  const reviews = new Map<number, Review>();
   let handlers: TakeHandlers | null = null;
   let stop: (() => void) | null = null;
   const bundled = "The Reaper's Song, Album for the Young op. 68 no. 18";
   const added = new Set<string>([bundled]);
 
-  const summary = (t: FixtureTake): TakeSummary => ({ ...t.result.take, labelled: labels.has(t.saved.take_id) });
+  const summary = (t: FixtureTake): TakeSummary => ({ ...t.result.take, labelled: reviews.has(t.saved.take_id) });
 
   return {
     async library(): Promise<Library> {
@@ -167,12 +168,35 @@ export function mockBackend(): Backend {
     async takeResult(takeId) {
       const t = recorded.find((x) => x.saved.take_id === takeId);
       if (!t) throw new Error(`no take ${takeId}`);
-      return { ...t.result, take: summary(t), label: labels.get(takeId) ?? null };
+      return { ...t.result, take: summary(t), label: null, review: reviews.get(takeId) ?? null };
     },
-    async saveLabel(takeId, rating, events) {
-      const held = labels.size % 4 === 3;
-      labels.set(takeId, { rating, events, held_out: held });
-      return held;
+    async reviewTake(takeId, rating, disputed, missed) {
+      // The e2e test slows saves down, or fails the next one.
+      const knobs = (globalThis as { mockReviews?: { delayMs: number; failNext: boolean; calls: number[][] } }).mockReviews;
+      if (knobs) {
+        knobs.calls.push([...disputed]);
+        await new Promise((r) => setTimeout(r, knobs.delayMs));
+        if (knobs.failNext) {
+          knobs.failNext = false;
+          throw new Error("the review could not be saved (test)");
+        }
+      }
+      const t = recorded.find((x) => x.saved.take_id === takeId);
+      if (!t) throw new Error(`no take ${takeId}`);
+      const o = t.result.evaluation.outcome;
+      if (o.status !== "graded") throw new Error(`take ${takeId} is ungraded, so there is nothing to review`);
+      if (disputed.some((i) => i >= t.result.evaluation.findings.length)) throw new Error("no such finding");
+      // The first review of every fourth reviewed take holds it out.
+      const held = reviews.get(takeId)?.held_out ?? reviews.size % 4 === 3;
+      const r: Review = {
+        rating: rating ?? o.rating,
+        corrected: (rating !== null && rating !== o.rating) || disputed.length > 0 || missed.length > 0,
+        disputed: [...disputed],
+        missed: [...missed],
+        held_out: held,
+      };
+      reviews.set(takeId, r);
+      return r;
     },
     async onTake(h) {
       handlers = h;

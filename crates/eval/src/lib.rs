@@ -16,7 +16,10 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 /// Bump whenever a change can alter an alignment, metric or grade.
-pub const EVALUATOR_VERSION: &str = "0.1.0";
+pub const EVALUATOR_VERSION: &str = "0.1.1";
+
+/// Quarters on each side of an anchor that smooth the second pass's tempo map.
+const TEMPO_WINDOW_Q: f64 = 3.0;
 
 /// Detection and grading thresholds. Stored with every evaluation so grades
 /// can be recalibrated and recomputed from the raw metrics.
@@ -175,6 +178,17 @@ pub struct GroupTiming {
     pub t_ms: Option<f64>,
     /// Deviation from the local tempo fitted on neighbouring onsets.
     pub residual_ms: Option<f64>,
+    /// The same deviation in quarters of the local tempo: what the evenness
+    /// of the timing (`timing_rms_quarters`) is measured from.
+    #[serde(default)]
+    pub residual_quarters: Option<f64>,
+    /// The local tempo fitted on neighbouring onsets, in quarters a minute.
+    #[serde(default)]
+    pub local_bpm: Option<f64>,
+    /// The first onset after a stop, hesitation or restart: the local tempo
+    /// is fitted afresh from here, so it does not run across the gap.
+    #[serde(default)]
+    pub run_start: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -314,6 +328,12 @@ pub struct Evaluation {
     pub outcome: Outcome,
 }
 
+/// `0.082` as `8.2%`, `0.06` as `6%`.
+fn percent(x: f64) -> String {
+    let s = format!("{:.1}", x * 100.0);
+    format!("{}%", s.strip_suffix(".0").unwrap_or(&s))
+}
+
 fn r3(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
@@ -376,13 +396,14 @@ pub fn evaluate(
     // Pass 1: pitch only. Pass 2: with a tempo map fitted to pass 1.
     let first = align(expected, &groups, &played, th.chord_spread_ms, None);
     let anchors = group_times(&groups, &first, &played, true);
-    let map = TempoMap::new(
+    let map = TempoMap::smoothed(
         anchors
             .iter()
             .enumerate()
             .filter_map(|(g, t)| t.map(|t| (groups[g].onset_q, t)))
             .collect(),
         default_q_ms,
+        TEMPO_WINDOW_Q,
     );
     let res = align(expected, &groups, &played, th.chord_spread_ms, Some(&map));
     let times = group_times(&groups, &res, &played, false);
@@ -594,6 +615,7 @@ pub fn evaluate(
     // Timing residuals around the local tempo, within stretches between
     // flagged gaps.
     let mut residual = vec![None; groups.len()];
+    let mut local = vec![(None, None); groups.len()];
     let mut residual_q: Vec<(usize, f64)> = Vec::new();
     let mut runs: Vec<Vec<usize>> = vec![];
     if !reached.is_empty() {
@@ -604,6 +626,10 @@ pub fn evaluate(
             }
             runs.last_mut().unwrap().push(gap.to);
         }
+    }
+    let mut run_start = vec![false; groups.len()];
+    for run in runs.iter().skip(1) {
+        run_start[run[0]] = true;
     }
     for run in &runs {
         for (k, &g) in run.iter().enumerate() {
@@ -618,6 +644,7 @@ pub fn evaluate(
                     let r = times[g].unwrap() - (a + b * groups[g].onset_q);
                     residual[g] = Some(r3(r));
                     residual_q.push((g, r / b));
+                    local[g] = (Some(r3(r / b)), Some(r3(60000.0 / b)));
                 }
             }
         }
@@ -800,6 +827,9 @@ pub fn evaluate(
             onset_q: r3(groups[g].onset_q),
             t_ms: times[g].map(r3),
             residual_ms: residual[g],
+            residual_quarters: local[g].0,
+            local_bpm: local[g].1,
+            run_start: run_start[g],
         })
         .collect();
 
@@ -1037,8 +1067,15 @@ fn rate(take: &RawTake, m: &Metrics, th: &Thresholds) -> Outcome {
     }
     if clean && ratio >= th.good_min_tempo_ratio {
         let mut reasons = vec!["clean at target tempo".to_string()];
-        if ratio >= th.easy_min_tempo_ratio && !even {
-            reasons.push("timing not even enough for Easy".into());
+        if let Some(rms) = m
+            .timing_rms_quarters
+            .filter(|_| ratio >= th.easy_min_tempo_ratio && !even)
+        {
+            reasons.push(format!(
+                "timing off a steady pulse by {} of a beat on average (Easy allows {})",
+                percent(rms),
+                percent(th.easy_max_timing_rms_quarters)
+            ));
         }
         return Outcome::Graded {
             rating: Rating::Good,

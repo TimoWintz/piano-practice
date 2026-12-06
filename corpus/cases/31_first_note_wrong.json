@@ -1,0 +1,21 @@
+{
+  "description": "the very first note of the segment substituted: C#4 for C4",
+  "score": "../scores/five_finger_c.musicxml",
+  "segment": "all",
+  "target_bpm": 100,
+  "take": "../takes/first_note_wrong.json",
+  "kind": "controlled",
+  "expect": {
+    "outcome": "hard",
+    "findings": [
+      {
+        "kind": "wrong_note",
+        "bar": "1",
+        "beat": 1,
+        "hand": "right",
+        "written": "C4",
+        "played": "C#4"
+      }
+    ]
+  }
+}
