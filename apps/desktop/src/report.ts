@@ -148,7 +148,7 @@ export interface OffsetPoint {
 }
 
 export interface TempoView {
-  /** The local tempo along the take, broken at hesitations and stops. */
+  /** The local tempo along the take, broken at stops, hesitations and restarts. */
   runs: { q: number; bpm: number }[][];
   offsets: OffsetPoint[];
   /** Where each bar's first onset falls. */
@@ -161,22 +161,22 @@ export interface TempoView {
   worst: OffsetPoint | null;
 }
 
-const samePlace = (a: Position, b: Position) => a.unfolded_measure === b.unfolded_measure && a.beat === b.beat;
-
 /** The tempo and evenness of a take, ready to draw; null without timing to show. */
 export function tempoView(e: Evaluation): TempoView | null {
   const groups: GroupTiming[] = e.alignment.groups ?? [];
   const timed = groups.filter((g) => g.t_ms !== null && g.residual_quarters != null && g.local_bpm != null);
   if (!timed.length) return null;
-  const breaks = e.findings.filter((f) => f.kind === "hesitation" || f.kind === "stop").map((f) => f.position);
+  // A note of each timed chord to show on the score: a right one if there
+  // is one, else a wrong one, which was timed as well.
   const noteOf = new Map<number, number>();
-  for (const n of e.alignment.notes) if (n.status === "correct" && !noteOf.has(n.group)) noteOf.set(n.group, n.occurrence.note);
+  for (const status of ["correct", "wrong"])
+    for (const n of e.alignment.notes) if (n.status === status && !noteOf.has(n.group)) noteOf.set(n.group, n.occurrence.note);
 
   const runs: TempoView["runs"] = [];
   let run: TempoView["runs"][number] = [];
   for (const g of groups) {
     if (g.t_ms === null) continue;
-    if (run.length && breaks.some((b) => samePlace(b, g.position))) {
+    if (run.length && g.run_start) {
       runs.push(run);
       run = [];
     }

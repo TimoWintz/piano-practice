@@ -519,6 +519,41 @@ fn the_sweep_measures_one_piece_and_names_how_to_reproduce_a_take() {
     assert_eq!(out, again);
     let (ok, out) = piano(&db, &["sweep", "--profile", "sloppy", "--seeds", "1"]);
     assert!(!ok && out.contains("unknown profile"), "{out}");
+    // A sweep that grades nothing does not pass.
+    let (ok, out) = piano(
+        &db,
+        &["sweep", "--piece", "twinkle-twinkle", "--seeds", "0"],
+    );
+    assert!(!ok && out.contains("no take was graded"), "{out}");
+}
+
+#[test]
+fn the_sweep_grades_with_candidate_thresholds() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("unused.sqlite3");
+    // Thresholds under which no pause is long enough to be a hesitation.
+    let th = dir.path().join("th.json");
+    std::fs::write(&th, r#"{"hesitation_min_ratio": 100.0}"#).unwrap();
+    let hesitations = |extra: &[&str]| {
+        let mut args = vec![
+            "sweep",
+            "--piece",
+            "twinkle-twinkle",
+            "--profile",
+            "steady",
+            "--seeds",
+            "6",
+            "--json",
+        ];
+        args.extend_from_slice(extra);
+        let (_, out) = piano(&db, &args);
+        let by_kind = json(&out)["stats"][0]["by_kind"]["hesitation"].clone();
+        (by_kind[0].as_u64().unwrap(), by_kind[1].as_u64().unwrap())
+    };
+    let (n, found) = hesitations(&[]);
+    assert!(n > 0 && found == n, "{found} of {n} hesitations found");
+    let (n, found) = hesitations(&["--thresholds", th.to_str().unwrap()]);
+    assert!(n > 0 && found == 0, "{found} of {n} hesitations found");
 }
 
 #[test]

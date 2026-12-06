@@ -284,6 +284,8 @@ export interface GroupTiming {
   residual_quarters?: number | null;
   /** Local tempo fitted on the neighbouring onsets; absent in older evaluations. */
   local_bpm?: number | null;
+  /** The first onset after a stop, hesitation or restart. */
+  run_start?: boolean;
 }
 
 /** The grading thresholds the report explains a grade with. */

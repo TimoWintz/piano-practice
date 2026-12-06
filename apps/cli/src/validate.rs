@@ -410,7 +410,7 @@ pub fn run(st: &Store, args: &ValidateArgs) -> Result<bool> {
             if args.sweep_seeds == 1 { "" } else { "s" }
         );
         for p in sweep::profiles(None)? {
-            let s = sweep::sweep(p, args.sweep_seeds, None)?;
+            let s = sweep::sweep(p, args.sweep_seeds, None, &th)?;
             all_ok &= s.meets(&gate);
             sweep::print_stats(&s, p, &gate, "    ");
         }

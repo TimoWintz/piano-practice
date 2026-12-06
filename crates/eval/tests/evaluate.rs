@@ -215,3 +215,49 @@ fn uneven_timing_says_by_how_much_it_missed_easy() {
         "{why}"
     );
 }
+
+#[test]
+fn the_local_tempo_starts_afresh_after_a_hesitation_and_a_restart() {
+    let notes = five_finger();
+    // Everything from beat 9 on comes 1.2 s late: a hesitation there.
+    let take = render(&notes, 100.0, |n| {
+        if score::q_to_f64(n.onset) >= 9.0 {
+            1200.0
+        } else {
+            0.0
+        }
+    });
+    let e = evaluate(&notes, &take, 100.0, &Thresholds::default());
+    let starts: Vec<_> = e.alignment.groups.iter().filter(|g| g.run_start).collect();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].onset_q, 9.0);
+    assert!(e
+        .findings
+        .iter()
+        .any(|f| matches!(f, Finding::Hesitation { .. }) && *f.position() == starts[0].position));
+
+    // Broken off in bar 2 on the second pass and started again from bar 1,
+    // pass 2: the restart explains the gap, so no hesitation or stop is
+    // reported there, but the local tempo still starts afresh after it.
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    let (score, _) = load_file(&dir.join("scores/repeat_endings.musicxml")).unwrap();
+    let notes = Segment::resolve(&score, "all")
+        .unwrap()
+        .expected_notes(&score);
+    let take = RawTake::load(&dir.join("takes/repeat_restart.json")).unwrap();
+    let e = evaluate(&notes, &take, 90.0, &Thresholds::default());
+    assert!(e
+        .findings
+        .iter()
+        .any(|f| matches!(f, Finding::Restart { .. })));
+    assert!(!e
+        .findings
+        .iter()
+        .any(|f| matches!(f, Finding::Hesitation { .. } | Finding::Stop { .. })));
+    let starts: Vec<_> = e.alignment.groups.iter().filter(|g| g.run_start).collect();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(
+        (starts[0].position.bar.as_str(), starts[0].position.pass),
+        ("1", 2)
+    );
+}

@@ -1782,6 +1782,15 @@ button:disabled {
   stroke: var(--ink);
 }
 
+.tempo-chart .onset:focus {
+  outline: none;
+}
+
+.tempo-chart .onset:focus-visible .dot {
+  stroke: var(--focus);
+  stroke-width: 3;
+}
+
 .ghost.uneven {
   text-align: left;
   font-size: 0.85rem;

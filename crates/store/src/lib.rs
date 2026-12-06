@@ -704,11 +704,17 @@ impl Store {
 
     /// Append a snapshot of the player's review of a take. The first review
     /// of every fourth reviewed take holds it out for the final check; later
-    /// snapshots keep that. `review.held_out` is ignored. Returns whether the
-    /// take is held out.
+    /// snapshots keep that, and a take labelled blind keeps its label's
+    /// decision, so reviewing it never moves it between the held-out and
+    /// tuning sets. `review.held_out` is ignored. Returns whether the take is
+    /// held out.
     pub fn insert_review(&self, review: &ReviewRow) -> Result<bool> {
-        let held_out = match self.review(review.take_id)? {
-            Some(previous) => previous.held_out,
+        let decided = match self.review(review.take_id)? {
+            Some(previous) => Some(previous.held_out),
+            None => self.label(review.take_id)?.map(|l| l.held_out),
+        };
+        let held_out = match decided {
+            Some(h) => h,
             None => {
                 let count: i64 = self.conn.query_row(
                     "SELECT COUNT(DISTINCT take_id) FROM take_reviews",
@@ -1145,6 +1151,25 @@ mod migration {
             .conn
             .execute("UPDATE take_reviews SET rating = 'easy'", [])
             .is_err());
+    }
+
+    #[test]
+    fn reviewing_a_labelled_take_keeps_its_labels_held_out_decision() {
+        let (s, ids) = store_with_takes(5);
+        // Three reviewed takes: the next review would hold its take out.
+        for &id in &ids[..3] {
+            assert!(!s.insert_review(&review(id, "good")).unwrap());
+        }
+        // Take 3 was labelled blind into the tuning set, take 4 held out.
+        s.conn
+            .execute(
+                "INSERT INTO player_labels (take_id, created_at, rating, events, held_out) VALUES (?1, 'now', 'good', '[]', 0), (?2, 'now', 'good', '[]', 1)",
+                params![ids[3], ids[4]],
+            )
+            .unwrap();
+        assert!(!s.insert_review(&review(ids[3], "hard")).unwrap());
+        assert!(s.insert_review(&review(ids[4], "hard")).unwrap());
+        assert!(s.insert_review(&review(ids[4], "again")).unwrap());
     }
 
     #[test]

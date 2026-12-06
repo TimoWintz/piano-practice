@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fixtures from "./fixtures.json";
 import { tempoLines, tempoView } from "../src/report";
+import { offText } from "../src/tempochart";
 import type { Evaluation } from "../src/types";
 
 const evals = (fixtures.takes as unknown as { result: { evaluation: Evaluation } }[]).map((t) => t.result.evaluation);
@@ -19,13 +20,24 @@ describe("the tempo of a take", () => {
     }
   });
 
-  it("breaks the tempo line where the player hesitated", () => {
+  it("breaks the tempo line where the evaluator fitted the tempo afresh", () => {
+    // After a stop, a hesitation or a restart: the restart reports no gap
+    // of its own, so only the evaluator's mark says where the line breaks.
     const e = copy(evals[1]);
-    const at = e.alignment.groups[8].position;
-    e.findings.push({ kind: "hesitation", position: at, gap_ms: 900, expected_ms: 300, excess_ms: 600, excess_quarters: 1 });
+    e.alignment.groups[8].run_start = true;
     const v = tempoView(e)!;
     expect(v.runs).toHaveLength(2);
     expect(v.runs[1][0].q).toBe(e.alignment.groups[8].onset_q);
+  });
+
+  it("shows on the score an onset whose chord was played wrong", () => {
+    const e = copy(evals[1]);
+    const v0 = tempoView(e)!;
+    const g = v0.worst!.group;
+    for (const n of e.alignment.notes) if (n.group === g) n.status = "wrong";
+    const v = tempoView(e)!;
+    expect(v.worst!.group).toBe(g);
+    expect(v.worst!.noteId).toBe(e.alignment.notes.find((n) => n.group === g)!.occurrence.note);
   });
 
   it("shows nothing for an evaluation stored before the local tempo was kept", () => {
@@ -35,6 +47,12 @@ describe("the tempo of a take", () => {
       delete g.local_bpm;
     }
     expect(tempoView(e)).toBeNull();
+  });
+
+  it("names an onset right on the pulse without a share of a beat", () => {
+    const p = tempoView(copy(evals[1]))!.offsets[0];
+    expect(offText({ ...p, off: 0 })).toBe("bar 1 beat 1: on the pulse");
+    expect(offText({ ...p, off: -0.12 })).toBe("bar 1 beat 1: 12% of a beat early");
   });
 
   it("says how even the timing was against what Easy allows", () => {

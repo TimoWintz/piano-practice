@@ -97,6 +97,9 @@ pub struct SweepArgs {
     /// How many failing takes to show
     #[arg(long, default_value_t = 8)]
     pub show: usize,
+    /// Candidate grading thresholds as JSON (default: built in)
+    #[arg(long)]
+    pub thresholds: Option<std::path::PathBuf>,
     #[arg(long)]
     pub json: bool,
 }
@@ -458,16 +461,17 @@ impl Stats {
     pub fn grade_rate(&self) -> f64 {
         self.grade_agree as f64 / self.takes.max(1) as f64
     }
+    /// Whether the gate is met. A sweep that graded no take meets nothing.
     pub fn meets(&self, g: &Gate) -> bool {
-        self.recall() >= g.recall
+        self.takes > 0
+            && self.recall() >= g.recall
             && self.false_alarm_rate() <= g.false_alarms_per_take
             && self.rules_broken == 0
     }
 }
 
-/// Run the sweep for one profile.
-pub fn sweep(profile: &Profile, seeds: u64, only: Option<&str>) -> Result<Stats> {
-    let th = Thresholds::default();
+/// Run the sweep for one profile, grading with `th`.
+pub fn sweep(profile: &Profile, seeds: u64, only: Option<&str>, th: &Thresholds) -> Result<Stats> {
     let mut st = Stats {
         profile: profile.name.to_string(),
         ..Stats::default()
@@ -497,8 +501,8 @@ pub fn sweep(profile: &Profile, seeds: u64, only: Option<&str>) -> Result<Stats>
                     continue;
                 };
                 let raw = render(&expected, &take.plan)?;
-                let e = eval::evaluate(&expected, &raw, take.target_bpm, &th);
-                record(&mut st, &take, &raw, &e, expected.len(), &th);
+                let e = eval::evaluate(&expected, &raw, take.target_bpm, th);
+                record(&mut st, &take, &raw, &e, expected.len(), th);
             }
         }
     }
@@ -681,9 +685,10 @@ pub fn profiles(only: Option<&str>) -> Result<Vec<&'static Profile>> {
 /// Returns whether every profile meets the gate.
 pub fn run(a: &SweepArgs) -> Result<bool> {
     let gate = Gate::default();
+    let th = practice::pipeline::load_thresholds(a.thresholds.as_deref())?;
     let mut all = Vec::new();
     for p in profiles(a.profile.as_deref())? {
-        all.push((p, sweep(p, a.seeds, a.piece.as_deref())?));
+        all.push((p, sweep(p, a.seeds, a.piece.as_deref(), &th)?));
     }
     let ok = all.iter().all(|(_, s)| s.meets(&gate));
     if a.json {
@@ -736,6 +741,8 @@ pub fn run(a: &SweepArgs) -> Result<bool> {
         "Verdict: {}",
         if ok {
             "the sweep passes."
+        } else if all.iter().all(|(_, s)| s.takes == 0) {
+            "not met: no take was graded."
         } else {
             "not met; see the failing takes above."
         }

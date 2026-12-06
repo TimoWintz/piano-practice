@@ -25,8 +25,8 @@ const H = 192;
 const HIT = 9;
 
 export function offText(p: OffsetPoint): string {
-  const way = p.off > 0 ? "late" : p.off < 0 ? "early" : "on the pulse";
-  return `${fmtPosition(p.position)}: ${pct(Math.abs(p.off))} of a beat ${way}`;
+  if (p.off === 0) return `${fmtPosition(p.position)}: on the pulse`;
+  return `${fmtPosition(p.position)}: ${pct(Math.abs(p.off))} of a beat ${p.off > 0 ? "late" : "early"}`;
 }
 
 /** Both charts in one SVG; tapping an onset calls `onPick` with it. */
@@ -50,7 +50,8 @@ export function tempoChart(v: TempoView, onPick: (p: OffsetPoint) => void): SVGS
   const svg = s("svg", {
     class: "tempo-chart",
     viewBox: `0 0 ${W} ${H}`,
-    role: "img",
+    // A group, not an image: the onsets inside can be reached and pressed.
+    role: "group",
     "aria-label": `Tempo along the take against the ${v.targetBpm.toFixed(0)} bpm target, and each onset's distance from a steady pulse`,
   });
 
@@ -106,7 +107,17 @@ export function tempoChart(v: TempoView, onPick: (p: OffsetPoint) => void): SVGS
     const g = s("g", { class: `onset${out ? " out" : ""}${p === v.worst ? " worst" : ""}`, "data-group": p.group });
     if (p === v.worst) g.append(s("circle", { class: "ring", cx, cy, r: 6.5 }));
     g.append(s("circle", { class: "dot", cx, cy, r: 3.5 }), s("circle", { class: "hit", cx, cy, r: HIT }, s("title", {}, offText(p))));
-    if (p.noteId !== null) g.addEventListener("click", () => onPick(p));
+    if (p.noteId !== null) {
+      g.setAttribute("tabindex", "0");
+      g.setAttribute("role", "button");
+      g.setAttribute("aria-label", `${offText(p)}; show it on the score`);
+      g.addEventListener("click", () => onPick(p));
+      g.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        ev.preventDefault();
+        onPick(p);
+      });
+    }
     svg.append(g);
   }
   return svg;

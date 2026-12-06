@@ -185,6 +185,10 @@ pub struct GroupTiming {
     /// The local tempo fitted on neighbouring onsets, in quarters a minute.
     #[serde(default)]
     pub local_bpm: Option<f64>,
+    /// The first onset after a stop, hesitation or restart: the local tempo
+    /// is fitted afresh from here, so it does not run across the gap.
+    #[serde(default)]
+    pub run_start: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -623,6 +627,10 @@ pub fn evaluate(
             runs.last_mut().unwrap().push(gap.to);
         }
     }
+    let mut run_start = vec![false; groups.len()];
+    for run in runs.iter().skip(1) {
+        run_start[run[0]] = true;
+    }
     for run in &runs {
         for (k, &g) in run.iter().enumerate() {
             let lo = k.saturating_sub(th.tempo_window);
@@ -821,6 +829,7 @@ pub fn evaluate(
             residual_ms: residual[g],
             residual_quarters: local[g].0,
             local_bpm: local[g].1,
+            run_start: run_start[g],
         })
         .collect();
 

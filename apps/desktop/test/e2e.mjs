@@ -145,6 +145,10 @@ check((await chart.locator(".onset.worst").count()) === 1, "the most uneven onse
 check(await page.getByText(/^Onsets .*Easy (needs|allows)/).isVisible(), "evenness is told against what Easy allows");
 await page.getByRole("button", { name: /^Most uneven: bar/ }).click();
 check((await page.locator("#score g.note.flash").count()) === 1, "the most uneven onset can be shown on the score");
+await page.evaluate(() => document.querySelectorAll("#score g.note.flash").forEach((n) => n.classList.remove("flash")));
+await chart.locator(".onset[tabindex='0']").first().focus();
+await page.keyboard.press("Enter");
+check((await page.locator("#score g.note.flash").count()) === 1, "an onset of the chart can be reached and pressed from the keyboard");
 
 // The corrections come back with the take.
 await page.getByRole("button", { name: "Done", exact: true }).click();
@@ -153,6 +157,23 @@ await page.waitForSelector(".verdict");
 await page.waitForSelector("text=you would give it Hard");
 check((await page.locator("#panel li.disputed .finding-hesitation").count()) === 1, "a reopened take shows its disputed finding");
 check(await page.getByText(/Wrong note, bar 7 beat/).isVisible(), "and its missed slip");
+
+// Corrections made while a save is on its way go in the next save, in order;
+// a save that fails puts the corrections back as they were last saved.
+await page.evaluate(() => (window.mockReviews = { delayMs: 300, failNext: false, calls: [] }));
+await page.locator("#panel li:has(.finding-wrong_note) .dispute").click();
+await page.locator("#panel li:has(.finding-missed_note) .dispute").click();
+check(await page.getByText("Saving your corrections…").isVisible(), "a save on its way says so");
+await page.waitForSelector("text=Your corrections are saved");
+const calls = await page.evaluate(() => window.mockReviews.calls);
+check(calls.length === 2 && calls[1].length === 3 && calls[0].length === 2, `two quick corrections are saved one after the other (${JSON.stringify(calls)})`);
+await page.evaluate(() => (window.mockReviews.failNext = true));
+await page.locator("#panel li:has(.finding-extra_note) .dispute").click();
+await page.waitForSelector("#error:not([hidden])");
+check((await page.locator("#panel li:has(.finding-extra_note) .dispute").getAttribute("aria-pressed")) === "false", "a failed save puts the correction back");
+check((await page.locator("#panel li.disputed").count()) === 3, "and keeps the ones that were saved");
+await page.locator("#error").getByRole("button", { name: "Dismiss" }).click();
+await page.evaluate(() => (window.mockReviews = undefined));
 
 // A repeat: the error on the second pass is coloured and says which pass.
 await openSegment(page, "Repeat study");

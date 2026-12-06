@@ -171,6 +171,16 @@ export function mockBackend(): Backend {
       return { ...t.result, take: summary(t), label: null, review: reviews.get(takeId) ?? null };
     },
     async reviewTake(takeId, rating, disputed, missed) {
+      // The e2e test slows saves down, or fails the next one.
+      const knobs = (globalThis as { mockReviews?: { delayMs: number; failNext: boolean; calls: number[][] } }).mockReviews;
+      if (knobs) {
+        knobs.calls.push([...disputed]);
+        await new Promise((r) => setTimeout(r, knobs.delayMs));
+        if (knobs.failNext) {
+          knobs.failNext = false;
+          throw new Error("the review could not be saved (test)");
+        }
+      }
       const t = recorded.find((x) => x.saved.take_id === takeId);
       if (!t) throw new Error(`no take ${takeId}`);
       const o = t.result.evaluation.outcome;

@@ -145,6 +145,9 @@ interface ReviewState {
   slipKind: SlipKind;
   pass: number;
   message: string | null;
+  /** A save is on its way, and whether another must follow it. */
+  saving: boolean;
+  again: boolean;
 }
 
 type Screen = "library" | "practice";
@@ -1393,28 +1396,51 @@ function reviewState(r: TakeResult): ReviewState | null {
     slipKind: "pitch",
     pass: 1,
     message: null,
+    saving: false,
+    again: false,
   };
 }
 
-/** Save the corrections as they stand, as a new snapshot of the review. */
+/**
+ * Save the corrections as they stand, as a new snapshot of the review. One
+ * save at a time: edits made while one is on its way go in the next, so
+ * snapshots are appended in the order they were made. A failed save puts the
+ * corrections back as they were last saved.
+ */
 async function saveReview(p: Extract<Phase, { kind: "report" }>) {
   const rv = p.review;
   if (!rv) return;
+  if (rv.saving) {
+    rv.again = true;
+    renderPanel();
+    return;
+  }
+  rv.saving = true;
   renderPanel();
   try {
-    const saved: Review = await state.api.reviewTake(p.result.take.id, rv.rating, rv.disputed, rv.missed);
-    p.result.review = saved;
-    rv.heldOut = saved.held_out;
-    if (state.phase === p) renderPanel();
+    do {
+      rv.again = false;
+      const saved: Review = await state.api.reviewTake(p.result.take.id, rv.rating, [...rv.disputed], [...rv.missed]);
+      p.result.review = saved;
+      rv.heldOut = saved.held_out;
+    } while (rv.again);
   } catch (e) {
+    const last = reviewState(p.result);
+    if (last) Object.assign(rv, { rating: last.rating, disputed: last.disputed, missed: last.missed, heldOut: last.heldOut });
+    rv.again = false;
     fail(e);
+  } finally {
+    rv.saving = false;
+    if (state.phase === p) renderPanel();
   }
 }
 
 /** Whether the player agrees with the grade, and a way to say they do not. */
 function gradeReview(p: Extract<Phase, { kind: "report" }>, rv: ReviewState, grade: Rating): Node[] {
   const corrected = rv.rating !== null || rv.disputed.length > 0 || rv.missed.length > 0;
-  const status = corrected
+  const status = rv.saving
+    ? "Saving your corrections…"
+    : corrected
     ? `Your corrections are saved${rv.rating ? `: you would give it ${GRADE_LABEL[rv.rating]}` : ""}.`
     : rv.heldOut === null
       ? "Anything wrong? Correct the grade or a finding below."

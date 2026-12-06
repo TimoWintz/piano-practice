@@ -343,7 +343,8 @@ labels count too, unless the take also has a review.
 - every take where you and the evaluator differ, and what to do next
 
 Try other grading thresholds on the tuning takes with
-`piano validate --thresholds t.json`. When the tuning takes pass and at
+`piano validate --thresholds t.json`; the synthetic sweep grades with them
+too (`piano sweep --thresholds t.json` on its own). When the tuning takes pass and at
 least 3 takes are held out, run `piano validate --final` once. It opens the
 held-out takes and gives the verdict for moving on to scheduling. Every run
 is recorded, and a later final check says it is no longer blind.
