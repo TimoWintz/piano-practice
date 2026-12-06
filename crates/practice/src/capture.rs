@@ -215,6 +215,15 @@ fn wait_until(target: Instant, stop: &AtomicBool, done: &AtomicBool) -> bool {
     }
 }
 
+/// End the take: say so, then stop it, under `gate`. A click checks the
+/// stop flag under the same gate before it is sent, so none comes after
+/// `End`.
+fn end(gate: &Mutex<()>, stop: &AtomicBool, sink: &Sink) {
+    let _g = gate.lock().unwrap();
+    sink(CaptureEvent::End);
+    stop.store(true, Ordering::SeqCst);
+}
+
 /// The count-in, and with the metronome the clicks during the take, sent to
 /// `out`. Returns the clicks sent, as (time on the take's clock, channel,
 /// note).
@@ -225,6 +234,7 @@ fn count_in(
     t0: Instant,
     start: Instant,
     out: &Mutex<Option<Out>>,
+    gate: &Mutex<()>,
     stop: &AtomicBool,
     done: &AtomicBool,
     sink: &Sink,
@@ -236,31 +246,44 @@ fn count_in(
         return log;
     }
     let notes = args.click.notes();
+    let send = |b: &[u8]| out.lock().unwrap().as_mut().is_some_and(|o| o(b));
     for i in 0u32.. {
         if !wait_until(t0 + beat * i, stop, done) {
             break;
         }
         let n = i % per_bar + 1;
-        if i == count {
-            sink(CaptureEvent::Play);
-            if !args.metronome {
+        // The take may have ended since the wait: the click is said and
+        // sounded only if it has not, so it never follows `End`.
+        let sounding = {
+            let _g = gate.lock().unwrap();
+            if stop.load(Ordering::SeqCst) || done.load(Ordering::SeqCst) {
                 break;
             }
-        } else if i < count {
-            sink(CaptureEvent::Count { n, i, of: count });
-        } else {
-            sink(CaptureEvent::Tick { n });
-        }
-        if let Some((ch, accent, other)) = notes {
-            let note = if n == 1 { accent } else { other };
-            let vel = if n == 1 { 100 } else { 70 };
-            let at = Instant::now().saturating_duration_since(start).as_micros() as u64;
-            let send = |b: &[u8]| out.lock().unwrap().as_mut().is_some_and(|o| o(b));
-            if send(&[0x90 | ch, note, vel]) {
-                log.push((at, ch, note));
-                std::thread::sleep(Duration::from_millis(40));
-                send(&[0x80 | ch, note, 0]);
+            if i == count {
+                sink(CaptureEvent::Play);
+                // Without the metronome the count-in ends here, unheard.
+                if !args.metronome {
+                    break;
+                }
+            } else if i < count {
+                sink(CaptureEvent::Count { n, i, of: count });
+            } else {
+                sink(CaptureEvent::Tick { n });
             }
+            notes.and_then(|(ch, accent, other)| {
+                let note = if n == 1 { accent } else { other };
+                let vel = if n == 1 { 100 } else { 70 };
+                let at = Instant::now().saturating_duration_since(start).as_micros() as u64;
+                send(&[0x90 | ch, note, vel]).then(|| {
+                    log.push((at, ch, note));
+                    (ch, note)
+                })
+            })
+        };
+        // Held outside the gate, so the end of the take is not kept waiting.
+        if let Some((ch, note)) = sounding {
+            std::thread::sleep(Duration::from_millis(40));
+            send(&[0x80 | ch, note, 0]);
         }
     }
     log
@@ -271,11 +294,13 @@ fn count_in(
 /// metronome the bars keep to the target tempo; otherwise to the player,
 /// as `follower` hears them. With `stop_at_end`, set `stop` one beat after
 /// the last bar.
+#[allow(clippy::too_many_arguments)]
 fn follow(
     cue: &Cue,
     args: &CaptureSettings,
     play_at: Option<Instant>,
     follower: &Mutex<Follower>,
+    gate: &Mutex<()>,
     stop: &AtomicBool,
     done: &AtomicBool,
     sink: &Sink,
@@ -296,8 +321,7 @@ fn follow(
             bar(index);
         }
         if args.stop_at_end && wait_until(start + cue.length + cue.beat, stop, done) {
-            sink(CaptureEvent::End);
-            stop.store(true, Ordering::SeqCst);
+            end(gate, stop, sink);
         }
         return;
     }
@@ -317,8 +341,7 @@ fn follow(
             shown = Some(b);
         }
         if args.stop_at_end && ended {
-            sink(CaptureEvent::End);
-            stop.store(true, Ordering::SeqCst);
+            end(gate, stop, sink);
             return;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -344,9 +367,12 @@ fn guide(
     if let Some(t) = play_at {
         follower.lock().unwrap().start_at(t);
     }
+    // Taken by the end of the take and by each click, so that no click
+    // comes after `End`.
+    let gate = Mutex::new(());
     std::thread::scope(|s| {
-        s.spawn(|| follow(cue, args, play_at, follower, stop, done, sink));
-        count_in(cue, args, t0, start, out, stop, done, sink)
+        s.spawn(|| follow(cue, args, play_at, follower, &gate, stop, done, sink));
+        count_in(cue, args, t0, start, out, &gate, stop, done, sink)
     })
 }
 
@@ -696,7 +722,17 @@ mod tests {
             })
             .collect();
         assert_eq!(bars, [(0, 1), (1, 1)]);
-        assert_eq!(events.last(), Some(&CaptureEvent::End));
+        assert_ends_once(&events);
+    }
+
+    /// `End` is the last event, and comes once.
+    fn assert_ends_once(events: &[CaptureEvent]) {
+        assert_eq!(events.last(), Some(&CaptureEvent::End), "{events:?}");
+        assert_eq!(
+            events.iter().filter(|e| **e == CaptureEvent::End).count(),
+            1,
+            "{events:?}"
+        );
     }
 
     /// Record a take of bars 1-2 of the five-finger piece at 600 quarters a
@@ -762,7 +798,7 @@ mod tests {
             "{took:?}, due {end:?}"
         );
         assert_eq!(bars(&events), [0, 1]);
-        assert_eq!(events.last(), Some(&CaptureEvent::End));
+        assert_ends_once(&events);
     }
 
     #[test]
@@ -776,7 +812,7 @@ mod tests {
             "{took:?}, due {end:?}"
         );
         assert_eq!(bars(&events), [0, 1]);
-        assert_eq!(events.last(), Some(&CaptureEvent::End));
+        assert_ends_once(&events);
     }
 
     #[test]
