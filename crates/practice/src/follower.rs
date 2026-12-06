@@ -221,9 +221,21 @@ impl Follower {
             .find(|&j| self.onsets[j].1.contains(&pitch) && (j == next || self.due(j, t)))
         {
             self.advance(j, t, false);
-        } else if next < self.onsets.len() && self.due(next, t) {
+        } else if next < self.onsets.len() && self.due(next, t) && !self.paused(next, t) {
             self.advance(next, t, true);
         }
+    }
+
+    /// Whether a note at `t` comes after a pause before onset `next`: so
+    /// long after the onset reached last that timing says nothing about
+    /// which onset it is. Keys tried while the player hesitates are not
+    /// taken for the onsets they hesitate over.
+    fn paused(&self, next: usize, t: Instant) -> bool {
+        let Some(r) = self.reached else { return false };
+        let written = self.onsets[next].0 - self.onsets[r.index].0;
+        let expected = written * self.stretch();
+        let played = secs(t, r.at);
+        played > PAUSE_RATIO * expected && played - expected > PAUSE_MIN_EXCESS
     }
 
     /// The onsets looked at for a pitch, from `next`.
@@ -325,7 +337,9 @@ impl Follower {
         let last = self.onsets.len().checked_sub(1);
         let done = match (last, self.reached) {
             (None, _) => true,
-            (Some(l), Some(r)) => r.index == l,
+            // A note taken for the last onset by its timing alone may be a
+            // key tried before it: the end waits for one of its pitches.
+            (Some(l), Some(r)) => r.index == l && !r.guessed,
             (Some(_), None) => false,
         };
         done && self
@@ -597,7 +611,8 @@ mod tests {
             f.note_on(t0 + t, p);
         }
         let speed = f.speed.clone();
-        // A 2 s pause, a stray note taken for onset k, then onset k itself.
+        // A 2 s pause, a stray note (not taken for onset k after a pause),
+        // then onset k itself.
         let late = c.onsets[k].at + Duration::from_secs(2);
         f.note_on(t0 + late, 20);
         let before = f.position(t0 + late + Duration::from_millis(200)).unwrap();
@@ -693,5 +708,46 @@ mod tests {
         assert_eq!(f.bar(t0 + Duration::from_secs(5)), None);
         f.note_on(t0 + Duration::from_secs(5), c.onsets[0].pitches[0]);
         assert_eq!(f.bar(t0 + Duration::from_secs(5)), Some(0));
+    }
+
+    #[test]
+    fn keys_tried_in_a_pause_near_the_end_do_not_end_it() {
+        let c = schumann(120.0);
+        let n = c.onsets.len();
+        let pause = Duration::from_secs(2);
+        for back in 1..=4 {
+            // The player stops before onset k, near the end, then plays on.
+            let k = n - back;
+            let stall = c.onsets[k].at;
+            // Keys tried in the pause, in ms after it starts.
+            let again: Vec<_> = c.onsets[k - 1].pitches.iter().map(|&p| (1500, p)).collect();
+            let tried = [
+                // A wrong key.
+                vec![(1200, 20)],
+                // Two.
+                vec![(800, 20), (1400, 21)],
+                // The onset before, played again.
+                again,
+            ];
+            for (v, keys) in tried.iter().enumerate() {
+                let mut played: Vec<_> = notes(&c, 1.0, |_, p| Some(p))
+                    .into_iter()
+                    .map(|(t, p)| (if t >= stall { t + pause } else { t }, p))
+                    .collect();
+                for &(ms, p) in keys {
+                    played.push((stall + Duration::from_millis(ms), p));
+                }
+                played.sort_by_key(|x| x.0);
+                let mut f = Follower::new(&c);
+                let t0 = Instant::now();
+                f.start_at(t0);
+                let (_, ended) = run(&mut f, t0, &played, c.length * 2 + pause);
+                let due = c.length + c.beat + pause;
+                assert!(
+                    close(ended.unwrap(), due, 10),
+                    "{back} from the end, case {v}: ended {ended:?}, due {due:?}"
+                );
+            }
+        }
     }
 }
