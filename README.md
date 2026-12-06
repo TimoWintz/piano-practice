@@ -266,7 +266,12 @@ Computer keyboard (AZERTY):
 - hesitations (gaps longer than written at the local tempo, rests included),
   stops and restarts
 - tempo while playing and with pauses, against the target
-- timing unevenness around the local tempo, hand synchrony, chord spread
+- timing unevenness: how far each onset falls from a steady pulse fitted on
+  its neighbours, on average and at its worst, against the average Easy
+  allows (6% of a beat). The desktop app draws it under the findings: the
+  local tempo along the take against the target, and each onset's offset
+  from the pulse. Tap a dot, or "Most uneven", to find the note on the score.
+- hand synchrony, chord spread
 - note lengths, velocity per hand, staccato held too long, pedal (CC 64)
 - the grade (Again, Hard, Good, Easy) with its reasons, or why the take is
   ungraded (a capture failure such as a disconnect, or no notes)

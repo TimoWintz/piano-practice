@@ -137,6 +137,15 @@ await page.getByRole("button", { name: "Done adding" }).click();
 check(!(await page.locator("#score.picking").count()), "and the score stops taking slips");
 await shot("4-report");
 
+// The tempo along the take, and how far each onset was from a steady pulse.
+check(await page.getByRole("heading", { name: "Tempo" }).isVisible(), "the report shows the tempo");
+const chart = page.locator("#panel svg.tempo-chart");
+check((await chart.locator(".tempo-line").count()) >= 1 && (await chart.locator(".onset").count()) > 10, "with a tempo line and a dot per onset");
+check((await chart.locator(".onset.worst").count()) === 1, "the most uneven onset is ringed");
+check(await page.getByText(/^Onsets .*Easy (needs|allows)/).isVisible(), "evenness is told against what Easy allows");
+await page.getByRole("button", { name: /^Most uneven: bar/ }).click();
+check((await page.locator("#score g.note.flash").count()) === 1, "the most uneven onset can be shown on the score");
+
 // The corrections come back with the take.
 await page.getByRole("button", { name: "Done", exact: true }).click();
 await page.locator("#panel .take").first().click();

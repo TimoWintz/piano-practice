@@ -157,3 +157,61 @@ fn invalid_target_tempo_is_ungraded() {
         assert_eq!(e.metrics.tempo_ratio, None);
     }
 }
+
+#[test]
+fn the_local_tempo_and_offsets_are_what_evenness_is_measured_from() {
+    let notes = five_finger();
+    let e = evaluate(
+        &notes,
+        &render(&notes, 110.0, |_| 0.0),
+        100.0,
+        &Thresholds::default(),
+    );
+    assert_eq!(e.outcome.rating(), Some(Rating::Easy));
+    let timed: Vec<_> = e
+        .alignment
+        .groups
+        .iter()
+        .filter(|g| g.residual_quarters.is_some())
+        .collect();
+    assert!(!timed.is_empty());
+    for g in &timed {
+        let bpm = g.local_bpm.unwrap();
+        assert!(
+            (bpm - 110.0).abs() < 1.0,
+            "local tempo {bpm} at {}",
+            g.position
+        );
+    }
+    let rms = (timed
+        .iter()
+        .map(|g| g.residual_quarters.unwrap().powi(2))
+        .sum::<f64>()
+        / timed.len() as f64)
+        .sqrt();
+    assert!((rms - e.metrics.timing_rms_quarters.unwrap()).abs() < 0.002);
+}
+
+#[test]
+fn uneven_timing_says_by_how_much_it_missed_easy() {
+    let notes = five_finger();
+    // Every other beat 65 ms late: about 8% of a beat off the local pulse
+    // at 110 bpm, too little for a hesitation.
+    let take = render(&notes, 110.0, |n| {
+        if (score::q_to_f64(n.onset).round() as i64) % 2 == 1 {
+            65.0
+        } else {
+            0.0
+        }
+    });
+    let e = evaluate(&notes, &take, 100.0, &Thresholds::default());
+    let Outcome::Graded { rating, reasons } = &e.outcome else {
+        panic!("ungraded: {:?}", e.outcome)
+    };
+    assert_eq!(*rating, Rating::Good, "{reasons:?}");
+    let why = reasons.join("; ");
+    assert!(
+        why.contains("of a beat on average (Easy allows 6%)"),
+        "{why}"
+    );
+}

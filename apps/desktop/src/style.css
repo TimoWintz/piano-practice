@@ -1706,3 +1706,83 @@ button:disabled {
   color: #999;
   padding-bottom: 3px;
 }
+
+/* The tempo along the take and the evenness of its onsets. */
+.tempo {
+  margin: 4px 0 6px;
+}
+
+.tempo-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  font: 10px system-ui, sans-serif;
+}
+
+.tempo-chart .title {
+  fill: var(--ink);
+  font-weight: 700;
+}
+
+.tempo-chart .tick {
+  fill: var(--muted);
+}
+
+.tempo-chart .grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.tempo-chart .target,
+.tempo-chart .zero {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+
+.tempo-chart .target {
+  stroke-dasharray: 4 3;
+}
+
+.tempo-chart .band {
+  fill: var(--band);
+}
+
+.tempo-chart .tempo-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.tempo-chart .tempo-dot,
+.tempo-chart .dot {
+  fill: var(--accent);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.tempo-chart .onset.out .dot {
+  fill: var(--hard);
+}
+
+.tempo-chart .ring {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.tempo-chart .hit {
+  fill: transparent;
+  cursor: pointer;
+}
+
+.tempo-chart .onset:hover .dot {
+  stroke: var(--ink);
+}
+
+.ghost.uneven {
+  text-align: left;
+  font-size: 0.85rem;
+}

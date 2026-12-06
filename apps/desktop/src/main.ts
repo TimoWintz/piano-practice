@@ -15,10 +15,12 @@ import { RATINGS, SLIP_KINDS, addSlip, describeSlip, hasRepeats, slipAt, type Sc
 import { VirtualPiano, baseFor, codesAt, keyLabels, keyOffset, pitchName, SPAN } from "./keys";
 import { PianoView } from "./pianoview";
 import { Synth, parseNote } from "./synth";
-import { findingHand, findingTarget, findingText, fmtPosition, resultsOnScore, summaryLine, timingLines } from "./report";
+import { detailLines, findingHand, findingTarget, findingText, fmtPosition, resultsOnScore, summaryLine, tempoLines, tempoView } from "./report";
+import { offText, tempoChart } from "./tempochart";
 import type {
   CaptureEvent,
   ClickSound,
+  Evaluation,
   Hands,
   Library,
   LibraryPiece,
@@ -1333,6 +1335,7 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
     );
   }
   if (rv) out.push(...missedReview(p, rv));
+  out.push(...tempoSection(e));
   const cold =
     r.take.mode === "cold"
       ? r.take.cold_review
@@ -1348,11 +1351,32 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
       h("summary", {}, "Timing and details"),
       h("p", { class: "muted small" }, `Take ${r.take.id} · ${r.take.practice_day} · ${r.take.mode === "cold" ? "cold attempt" : "practice"}`),
       cold ? h("p", { class: "small" }, cold) : null,
-      h("ul", { class: "plain" }, ...timingLines(e).map((t) => h("li", {}, t))),
+      h("ul", { class: "plain" }, ...detailLines(e).map((t) => h("li", {}, t))),
       h("pre", {}, r.report),
     ),
   );
   return out;
+}
+
+/** The tempo along the take and how even it was, with the most uneven onset. */
+function tempoSection(e: Evaluation): Node[] {
+  if (e.outcome.status !== "graded") return [];
+  const v = tempoView(e);
+  const flash = (noteId: number | null) => noteId !== null && score.flash({ noteId });
+  const worst = v?.worst;
+  const out: (Node | null)[] = [
+    h("h3", {}, "Tempo"),
+    v ? h("div", { class: "tempo" }, tempoChart(v, (pt) => flash(pt.noteId))) : null,
+    h("ul", { class: "plain small" }, ...tempoLines(e).map((t) => h("li", {}, t))),
+    worst && worst.noteId !== null
+      ? h(
+          "button",
+          { class: "ghost uneven", onclick: () => flash(worst.noteId), title: "Show it on the score" },
+          `Most uneven: ${offText(worst)}`,
+        )
+      : null,
+  ];
+  return out.filter((n): n is Node => n !== null);
 }
 
 function reviewState(r: TakeResult): ReviewState | null {
