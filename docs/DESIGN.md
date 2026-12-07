@@ -82,7 +82,7 @@ Each attempt is aligned to the score, then measured:
 
 - wrong, missed and extra notes
 - timing residuals around the player's local tempo, with achieved tempo reported separately against the target
-- hesitations, from gaps longer than the written interval (including rests) at the surrounding tempo. Estimate that tempo from neighbouring onsets, excluding the gap being tested
+- hesitations, from gaps longer than the written interval (including rests) at the surrounding tempo. Estimate that tempo from neighbouring onsets, excluding the gap being tested and neighbouring gaps that are themselves hesitations or stops, so pauses close together do not hide each other
 - synchrony between the hands
 - legato and staccato, from note-off times
 - evenness, from velocity; voicing at intermediate level
@@ -204,7 +204,7 @@ piano/
 ### Aligner
 
 - **Levels 1 to 3.** Start with measured MusicXML passages containing one voice per hand, written rests, block chords and simple repeats. Report unsupported notation when importing a segment. Align the written onsets to the played notes by dynamic programming, using pitch sets and the expected interval at the player's tempo. Allow the notes of a written chord to arrive slightly apart. Preserve separate attacks when the score calls for two fast notes in succession. Keep the original MIDI timestamps for measuring hand synchrony and hesitations.
-- **Level 4 and above.** Link [Nakamura's alignment tool](https://midialignment.github.io/demo.html) (C++, MIT licence) through FFI. [Parangonar](https://pypi.org/project/parangonar) is the Python reference to compare against.
+- **Level 4 and above.** Link [Nakamura's alignment tool](https://midialignment.github.io/demo.html) (C++, MIT licence) through FFI. It plugs in behind the evaluator's `Aligner` trait, which yields a note-to-note alignment; findings, metrics and grades are computed from that alone. [Parangonar](https://pypi.org/project/parangonar) is the Python reference to compare against.
 - **Repeats** are unfolded at import. Segments are scored separately, which avoids the failures symbolic aligners show on scores with repeats.
 
 ### Event log

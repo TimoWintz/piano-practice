@@ -5,10 +5,14 @@
 //! target tempo and the [`Thresholds`]. Live capture and replay both call it,
 //! so a stored take re-evaluated with the same inputs and the same
 //! [`EVALUATOR_VERSION`] reproduces the same [`Evaluation`].
+//!
+//! Alignment sits behind the [`Aligner`] trait: [`evaluate`] uses the
+//! [`DpAligner`], and [`evaluate_with`] takes any other.
 
 mod align;
 
-use align::{align, groups, AlignResult, Group, TempoMap};
+use align::{groups, mean_onset_ms, Group};
+pub use align::{Aligner, DpAligner, ExtraNote, NoteAlignment};
 use midi_io::{PlayedNote, RawTake};
 use score::{ExpectedNote, Hand, OccurrenceId, Position};
 use serde::{Deserialize, Serialize};
@@ -16,10 +20,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 /// Bump whenever a change can alter an alignment, metric or grade.
-pub const EVALUATOR_VERSION: &str = "0.1.1";
-
-/// Quarters on each side of an anchor that smooth the second pass's tempo map.
-const TEMPO_WINDOW_Q: f64 = 3.0;
+pub const EVALUATOR_VERSION: &str = "0.2.0";
 
 /// Detection and grading thresholds. Stored with every evaluation so grades
 /// can be recalibrated and recomputed from the raw metrics.
@@ -360,7 +361,23 @@ fn mean_sd(v: &[f64]) -> (Option<f64>, Option<f64>) {
     (Some(r3(m)), Some(r3(sd)))
 }
 
+/// Evaluate a take with the [`DpAligner`].
 pub fn evaluate(
+    expected: &[ExpectedNote],
+    take: &RawTake,
+    target_bpm: f64,
+    th: &Thresholds,
+) -> Evaluation {
+    let aligner = DpAligner {
+        chord_spread_ms: th.chord_spread_ms,
+    };
+    evaluate_with(&aligner, expected, take, target_bpm, th)
+}
+
+/// Evaluate a take with the given aligner. Everything after the alignment
+/// (findings, metrics, grade) is computed from its [`NoteAlignment`] alone.
+pub fn evaluate_with(
+    aligner: &dyn Aligner,
     expected: &[ExpectedNote],
     take: &RawTake,
     target_bpm: f64,
@@ -393,20 +410,13 @@ pub fn evaluate(
     }
     let default_q_ms = 60000.0 / target_bpm.max(1.0);
 
-    // Pass 1: pitch only. Pass 2: with a tempo map fitted to pass 1.
-    let first = align(expected, &groups, &played, th.chord_spread_ms, None);
-    let anchors = group_times(&groups, &first, &played, true);
-    let map = TempoMap::smoothed(
-        anchors
-            .iter()
-            .enumerate()
-            .filter_map(|(g, t)| t.map(|t| (groups[g].onset_q, t)))
-            .collect(),
-        default_q_ms,
-        TEMPO_WINDOW_Q,
+    let res = aligner.align(expected, &played, default_q_ms);
+    assert_eq!(
+        res.matched.len(),
+        expected.len(),
+        "the aligner must give one entry per expected note"
     );
-    let res = align(expected, &groups, &played, th.chord_spread_ms, Some(&map));
-    let times = group_times(&groups, &res, &played, false);
+    let times = group_times(expected, &groups, &res, &played);
 
     let group_pos = |g: usize| expected[groups[g].notes[0]].position.clone();
     let reached: Vec<usize> = (0..groups.len()).filter(|&g| times[g].is_some()).collect();
@@ -443,48 +453,94 @@ pub fn evaluate(
         .map(|g| (g.act_ms > 0.0 && g.exp_q > 0.0).then(|| g.act_ms / g.exp_q))
         .collect();
     let global_q_ms = median(ratios.iter().flatten().copied().collect()).unwrap_or(default_q_ms);
-    let mut flagged = vec![false; gaps.len()];
+
+    // Each gap is measured against the local tempo of its neighbours, leaving
+    // out neighbours that are themselves hesitations or stops: otherwise
+    // pauses close together raise each other's reference and hide one
+    // another. Which gaps those are depends on the references, so classify,
+    // re-estimate without the gaps flagged, and repeat until nothing changes.
+    #[derive(Clone, Copy, PartialEq)]
+    enum GapKind {
+        Even,
+        Hesitation,
+        Stop,
+    }
+    let classify = |gap: &Gap, q_ms: f64| {
+        let expected_ms = gap.exp_q * q_ms;
+        let excess = gap.act_ms - expected_ms;
+        if excess >= (th.stop_min_quarters * q_ms).max(th.stop_min_ms) {
+            GapKind::Stop
+        } else if gap.act_ms >= th.hesitation_min_ratio * expected_ms
+            && excess >= (th.hesitation_min_quarters * q_ms).max(th.hesitation_min_ms)
+        {
+            GapKind::Hesitation
+        } else {
+            GapKind::Even
+        }
+    };
+    let mut kinds = vec![GapKind::Even; gaps.len()];
+    let mut q_ms_at = vec![global_q_ms; gaps.len()];
+    // Each round can only flag gaps a previous one left out of a reference;
+    // the cap is a guard, not expected to bind.
+    for _ in 0..8 {
+        let flagged = |j: usize| kinds[j] != GapKind::Even;
+        // With every neighbour flagged or none at all, the player's own tempo
+        // over the unflagged gaps is the only fair reference; the target is not.
+        let fallback = median(
+            (0..gaps.len())
+                .filter(|&j| !flagged(j))
+                .filter_map(|j| ratios[j])
+                .collect(),
+        )
+        .unwrap_or(global_q_ms);
+        let refs: Vec<f64> = (0..gaps.len())
+            .map(|i| {
+                let lo = i.saturating_sub(th.tempo_window);
+                let hi = (i + th.tempo_window).min(gaps.len() - 1);
+                let neighbours: Vec<f64> = (lo..=hi)
+                    .filter(|&j| j != i && !flagged(j))
+                    .filter_map(|j| ratios[j])
+                    .collect();
+                median(neighbours).unwrap_or(fallback)
+            })
+            .collect();
+        let next: Vec<GapKind> = gaps
+            .iter()
+            .zip(&refs)
+            .map(|(g, &q)| classify(g, q))
+            .collect();
+        q_ms_at = refs;
+        if next == kinds {
+            break;
+        }
+        kinds = next;
+    }
+    let flagged: Vec<bool> = kinds.iter().map(|&k| k != GapKind::Even).collect();
     let mut excess_total = 0.0;
-    let mut local_q_ms_at = vec![global_q_ms; gaps.len()];
     // (index into findings, gap start, gap end) for stops and hesitations.
     let mut gap_findings: Vec<(usize, f64, f64)> = Vec::new();
     for (i, gap) in gaps.iter().enumerate() {
-        let lo = i.saturating_sub(th.tempo_window);
-        let hi = (i + th.tempo_window).min(gaps.len() - 1);
-        let neighbours: Vec<f64> = (lo..=hi)
-            .filter(|&j| j != i)
-            .filter_map(|j| ratios[j])
-            .collect();
-        // With no neighbouring intervals, the player's own overall tempo is
-        // the only fair reference; the target is not.
-        let q_ms = median(neighbours).unwrap_or(global_q_ms);
-        local_q_ms_at[i] = q_ms;
+        let q_ms = q_ms_at[i];
         let expected_ms = gap.exp_q * q_ms;
         let excess = gap.act_ms - expected_ms;
         let pos = group_pos(gap.to);
         let span = (findings.len(), gap.from_ms, gap.from_ms + gap.act_ms);
-        if excess >= (th.stop_min_quarters * q_ms).max(th.stop_min_ms) {
-            gap_findings.push(span);
-            flagged[i] = true;
-            excess_total += excess;
-            findings.push(Finding::Stop {
+        match kinds[i] {
+            GapKind::Even => continue,
+            GapKind::Stop => findings.push(Finding::Stop {
                 position: pos,
                 gap_ms: Some(r3(gap.act_ms)),
-            });
-        } else if gap.act_ms >= th.hesitation_min_ratio * expected_ms
-            && excess >= (th.hesitation_min_quarters * q_ms).max(th.hesitation_min_ms)
-        {
-            gap_findings.push(span);
-            flagged[i] = true;
-            excess_total += excess;
-            findings.push(Finding::Hesitation {
+            }),
+            GapKind::Hesitation => findings.push(Finding::Hesitation {
                 position: pos,
                 gap_ms: r3(gap.act_ms),
                 expected_ms: r3(expected_ms),
                 excess_ms: r3(excess),
                 excess_quarters: r3(excess / q_ms),
-            });
+            }),
         }
+        gap_findings.push(span);
+        excess_total += excess;
     }
     if stopped_early {
         findings.push(Finding::Stop {
@@ -507,53 +563,52 @@ pub fn evaluate(
             t_ms: None,
         })
         .collect();
-    let mut extras: Vec<AlignedExtra> = Vec::new();
-    for (g, gm) in res.groups.iter().enumerate() {
-        for &e in &groups[g].notes {
+    for (g, grp) in groups.iter().enumerate() {
+        for &e in &grp.notes {
             notes[e].group = g;
             if tail_unplayed && g >= tail_start {
                 notes[e].status = NoteStatus::Unplayed;
             }
         }
-        for &(e, p) in gm.correct.iter().chain(gm.wrong.iter()) {
-            notes[e].status = if played[p].pitch == expected[e].pitch {
-                NoteStatus::Correct
-            } else {
-                NoteStatus::Wrong
-            };
-            notes[e].played = Some(p);
-            notes[e].played_pitch = Some(played[p].pitch);
-            notes[e].t_ms = Some(r3(played[p].on_us as f64 / 1000.0));
-        }
-        for &p in &gm.extra {
-            extras.push(AlignedExtra {
+    }
+    for (e, p) in res.matched.iter().enumerate() {
+        let Some(p) = *p else { continue };
+        notes[e].status = if played[p].pitch == expected[e].pitch {
+            NoteStatus::Correct
+        } else {
+            NoteStatus::Wrong
+        };
+        notes[e].played = Some(p);
+        notes[e].played_pitch = Some(played[p].pitch);
+        notes[e].t_ms = Some(r3(played[p].on_us as f64 / 1000.0));
+    }
+    let mut extras: Vec<AlignedExtra> = res
+        .extras
+        .iter()
+        .map(|x| {
+            let p = x.played;
+            let t = played[p].on_us as f64 / 1000.0;
+            // Beside the note the aligner placed it, else the nearest onset.
+            let near = x.near.map(|e| notes[e].group).unwrap_or_else(|| {
+                reached
+                    .iter()
+                    .copied()
+                    .min_by(|&a, &b| {
+                        (times[a].unwrap() - t)
+                            .abs()
+                            .total_cmp(&(times[b].unwrap() - t).abs())
+                    })
+                    .unwrap_or(0)
+            });
+            AlignedExtra {
                 played: p,
                 pitch: played[p].pitch,
-                t_ms: r3(played[p].on_us as f64 / 1000.0),
-                near_group: g,
+                t_ms: r3(t),
+                near_group: near,
                 in_restart: false,
-            });
-        }
-    }
-    for &p in &res.skipped {
-        let t = played[p].on_us as f64 / 1000.0;
-        let near = reached
-            .iter()
-            .copied()
-            .min_by(|&a, &b| {
-                (times[a].unwrap() - t)
-                    .abs()
-                    .total_cmp(&(times[b].unwrap() - t).abs())
-            })
-            .unwrap_or(0);
-        extras.push(AlignedExtra {
-            played: p,
-            pitch: played[p].pitch,
-            t_ms: r3(t),
-            near_group: near,
-            in_restart: false,
-        });
-    }
+            }
+        })
+        .collect();
     extras.sort_by_key(|x| x.played);
 
     // Restarts: a run of extra notes that replays written material.
@@ -679,12 +734,12 @@ pub fn evaluate(
     // Hands, articulation, dynamics.
     let mut sync: Vec<(usize, f64)> = Vec::new();
     let mut spread_max: Option<f64> = None;
-    for (g, gm) in res.groups.iter().enumerate() {
+    for (g, grp) in groups.iter().enumerate() {
         let onsets = |h: Hand| -> Vec<f64> {
-            gm.correct
+            grp.notes
                 .iter()
-                .filter(|(e, _)| expected[*e].hand == h)
-                .map(|(_, p)| played[*p].on_us as f64 / 1000.0)
+                .filter(|&&e| expected[e].hand == h && notes[e].status == NoteStatus::Correct)
+                .map(|&e| played[notes[e].played.unwrap()].on_us as f64 / 1000.0)
                 .collect()
         };
         let (r, l) = (onsets(Hand::Right), onsets(Hand::Left));
@@ -849,31 +904,23 @@ pub fn evaluate(
     }
 }
 
-/// Mean onset (ms) of the played notes aligned to each group.
+/// Mean onset (ms) of the played notes aligned to each group: right pitches
+/// first, then wrong ones.
 fn group_times(
+    expected: &[ExpectedNote],
     groups: &[Group],
-    res: &AlignResult,
+    res: &NoteAlignment,
     played: &[PlayedNote],
-    correct_only: bool,
 ) -> Vec<Option<f64>> {
-    (0..groups.len())
-        .map(|g| {
-            let gm = &res.groups[g];
-            let ps: Vec<usize> = if correct_only {
-                gm.correct.iter().map(|x| x.1).collect()
-            } else {
-                gm.correct
-                    .iter()
-                    .chain(gm.wrong.iter())
-                    .map(|x| x.1)
-                    .collect()
+    groups
+        .iter()
+        .map(|grp| {
+            let with = |right: bool| {
+                grp.notes.iter().filter_map(move |&e| {
+                    res.matched[e].filter(|&p| (played[p].pitch == expected[e].pitch) == right)
+                })
             };
-            (!ps.is_empty()).then(|| {
-                ps.iter()
-                    .map(|&p| played[p].on_us as f64 / 1000.0)
-                    .sum::<f64>()
-                    / ps.len() as f64
-            })
+            mean_onset_ms(played, with(true).chain(with(false)))
         })
         .collect()
 }
@@ -894,10 +941,49 @@ fn fit_line(pts: &[(f64, f64)]) -> Option<(f64, f64)> {
     Some((my - b * mx, b))
 }
 
+/// Edit distance from `a` to the best-matching prefix of `b`, and how much
+/// of `b` that prefix takes. `b` should be at most a few notes longer than
+/// `a`. Each element of `rows` gets the same for the first `i` notes of `a`
+/// (pushed in order, `rows[i]` for `a[..i]`).
+fn prefix_edits(a: &[u8], b: &[u8], rows: &mut Vec<(usize, usize)>) {
+    rows.clear();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0; b.len() + 1];
+    let best = |row: &[usize]| {
+        // Least edits; on a tie, the longer prefix of `b`.
+        let mut m = (row[0], 0);
+        for (t, &c) in row.iter().enumerate() {
+            if c <= m.0 {
+                m = (c, t);
+            }
+        }
+        m
+    };
+    rows.push(best(&prev));
+    for &x in a {
+        cur[0] = prev[0] + 1;
+        for (t, &y) in b.iter().enumerate() {
+            cur[t + 1] = (prev[t] + usize::from(x != y))
+                .min(prev[t + 1] + 1)
+                .min(cur[t] + 1);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+        rows.push(best(&prev));
+    }
+}
+
 /// Find runs of extra notes that replay written material. Returns (group
 /// where the replay starts, time of the jump back, notes in the run, run
-/// start and end in ms) and marks those
-/// extras as part of a restart.
+/// start and end in ms) and marks those extras as part of a restart.
+///
+/// The aligner keeps one attempt at each passage, so a restart leaves a run
+/// of extras between two aligned notes: the end of the abandoned attempt,
+/// which carries on from the aligned note before the run, then the start of
+/// the replay, which leads into the aligned note after it. Either part can be
+/// empty, and each can hold slips: up to one note in four of the run may be
+/// wrong, left out or added. Where the run's neighbours give no such split,
+/// a run whose first notes repeat written material exactly anywhere in the
+/// segment still counts.
 fn detect_restarts(
     expected: &[ExpectedNote],
     groups: &[Group],
@@ -915,47 +1001,102 @@ fn detect_restarts(
             played_group[p] = Some(n.group);
         }
     }
-    // Written pitches in order, chords low to high, with their group.
+    // Written pitches in order, chords low to high, with their group, and
+    // where each group starts in that order.
     let mut written: Vec<(u8, usize)> = Vec::new();
+    let mut group_at: Vec<usize> = Vec::with_capacity(groups.len() + 1);
     for (g, grp) in groups.iter().enumerate() {
+        group_at.push(written.len());
         let mut ps: Vec<u8> = grp.notes.iter().map(|&e| expected[e].pitch).collect();
         ps.sort();
         written.extend(ps.into_iter().map(|p| (p, g)));
     }
+    group_at.push(written.len());
+    let pitches: Vec<u8> = written.iter().map(|w| w.0).collect();
+    let group_of = |k: usize| written.get(k).map_or(groups.len(), |w| w.1);
+
     let mut out = Vec::new();
+    let (mut rows_a, mut rows_b) = (Vec::new(), Vec::new());
     let mut i = 0;
     while i < extras.len() {
         let mut j = i + 1;
         while j < extras.len() && extras[j].played == extras[j - 1].played + 1 {
             j += 1;
         }
-        if j - i >= need {
-            // Chord clusters in time, low to high.
-            let mut seq: Vec<u8> = Vec::new();
-            let mut k = i;
-            while k < j {
-                let start = played[extras[k].played].on_us;
-                let mut l = k;
-                let mut cluster = Vec::new();
-                while l < j
-                    && played[extras[l].played].on_us - start
-                        <= (th.chord_spread_ms * 1000.0) as u64
-                {
-                    cluster.push(extras[l].pitch);
-                    l += 1;
-                }
-                cluster.sort();
-                seq.extend(cluster);
-                k = l;
+        if j - i < need {
+            i = j;
+            continue;
+        }
+        // Chord clusters in time, low to high; `starts` holds where each
+        // cluster begins in `seq`, and its onset.
+        let mut seq: Vec<u8> = Vec::new();
+        let mut starts: Vec<(usize, u64)> = Vec::new();
+        let mut k = i;
+        while k < j {
+            let start = played[extras[k].played].on_us;
+            starts.push((seq.len(), start));
+            let mut l = k;
+            let mut cluster = Vec::new();
+            while l < j
+                && played[extras[l].played].on_us - start <= (th.chord_spread_ms * 1000.0) as u64
+            {
+                cluster.push(extras[l].pitch);
+                l += 1;
             }
-            let prefix = &seq[..need];
+            cluster.sort();
+            seq.extend(cluster);
+            k = l;
+        }
+        let (first_p, last_p) = (extras[i].played, extras[j - 1].played);
+        let before = (0..first_p).rev().find_map(|p| played_group[p]);
+        let after = (last_p + 1..played.len()).find_map(|p| played_group[p]);
+        let run_start = played[first_p].on_us;
+        let next_on = played.get(last_p + 1).map(|n| n.on_us);
+        let tol = seq.len() / 4;
+
+        // The abandoned attempt, then the replay: split the run between two
+        // clusters (or at either end) and match each side.
+        let mut found: Option<(usize, u64)> = None;
+        if let Some(after) = after {
+            let a0 = before.map_or(0, |g| group_at[g + 1]);
+            let e = group_at[after];
+            let a_target = &pitches[a0..(a0 + seq.len() + tol).min(pitches.len())];
+            prefix_edits(&seq, a_target, &mut rows_a);
+            let rev_seq: Vec<u8> = seq.iter().rev().copied().collect();
+            let rev_target: Vec<u8> = pitches[e.saturating_sub(seq.len() + tol)..e]
+                .iter()
+                .rev()
+                .copied()
+                .collect();
+            prefix_edits(&rev_seq, &rev_target, &mut rows_b);
+            let splits = starts
+                .iter()
+                .copied()
+                .chain(std::iter::once((seq.len(), next_on.unwrap_or(run_start))));
+            // (edits, group the replay starts from, when it starts)
+            let mut best: Option<(usize, usize, u64)> = None;
+            for (s, at) in splits {
+                let (ca, ta) = rows_a[s];
+                let (cb, tb) = rows_b[seq.len() - s];
+                // Where the abandoned attempt would have gone on.
+                let carried_on = group_of(a0 + ta);
+                let to = if s == seq.len() {
+                    after
+                } else {
+                    group_of(e - tb).min(after)
+                };
+                if ca + cb <= tol && to < carried_on && best.is_none_or(|b| ca + cb < b.0) {
+                    best = Some((ca + cb, to, at));
+                }
+            }
+            found = best.map(|b| (b.1, b.2));
+        }
+        if found.is_none() {
             // Repeated material matches in several places (one per pass).
             // Take the match nearest the aligned notes around the run: the
             // next one played after it, else the last one before it.
-            let (first_p, last_p) = (extras[i].played, extras[j - 1].played);
-            let anchor = (last_p + 1..played.len())
-                .find_map(|p| played_group[p])
-                .or_else(|| (0..first_p).rev().find_map(|p| played_group[p]));
+            let prefix = &seq[..need];
+            let anchor = after.or(before);
             let candidates = written
                 .windows(need)
                 .enumerate()
@@ -968,29 +1109,31 @@ fn detect_restarts(
                 }),
                 None => candidates.min(),
             };
-            if let Some(w) = best {
-                for x in extras[i..j].iter_mut() {
-                    x.in_restart = true;
-                }
-                // The jump back happens where the played order goes backwards in
-                // the score: at the start of the run if the run is the repeat, or
-                // right after it if the run was the abandoned first attempt.
-                let run_start = played[extras[i].played].on_us;
+            found = best.map(|w| {
+                // The jump back happens where the played order goes backwards
+                // in the score: at the start of the run if the run is the
+                // repeat, or right after it if the run was the abandoned
+                // first attempt.
                 let g = written[w].1;
                 let first_attempt = times[g].is_some_and(|t| t > run_start as f64 / 1000.0);
-                let at = match (first_attempt, played.get(extras[j - 1].played + 1)) {
-                    (true, Some(next)) => next.on_us,
+                let at = match (first_attempt, next_on) {
+                    (true, Some(next)) => next,
                     _ => run_start,
                 };
-                let run_end = played[last_p].on_us as f64 / 1000.0;
-                out.push((
-                    g,
-                    at as f64 / 1000.0,
-                    j - i,
-                    run_start as f64 / 1000.0,
-                    run_end,
-                ));
+                (g, at)
+            });
+        }
+        if let Some((g, at)) = found {
+            for x in extras[i..j].iter_mut() {
+                x.in_restart = true;
             }
+            out.push((
+                g,
+                at as f64 / 1000.0,
+                j - i,
+                run_start as f64 / 1000.0,
+                played[last_p].on_us as f64 / 1000.0,
+            ));
         }
         i = j;
     }
@@ -1072,7 +1215,7 @@ fn rate(take: &RawTake, m: &Metrics, th: &Thresholds) -> Outcome {
             .filter(|_| ratio >= th.easy_min_tempo_ratio && !even)
         {
             reasons.push(format!(
-                "timing off a steady pulse by {} of a beat on average (Easy allows {})",
+                "timing off a steady pulse by {} of a quarter note on average (Easy allows {})",
                 percent(rms),
                 percent(th.easy_max_timing_rms_quarters)
             ));

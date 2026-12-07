@@ -20,6 +20,14 @@ fn pct(x: f64) -> String {
     }
 }
 
+/// `1.0 quarter note`, `0.6 quarter notes`. The evaluator measures time in
+/// quarters whatever the meter, so a "beat" would be wrong in 6/8 or 2/2.
+fn quarters(x: f64) -> String {
+    let s = format!("{x:.1}");
+    let plural = if s == "1.0" { "" } else { "s" };
+    format!("{s} quarter note{plural}")
+}
+
 fn hand(h: Hand) -> &'static str {
     h.short()
 }
@@ -113,7 +121,7 @@ pub fn render(ctx: &ReportContext, e: &Evaluation) -> String {
                 Finding::Hesitation { position, excess_ms, excess_quarters, .. } => row(
                     position,
                     None,
-                    &format!("hesitation: {:.0} ms ({:.1} beats) longer than written", excess_ms, excess_quarters),
+                    &format!("hesitation: {:.0} ms ({}) longer than written", excess_ms, quarters(*excess_quarters)),
                 ),
                 Finding::Stop { position, gap_ms: Some(g) } => {
                     row(position, None, &format!("stopped for {:.1} s, then went on", g / 1000.0))
@@ -156,7 +164,7 @@ pub fn render(ctx: &ReportContext, e: &Evaluation) -> String {
     ) {
         let _ = writeln!(
             s,
-            "  onsets within {} of a beat of a steady pulse on average (Easy needs {} or less); largest {} at {}",
+            "  onsets within {} of a quarter note of a steady pulse on average (Easy needs {} or less); largest {} at {}",
             pct(rms),
             pct(e.thresholds.easy_max_timing_rms_quarters),
             pct(max.abs()),

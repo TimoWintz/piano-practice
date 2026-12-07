@@ -286,7 +286,7 @@ Computer keyboard (AZERTY):
 - tempo while playing and with pauses, against the target
 - timing unevenness: how far each onset falls from a steady pulse fitted on
   its neighbours, on average and at its worst, against the average Easy
-  allows (6% of a beat). The desktop app draws it under the findings: the
+  allows (6% of a quarter note). The desktop app draws it under the findings: the
   local tempo along the take against the target, and each onset's offset
   from the pulse. Tap a dot, or "Most uneven", to find the note on the score.
 - hand synchrony, chord spread
