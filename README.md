@@ -68,7 +68,9 @@ or left) and *Speed* (60 %, 80 % or 100 % of the target tempo). Each
 variant is practised and tracked on its own, and a dot in a grade's
 colour shows how the last take went; a one-hand variant greys the other
 hand on the score and does not expect it (see *Hand and tempo variants* in
-[docs/DESIGN.md](docs/DESIGN.md)). Under them, where the segment starts and
+[docs/DESIGN.md](docs/DESIGN.md)). In a duet, or a piece with a teacher's
+part, the other part is greyed too: you play the *primo*, or the first
+part. Under them, where the segment starts and
 its first notes, then:
 
 1. **Record** (or Space) counts in one bar, on screen and with clicks sent
@@ -240,8 +242,10 @@ count; if you start early, the notes are still recorded.
   10, and `--click off` counts on screen only.
 - `--click-port` picks the MIDI output; by default it is the output named
   like the input.
-- `--metronome` keeps clicking while you play. That is guidance, so the
-  take is not a cold review.
+- `--metronome` keeps clicking while you play, each bar in its own time
+  signature and following the score's tempo markings inside the segment
+  (the target tempo holds where the segment starts). That is guidance, so
+  the take is not a cold review.
 - If the piano echoes the clicks back, they are left out of the take.
 - The take ends one beat after the segment's last bar at the target tempo,
   timed from the beat after the count-in (with no count-in, from your first

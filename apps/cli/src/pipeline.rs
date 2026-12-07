@@ -7,7 +7,7 @@ use crate::TakeOpts;
 use anyhow::{anyhow, bail, Result};
 use midi_io::RawTake;
 use practice::report::{self, ReportContext};
-use score::{load_file, Score, Segment};
+use score::{load_file, Score, Segment, Q};
 use std::path::Path;
 use store::{NewSegment, Store};
 
@@ -26,14 +26,45 @@ pub fn import(st: &Store, file: &Path) -> Result<()> {
         score.measures.len(),
         score.unfolded.len(),
         score
-            .notes
-            .iter()
-            .filter(|n| n.pitch.is_some() && n.tied_from.is_none())
+            .played_notes()
+            .filter(|n| !score.continues_tie(n.id))
             .count()
     );
     match score.tempo_bpm {
+        Some(t) if score.tempos.len() > 1 => println!(
+            "  tempo {t} bpm (quarter notes), with {} later marking{}; a segment's target is the tempo where it starts",
+            score.tempos.len() - 1,
+            if score.tempos.len() == 2 { "" } else { "s" }
+        ),
         Some(t) => println!("  tempo {t} bpm (quarter notes)"),
         None => println!("  no tempo marking; segments default to {DEFAULT_BPM} bpm"),
+    }
+    if score.parts.iter().any(|p| p.accompaniment) {
+        let name = |i: usize, p: &score::PartInfo| {
+            if p.name.is_empty() {
+                format!("part {}", i + 1)
+            } else {
+                p.name.clone()
+            }
+        };
+        let (played, other): (Vec<_>, Vec<_>) = score
+            .parts
+            .iter()
+            .enumerate()
+            .partition(|(_, p)| !p.accompaniment);
+        println!(
+            "  you play {}; accompaniment, not expected: {}",
+            played
+                .iter()
+                .map(|(i, p)| name(*i, p))
+                .collect::<Vec<_>>()
+                .join(", "),
+            other
+                .iter()
+                .map(|(i, p)| name(*i, p))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
     print_unsupported(&score, &score.unsupported);
     Ok(())
@@ -63,13 +94,16 @@ pub fn bars(st: &Store, arg: &str) -> Result<()> {
         let m = &score.measures[u.measure];
         let count = |h| {
             score
-                .notes
-                .iter()
+                .played_notes()
                 .filter(|n| {
                     n.measure == u.measure
                         && n.hand == h
-                        && n.pitch.is_some()
-                        && n.tied_from.is_none()
+                        && score
+                            .tied_from(score::OccurrenceId {
+                                note: n.id,
+                                pass: u.pass,
+                            })
+                            .is_none()
                 })
                 .count()
         };
@@ -108,7 +142,12 @@ pub fn segment_add(
     if n == 0 {
         bail!("bars {bars} contain no notes to play");
     }
-    let target = valid_tempo(tempo.or(score.tempo_bpm).unwrap_or(DEFAULT_BPM))?;
+    // A tempo marking inside the piece sets the segments that start after it.
+    let target = valid_tempo(
+        tempo
+            .or(score.tempo_at(seg.start, Q::from_integer(0)))
+            .unwrap_or(DEFAULT_BPM),
+    )?;
     let default_name = format!("{} {}", score.title, bars);
     let (row, new) = st.put_segment(
         &NewSegment {
@@ -120,6 +159,8 @@ pub fn segment_add(
             target_bpm: target,
             hands: score::Hands::Both,
             tempo_percent: 100,
+            parser_version: score.parser_version,
+            unfolded_bars: Some(&seg.bars_key(&score)),
         },
         &now(),
     )?;
@@ -240,7 +281,11 @@ pub fn check(
     };
     let raw = RawTake::load(take)?;
     let th = load_thresholds(th)?;
-    let target = valid_tempo(tempo.or(score.tempo_bpm).unwrap_or(DEFAULT_BPM))?;
+    let target = valid_tempo(
+        tempo
+            .or(score.tempo_at(segment.start, Q::from_integer(0)))
+            .unwrap_or(DEFAULT_BPM),
+    )?;
     let e = eval::evaluate(&segment.expected_notes(&score), &raw, target, &th);
     if json {
         println!("{}", serde_json::to_string_pretty(&e)?);

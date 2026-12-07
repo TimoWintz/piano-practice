@@ -12,7 +12,7 @@ pub use score::Hands;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -30,7 +30,10 @@ CREATE TABLE IF NOT EXISTS scores (
 );
 
 -- A versioned segment definition: boundaries in the unfolded score, the
--- hands it asks for and its tempo as a share of the piece's target.
+-- hands it asks for and its tempo as a share of the piece's target. The
+-- boundaries and its evaluations' note IDs mean what the score reader of
+-- `parser_version` made of the score; `unfolded_bars` records the bars they
+-- covered then, as written measure index and pass (`4.1 5.1 4.2`).
 CREATE TABLE IF NOT EXISTS segments (
     id             INTEGER PRIMARY KEY,
     revision       TEXT NOT NULL UNIQUE,
@@ -42,7 +45,9 @@ CREATE TABLE IF NOT EXISTS segments (
     target_bpm     REAL NOT NULL,
     created_at     TEXT NOT NULL,
     hands          TEXT NOT NULL DEFAULT 'both',  -- both, right or left
-    tempo_percent  INTEGER NOT NULL DEFAULT 100   -- share of the base tempo
+    tempo_percent  INTEGER NOT NULL DEFAULT 100,  -- share of the base tempo
+    parser_version INTEGER NOT NULL DEFAULT 1,    -- score::PARSER_VERSION
+    unfolded_bars  TEXT                           -- NULL before version 5
 );
 
 CREATE TABLE IF NOT EXISTS takes (
@@ -165,6 +170,12 @@ pub struct SegmentRow {
     pub hands: Hands,
     /// Tempo as a percentage of the base segment's (100 for the base).
     pub tempo_percent: u32,
+    /// The score reader version the segment is read with
+    /// (`score::PARSER_VERSION` when it was defined; 1 before schema 5).
+    pub parser_version: u32,
+    /// The bars the segment covered when defined (`Segment::bars_key`);
+    /// `None` for segments defined before schema 5.
+    pub unfolded_bars: Option<String>,
 }
 
 impl SegmentRow {
@@ -183,6 +194,11 @@ pub struct NewSegment<'a> {
     pub target_bpm: f64,
     pub hands: Hands,
     pub tempo_percent: u32,
+    /// The score reader version `unfolded_start` and `unfolded_end` were
+    /// worked out with.
+    pub parser_version: u32,
+    /// `Segment::bars_key` of the segment.
+    pub unfolded_bars: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -301,7 +317,7 @@ impl Store {
             None
         };
         if let Some(ref v) = version {
-            if !matches!(v.as_str(), "1" | "2" | "3" | "4") {
+            if !matches!(v.as_str(), "1" | "2" | "3" | "4" | "5") {
                 return Err(anyhow!(
                     "database schema version {v} is not supported (expected {SCHEMA_VERSION})"
                 ));
@@ -328,6 +344,18 @@ impl Store {
             tx.execute_batch(
                 "ALTER TABLE segments ADD COLUMN hands TEXT NOT NULL DEFAULT 'both';
                  ALTER TABLE segments ADD COLUMN tempo_percent INTEGER NOT NULL DEFAULT 100;",
+            )?;
+        }
+        // Version 5 added the score reader version and the bars covered.
+        let has_parser_version: bool = tx.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('segments') WHERE name = 'parser_version'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_parser_version {
+            tx.execute_batch(
+                "ALTER TABLE segments ADD COLUMN parser_version INTEGER NOT NULL DEFAULT 1;
+                 ALTER TABLE segments ADD COLUMN unfolded_bars TEXT;",
             )?;
         }
         match version {
@@ -443,6 +471,9 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Define a segment, or return the row already defining it. A row of an
+    /// earlier score reader version is kept, with its version, as long as it
+    /// covers the same bars: its takes stay where they are.
     pub fn put_segment(&self, s: &NewSegment, now: &str) -> Result<(SegmentRow, bool)> {
         let revision = segment_revision(
             s.score_revision,
@@ -452,12 +483,20 @@ impl Store {
             s.tempo_percent,
         );
         if let Some(existing) = self.segment_by_revision(&revision)? {
+            if let (Some(had), Some(asked)) = (&existing.unfolded_bars, s.unfolded_bars) {
+                if had != asked {
+                    return Err(anyhow!(
+                        "segment {} covers bars {had} of its score, not {asked}: the score reader changed how it unfolds the score",
+                        existing.id
+                    ));
+                }
+            }
             return Ok((existing, false));
         }
         self.conn.execute(
-            "INSERT INTO segments (revision, score_revision, name, spec, unfolded_start, unfolded_end, target_bpm, created_at, hands, tempo_percent)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![revision, s.score_revision, s.name, s.spec, s.unfolded_start as i64, s.unfolded_end as i64, s.target_bpm, now, s.hands.as_str(), s.tempo_percent],
+            "INSERT INTO segments (revision, score_revision, name, spec, unfolded_start, unfolded_end, target_bpm, created_at, hands, tempo_percent, parser_version, unfolded_bars)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![revision, s.score_revision, s.name, s.spec, s.unfolded_start as i64, s.unfolded_end as i64, s.target_bpm, now, s.hands.as_str(), s.tempo_percent, s.parser_version, s.unfolded_bars],
         )?;
         Ok((self.segment(self.conn.last_insert_rowid())?, true))
     }
@@ -477,11 +516,13 @@ impl Store {
                 rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, e.into())
             })?,
             tempo_percent: r.get(10)?,
+            parser_version: r.get(11)?,
+            unfolded_bars: r.get(12)?,
         })
     }
 
     const SEGMENT_COLS: &'static str =
-        "id, revision, score_revision, name, spec, unfolded_start, unfolded_end, target_bpm, created_at, hands, tempo_percent";
+        "id, revision, score_revision, name, spec, unfolded_start, unfolded_end, target_bpm, created_at, hands, tempo_percent, parser_version, unfolded_bars";
 
     fn segment_by_revision(&self, revision: &str) -> Result<Option<SegmentRow>> {
         Ok(self
@@ -1030,6 +1071,8 @@ mod tests {
                         target_bpm: 90.0,
                         hands: Hands::Both,
                         tempo_percent: 100,
+                        parser_version: score::PARSER_VERSION,
+                        unfolded_bars: None,
                     },
                     "now",
                 )
@@ -1046,6 +1089,8 @@ mod tests {
                         target_bpm: 80.0,
                         hands: Hands::Both,
                         tempo_percent: 100,
+                        parser_version: score::PARSER_VERSION,
+                        unfolded_bars: None,
                     },
                     "now",
                 )
@@ -1154,7 +1199,7 @@ mod migration {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(v, "4");
+        assert_eq!(v, SCHEMA_VERSION.to_string());
     }
 
     #[test]
@@ -1184,6 +1229,11 @@ mod migration {
         let s = Store::open(&path).unwrap();
         let old = s.segment(1).unwrap();
         assert_eq!((old.hands, old.tempo_percent), (Hands::Both, 100));
+        // Defined before the score reader was versioned: read as version 1.
+        assert_eq!(
+            (old.parser_version, old.unfolded_bars.as_deref()),
+            (1, None)
+        );
         assert!(old.is_base());
         let new = |hands, tempo_percent| NewSegment {
             score_revision: "abc",
@@ -1194,6 +1244,8 @@ mod migration {
             target_bpm: 54.0,
             hands,
             tempo_percent,
+            parser_version: score::PARSER_VERSION,
+            unfolded_bars: None,
         };
         // The same bars, both hands at full tempo: the old row.
         let (same, made) = s.put_segment(&new(Hands::Both, 100), "now").unwrap();
@@ -1227,6 +1279,8 @@ mod migration {
                     target_bpm: 90.0,
                     hands: Hands::Both,
                     tempo_percent: 100,
+                    parser_version: score::PARSER_VERSION,
+                    unfolded_bars: None,
                 },
                 "now",
             )
@@ -1333,6 +1387,8 @@ mod migration {
                     target_bpm: 90.0,
                     hands: Hands::Both,
                     tempo_percent: 100,
+                    parser_version: score::PARSER_VERSION,
+                    unfolded_bars: None,
                 },
                 "now",
             )
@@ -1416,6 +1472,8 @@ mod migration {
                     target_bpm: 90.0,
                     hands: Hands::Both,
                     tempo_percent: 100,
+                    parser_version: score::PARSER_VERSION,
+                    unfolded_bars: None,
                 },
                 "now",
             )

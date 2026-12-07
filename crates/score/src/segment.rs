@@ -167,69 +167,43 @@ impl Segment {
         )
     }
 
+    /// The segment's bars as written measure and pass, `4.1 5.1 4.2`: what
+    /// its unfolded indices meant when it was defined. The log keeps it, so
+    /// a change to how the score unfolds cannot silently move the segment.
+    pub fn bars_key(&self, score: &Score) -> String {
+        (self.start..=self.end)
+            .map(|u| {
+                let um = score.unfolded[u];
+                format!("{}.{}", um.measure, um.pass)
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     pub fn expected_notes(&self, score: &Score) -> Vec<ExpectedNote> {
-        let seg_start = score.unfolded_start[self.start];
-        let mut out: Vec<ExpectedNote> = Vec::new();
-        // Open ties within the segment: (part, staff, pitch) -> (index in `out`, end onset).
-        // Tracking ties directly over the segment's unfolded range ensures:
-        // - a tie entering `self.start` from outside is played as a single fresh attack
-        //   whose duration covers all continuations inside the segment;
-        // - a tie leaving `self.end` does not inflate duration with bars outside the segment;
-        // - different passes of a repeat never overwrite each other's tie chains.
-        let mut open: std::collections::HashMap<(usize, u32, u8), (usize, Q)> =
-            std::collections::HashMap::new();
-        for u in self.start..=self.end {
-            let um = score.unfolded[u];
-            let m_start = score.unfolded_start[u];
-            let mut m_notes: Vec<&crate::WrittenNote> = score
-                .notes
-                .iter()
-                .filter(|n| {
-                    n.measure == um.measure && n.pitch.is_some() && self.hands.includes(n.hand)
-                })
-                .collect();
-            m_notes.sort_by_key(|n| (n.offset, n.id));
-            for n in m_notes {
-                let pitch = n.pitch.unwrap();
-                let onset = m_start - seg_start + n.offset;
-                let key = (n.part, n.staff, pitch);
-                let mut continued = false;
-                if n.tie_stop {
-                    if let Some(&(idx, end)) = open.get(&key) {
-                        if end == onset {
-                            out[idx].duration += n.duration;
-                            continued = true;
-                            if n.tie_start {
-                                open.insert(key, (idx, onset + n.duration));
-                            } else {
-                                open.remove(&key);
-                            }
-                        }
-                    }
-                }
-                if !continued {
-                    let idx = out.len();
-                    out.push(ExpectedNote {
-                        occurrence: OccurrenceId {
-                            note: n.id,
-                            pass: um.pass,
-                        },
-                        pitch,
-                        hand: n.hand,
-                        onset,
-                        duration: n.duration,
-                        staccato: n.staccato,
-                        measure: um.measure,
-                        position: score.position(u, n.offset),
-                    });
-                    if n.tie_start {
-                        open.insert(key, (idx, onset + n.duration));
-                    } else {
-                        open.remove(&key);
-                    }
-                }
-            }
-        }
+        // Ties are followed over the segment's own unfolded range (see
+        // `ties::attacks`): a tie entering the segment is one fresh attack
+        // covering its continuations inside it, a tie leaving it stops at its
+        // end, and the passes of a repeat keep their own ties. They are
+        // followed over both hands, so a tie crossing to the other hand's
+        // staff is still one key held.
+        let mut out: Vec<ExpectedNote> = crate::ties::attacks(score, self.start, self.end)
+            .into_iter()
+            .filter(|a| !a.note.accompaniment && self.hands.includes(a.note.hand))
+            .map(|a| ExpectedNote {
+                occurrence: OccurrenceId {
+                    note: a.note.id,
+                    pass: a.pass,
+                },
+                pitch: a.note.pitch.unwrap(),
+                hand: a.note.hand,
+                onset: a.onset,
+                duration: a.duration,
+                staccato: a.note.staccato,
+                measure: a.note.measure,
+                position: score.position(a.unfolded, a.note.offset),
+            })
+            .collect();
         out.sort_by(|a, b| {
             a.onset
                 .cmp(&b.onset)

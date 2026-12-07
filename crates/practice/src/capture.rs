@@ -247,11 +247,19 @@ fn count_in(
     }
     let notes = args.click.notes();
     let send = |b: &[u8]| out.lock().unwrap().as_mut().is_some_and(|o| o(b));
+    // The count-in keeps to the first bar; the metronome then follows each
+    // bar's own time signature and the segment's tempo markings.
+    let play_at = t0 + beat * count;
     for i in 0u32.. {
-        if !wait_until(t0 + beat * i, stop, done) {
+        let (at, n) = if i < count {
+            (t0 + beat * i, i % per_bar + 1)
+        } else {
+            let c = cue.click((i - count) as usize);
+            (play_at + c.at, c.n)
+        };
+        if !wait_until(at, stop, done) {
             break;
         }
-        let n = i % per_bar + 1;
         // The take may have ended since the wait: the click is said and
         // sounded only if it has not, so it never follows `End`.
         let sounding = {

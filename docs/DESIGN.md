@@ -173,7 +173,9 @@ The first user sits around level 2 to 3, so v0.1 covers levels 1 to 3. The ceili
 
 ## Technical architecture
 
-Everything is written in Rust, and an existing crate covers every part except the aligner. The score model assigns each written note a stable ID within an immutable score revision. Unfolding repeats gives each visit to that note its own occurrence ID. The aligner and event log refer to occurrences, so a missed note on the second pass can be traced to that pass. The desktop renderer maps the written note ID to its SVG element in Verovio.
+Everything is written in Rust, and an existing crate covers every part except the aligner. The score model assigns each written note a stable ID within an immutable score revision. Unfolding repeats gives each visit to that note its own occurrence ID. The aligner and event log refer to occurrences, so a missed note on the second pass can be traced to that pass. A note's ID is the index of its `<note>` element in the file, counting the grace and cue notes the reader skips, so reading more notation later does not renumber the rest. Ties are followed per occurrence, since a written note can continue a tie on one pass and be struck on another. The desktop renderer maps the written note ID to its SVG element in Verovio.
+
+The player plays one part: the part named *primo* in a duet, or else the first. Other parts, such as a duet's secondo or a teacher's accompaniment, are drawn greyed and never expected. The upper staff of a two-staff part is the right hand. A one-staff part is the left hand where it is in bass clef.
 
 | Part | Crate | Note |
 | --- | --- | --- |
@@ -209,7 +211,7 @@ piano/
 
 ### Event log
 
-Keep the original score revision and the versioned segment definition, including its boundaries in the unfolded score. Each attempt has an entry in the append-only SQLite log with the following fields.
+Keep the original score revision and the versioned segment definition, including its boundaries in the unfolded score. The score is re-read on every load, so how the reader numbers notes and unfolded bars is part of the stored format. Each segment records the score reader version it was defined under and is always read with it. It also records the bars it covers, so a change to how repeats unfold stops with an error on load and never moves a segment silently. Each attempt has an entry in the append-only SQLite log with the following fields.
 
 - The score and segment revisions, practice day, mode, guidance and target tempo.
 - Raw MIDI messages in capture order, with timestamps relative to the start of the take, the end time and any reported capture failure.

@@ -28,8 +28,11 @@ pub struct NoteEntry {
     pub beat: f64,
     pub pitch: u8,
     pub hand: Hand,
-    /// Continues a tie: drawn, but not a new attack.
+    /// Continues a tie on every visit: drawn, but never a new attack.
     pub tied: bool,
+    /// In a part the player does not play (a duet's other player, a
+    /// teacher's accompaniment): drawn, never expected.
+    pub accompaniment: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -115,7 +118,8 @@ pub fn note_table(score: &Score) -> Vec<NoteEntry> {
                 beat: q_to_f64(n.offset / m.time.beat_len()) + 1.0,
                 pitch,
                 hand: n.hand,
-                tied: n.tied_from.is_some(),
+                tied: score.continues_tie(n.id),
+                accompaniment: n.accompaniment,
             })
         })
         .collect()

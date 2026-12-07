@@ -64,6 +64,8 @@ pub fn define_variants(st: &Store, score: &Score, base: &SegmentRow) -> Result<V
                     target_bpm: scaled_bpm(base.target_bpm, pct),
                     hands,
                     tempo_percent: pct,
+                    parser_version: base.parser_version,
+                    unfolded_bars: base.unfolded_bars.as_deref(),
                 },
                 &now(),
             )?;
@@ -115,7 +117,8 @@ mod tests {
         let (score, xml) = repertoire::score_of(p).unwrap();
         st.put_score(&score.revision, &score.title, None, xml, "now")
             .unwrap();
-        // A log from before variants: the base segment alone.
+        // A log from before variants, and before segments kept their score
+        // reader version: the base segment alone.
         let seg = Segment::resolve(&score, "5-8").unwrap();
         let (base, _) = st
             .put_segment(
@@ -128,6 +131,8 @@ mod tests {
                     target_bpm: 100.0,
                     hands: Hands::Both,
                     tempo_percent: 100,
+                    parser_version: 1,
+                    unfolded_bars: None,
                 },
                 "now",
             )
@@ -143,5 +148,9 @@ mod tests {
         assert_eq!(rh60.target_bpm, 60.0);
         assert_eq!(rh60.name, "Reaper's Song, bars 5-8, right hand at 60%");
         assert!(rows.iter().all(|r| r.unfolded_start == base.unfolded_start));
+        // The variants read the score as their base does.
+        assert!(rows
+            .iter()
+            .all(|r| r.parser_version == 1 && r.unfolded_bars.is_none()));
     }
 }

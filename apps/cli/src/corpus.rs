@@ -121,6 +121,8 @@ fn round_trip(l: &Loaded, c: &Case, e: &Evaluation) -> Result<Vec<&'static str>>
                 target_bpm: c.target_bpm,
                 hands: l.segment.hands,
                 tempo_percent: 100,
+                parser_version: l.score.parser_version,
+                unfolded_bars: Some(&l.segment.bars_key(&l.score)),
             },
             "corpus",
         )?;

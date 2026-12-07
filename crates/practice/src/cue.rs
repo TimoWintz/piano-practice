@@ -25,9 +25,21 @@ pub struct CueBar {
     pub bar: String,
     /// 1-based visit of the bar.
     pub pass: u32,
+    /// The bar's own time signature.
+    pub beats: u32,
+    pub beat_type: u32,
     /// After the segment's first beat, at the target tempo.
     #[serde(with = "secs")]
     pub start: Duration,
+}
+
+/// A metronome click during the segment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Click {
+    /// After the segment's first beat, at the target tempo.
+    pub at: Duration,
+    /// 1-based beat in its bar: 1 is accented.
+    pub n: u32,
 }
 
 /// A moment of the segment where notes start, and the pitches struck then.
@@ -36,6 +48,45 @@ pub struct CueOnset {
     /// After the segment's first beat, at the target tempo.
     pub at: Duration,
     pub pitches: Vec<u8>,
+}
+
+/// Times in a segment at its target tempo, which holds at the segment's
+/// first beat; a tempo marking inside the segment changes it in proportion
+/// (a marking of 120 after one of 80 plays 1.5 times as fast).
+struct TimeMap {
+    /// From each point, in quarters after the first beat: seconds per quarter.
+    pieces: Vec<(f64, f64)>,
+}
+
+impl TimeMap {
+    fn new(score: &score::Score, start: usize, end: usize, target_bpm: f64) -> TimeMap {
+        let spq = |bpm: f64| 60.0 / bpm;
+        let mut pieces = vec![(0.0, spq(target_bpm))];
+        if let Some(base) = score.tempo_at(start, Q::from_integer(0)) {
+            for (q, bpm) in score.tempo_changes(start, end) {
+                pieces.push((score::q_to_f64(q), spq(target_bpm * bpm / base)));
+            }
+        }
+        TimeMap { pieces }
+    }
+
+    fn at(&self, q: Q) -> Duration {
+        let q = score::q_to_f64(q).max(0.0);
+        let mut t = 0.0;
+        for (i, &(from, spq)) in self.pieces.iter().enumerate() {
+            if q <= from {
+                break;
+            }
+            let to = self.pieces.get(i + 1).map_or(f64::INFINITY, |p| p.0);
+            t += (q.min(to) - from) * spq;
+        }
+        Duration::from_secs_f64(t)
+    }
+
+    /// Seconds per quarter at the end of the segment.
+    fn last_spq(&self) -> f64 {
+        self.pieces.last().map_or(0.5, |p| p.1)
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -67,6 +118,16 @@ pub struct Cue {
     /// The segment's onsets in order, for following the player.
     #[serde(skip)]
     pub onsets: Vec<CueOnset>,
+    /// The metronome's clicks from the segment's first beat to the end of
+    /// its last bar, each bar in its own time signature.
+    #[serde(skip)]
+    pub clicks: Vec<Click>,
+    /// Beat length and beats per bar of the last bar, for clicks after it.
+    #[serde(skip)]
+    after: (Duration, u32),
+    /// Changes of time signature or tempo inside the segment, for people.
+    #[serde(skip)]
+    changes: Vec<String>,
 }
 
 mod secs {
@@ -105,7 +166,25 @@ impl Cue {
                 f.hands.join(" · ")
             ));
         }
+        if !self.changes.is_empty() {
+            lines.push(format!("Changes: {}", self.changes.join("; ")));
+        }
         lines
+    }
+
+    /// The `i`-th metronome click from the segment's first beat (0-based):
+    /// when it comes and its beat in the bar. Past the last bar, the clicks
+    /// go on in its time signature.
+    pub fn click(&self, i: usize) -> Click {
+        if let Some(c) = self.clicks.get(i) {
+            return *c;
+        }
+        let k = (i - self.clicks.len()) as u32;
+        let (beat, per_bar) = self.after;
+        Click {
+            at: self.length + beat * k,
+            n: k % per_bar.max(1) + 1,
+        }
     }
 }
 
@@ -114,20 +193,66 @@ pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
     let first = &score.measures[score.unfolded[l.segment.start].measure];
     let time = first.time;
     let beat_q = time.beat_len();
-    let at = |q: Q| Duration::from_secs_f64(score::q_to_f64(q).max(0.0) * 60.0 / target_bpm);
+    let map = TimeMap::new(score, l.segment.start, l.segment.end, target_bpm);
+    let at = |q: Q| map.at(q);
     let beat = at(beat_q);
     let seg_start = score.unfolded_start[l.segment.start];
+    let mut clicks = Vec::new();
+    let mut changes = Vec::new();
+    let mut meter = time;
     let bars = (l.segment.start..=l.segment.end)
         .map(|u| {
             let um = score.unfolded[u];
+            let m = &score.measures[um.measure];
+            let bar_q = score.unfolded_start[u] - seg_start;
+            if m.time != meter {
+                meter = m.time;
+                changes.push(format!(
+                    "{}/{} from bar {}{}",
+                    m.time.beats,
+                    m.time.beat_type,
+                    m.number,
+                    if score.visits(um.measure) > 1 {
+                        format!(" (pass {})", um.pass)
+                    } else {
+                        String::new()
+                    }
+                ));
+            }
+            // A short opening bar holds the last beats of its time signature.
+            let first_n = if m.implicit && m.duration < m.time.measure_len() {
+                let missing = (m.time.measure_len() - m.duration) / m.time.beat_len();
+                score::q_to_f64(missing).round() as u32
+            } else {
+                0
+            };
+            let mut k = 0;
+            while m.time.beat_len() * Q::from_integer(k as i64) < m.duration {
+                clicks.push(Click {
+                    at: at(bar_q + m.time.beat_len() * Q::from_integer(k as i64)),
+                    n: first_n + k + 1,
+                });
+                k += 1;
+            }
             CueBar {
                 measure: um.measure,
                 bar: score.measure_label(um.measure).to_string(),
                 pass: um.pass,
-                start: at(score.unfolded_start[u] - seg_start),
+                beats: m.time.beats,
+                beat_type: m.time.beat_type,
+                start: at(bar_q),
             }
         })
         .collect();
+    for (q, bpm) in score.tempo_changes(l.segment.start, l.segment.end) {
+        // Where the marking falls, by unfolded measure.
+        let u = (l.segment.start..=l.segment.end)
+            .rev()
+            .find(|&u| score.unfolded_start[u] - seg_start <= q)
+            .unwrap_or(l.segment.start);
+        let pos = score.position(u, q - (score.unfolded_start[u] - seg_start));
+        changes.push(format!("tempo marking {bpm} at {pos}"));
+    }
     let last = l.segment.end;
     let length = at(score.unfolded_start[last]
         + score.measures[score.unfolded[last].measure].duration
@@ -193,6 +318,12 @@ pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
         length,
         first_onset: expected.first().map_or(Duration::ZERO, |n| at(n.onset)),
         onsets: onsets(&expected, at),
+        clicks,
+        after: (
+            Duration::from_secs_f64(map.last_spq() * score::q_to_f64(meter.beat_len())),
+            meter.beats.max(1),
+        ),
+        changes,
     }
 }
 
@@ -290,5 +421,73 @@ mod tests {
             c.tempo_line(),
             "3/4 at 90 quarter notes per minute; count-in: 5 beats"
         );
+    }
+
+    #[test]
+    fn clicks_follow_each_bars_time_signature() {
+        // 4/4, then 3/4 from bar 2, at 60 quarters a minute.
+        let xml = r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure>
+<measure number="2"><attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes>
+<note><pitch><step>D</step><octave>4</octave></pitch><duration>3</duration></note></measure>
+</part></score-partwise>"#;
+        let c = cue(&loaded(xml, "1-2"), 60.0, 1);
+        assert_eq!(c.count_in_clicks, 4);
+        let n: Vec<u32> = c.clicks.iter().map(|k| k.n).collect();
+        assert_eq!(n, [1, 2, 3, 4, 1, 2, 3]);
+        assert_eq!(c.clicks[6].at, Duration::from_secs(6));
+        let meters: Vec<_> = c.bars.iter().map(|b| (b.beats, b.beat_type)).collect();
+        assert_eq!(meters, [(4, 4), (3, 4)]);
+        assert_eq!(c.length, Duration::from_secs(7));
+        // After the last bar the clicks go on in 3/4.
+        assert_eq!(
+            c.click(7),
+            Click {
+                at: Duration::from_secs(7),
+                n: 1
+            }
+        );
+        assert_eq!(c.click(9).n, 3);
+        assert_eq!(c.click(10).n, 1);
+        assert!(c.lines().iter().any(|l| l == "Changes: 3/4 from bar 2"));
+    }
+
+    #[test]
+    fn a_tempo_marking_inside_the_segment_changes_its_timing() {
+        // Marked 60, then 120 from bar 2; played at a target of 90.
+        let tempo = |bpm: u32| {
+            format!(
+                r#"<direction><direction-type><words>T</words></direction-type><sound tempo="{bpm}"/></direction>"#
+            )
+        };
+        let xml = format!(
+            r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>{}
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration></note></measure>
+<measure number="2">{}<note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration></note></measure>
+<measure number="3"><note><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration></note></measure>
+</part></score-partwise>"#,
+            tempo(60),
+            tempo(120)
+        );
+        let close = |a: Duration, secs: f64| (a.as_secs_f64() - secs).abs() < 1e-9;
+        let l = loaded(&xml, "1-3");
+        let c = cue(&l, 90.0, 1);
+        // Bar 1 at 90 (two thirds of a second a beat), then twice as fast.
+        let beat = 60.0 / 90.0;
+        assert!(close(c.beat, beat));
+        assert!(close(c.bars[1].start, 2.0 * beat));
+        assert!(close(c.bars[2].start, 3.0 * beat), "{:?}", c.bars);
+        assert!(close(c.length, 4.0 * beat));
+        assert!(close(c.onsets[2].at, 3.0 * beat));
+        assert!(close(c.clicks[3].at, 2.5 * beat));
+        assert!(c
+            .lines()
+            .iter()
+            .any(|l| l == "Changes: tempo marking 120 at bar 2 beat 1"));
+        // A segment that starts after the change takes its target as is.
+        let c = cue(&loaded(&xml, "2-3"), 90.0, 1);
+        assert!(close(c.bars[1].start, beat * 2.0));
     }
 }

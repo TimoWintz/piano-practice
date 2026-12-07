@@ -4,7 +4,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use eval::{Evaluation, Finding, Metrics, Outcome, Passage, Thresholds};
 use midi_io::RawTake;
-use score::{load_file, parse_musicxml, Score, Segment};
+use score::{load_file, parse_musicxml_as, Score, Segment, PARSER_VERSION};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -70,8 +70,13 @@ pub fn resolve_score(st: &Store, arg: &str) -> Result<Score> {
 
 /// Re-read a score from the copy kept in the log.
 pub fn stored_score(st: &Store, revision: &str) -> Result<Score> {
+    stored_score_as(st, revision, PARSER_VERSION)
+}
+
+/// Re-read a score from the log as score reader `parser_version` read it.
+pub fn stored_score_as(st: &Store, revision: &str, parser_version: u32) -> Result<Score> {
     let xml = st.score_xml(revision)?;
-    let score = parse_musicxml(&xml)?;
+    let score = parse_musicxml_as(&xml, parser_version)?;
     if score.revision != revision {
         bail!("stored score {revision} does not hash to its revision");
     }
@@ -149,10 +154,13 @@ impl Loaded {
     }
 }
 
+/// A stored segment with its score, read as when the segment was defined:
+/// with the same score reader version, so its bars and its takes' note IDs
+/// mean what they meant then.
 pub fn load_segment(st: &Store, id: i64) -> Result<Loaded> {
     let row = st.segment(id)?;
-    let score = stored_score(st, &row.score_revision)?;
-    if row.unfolded_end >= score.unfolded.len() {
+    let score = stored_score_as(st, &row.score_revision, row.parser_version)?;
+    if row.unfolded_start > row.unfolded_end || row.unfolded_end >= score.unfolded.len() {
         bail!("segment {id} lies outside its score");
     }
     let segment = Segment {
@@ -161,6 +169,15 @@ pub fn load_segment(st: &Store, id: i64) -> Result<Loaded> {
         end: row.unfolded_end,
         hands: row.hands,
     };
+    if let Some(bars) = &row.unfolded_bars {
+        let now = segment.bars_key(&score);
+        if &now != bars {
+            bail!(
+                "segment {id} was defined on bars {bars} (written measure.pass) of its score, \
+                 but the score reader now unfolds that range as {now}"
+            );
+        }
+    }
     Ok(Loaded {
         score,
         segment,
@@ -362,4 +379,124 @@ pub fn reproduce(st: &Store, take_id: i64) -> Result<Reproduced> {
         record,
         diff,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use store::NewSegment;
+
+    const GRACE: &str = r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>
+<note><grace/><pitch><step>D</step><octave>4</octave></pitch></note>
+<note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration></note></measure>
+<measure number="2"><note><pitch><step>F</step><octave>4</octave></pitch><duration>2</duration></note></measure>
+</part></score-partwise>"#;
+
+    fn define(st: &Store, score: &Score, version: u32, bars: Option<&str>, bpm: f64) -> i64 {
+        let seg = Segment::resolve(score, "1-2").unwrap();
+        let (row, _) = st
+            .put_segment(
+                &NewSegment {
+                    score_revision: &score.revision,
+                    name: "x",
+                    spec: "1-2",
+                    unfolded_start: seg.start,
+                    unfolded_end: seg.end,
+                    target_bpm: bpm,
+                    hands: score::Hands::Both,
+                    tempo_percent: 100,
+                    parser_version: version,
+                    unfolded_bars: bars,
+                },
+                "now",
+            )
+            .unwrap();
+        row.id
+    }
+
+    #[test]
+    fn a_segment_is_read_with_the_parser_version_it_was_defined_under() {
+        let st = Store::open_in_memory().unwrap();
+        let score = score::parse_musicxml(GRACE).unwrap();
+        st.put_score(&score.revision, &score.title, None, GRACE, "now")
+            .unwrap();
+        // A segment from before parser versions: its takes name E4 as n1.
+        let old = define(&st, &score, 1, None, 90.0);
+        let l = load_segment(&st, old).unwrap();
+        assert_eq!(l.score.parser_version, 1);
+        let ids: Vec<u32> = l
+            .segment
+            .expected_notes(&l.score)
+            .iter()
+            .map(|n| n.occurrence.note.0)
+            .collect();
+        assert_eq!(ids, [0, 1, 2]);
+        // Defining the same bars again keeps the old row and its numbering.
+        let key = l.segment.bars_key(&score);
+        assert_eq!(define(&st, &score, 2, Some(&key), 90.0), old);
+        assert_eq!(load_segment(&st, old).unwrap().score.parser_version, 1);
+        // The same bars at another tempo share are a new row, numbered as now.
+        let (slow, _) = st
+            .put_segment(
+                &NewSegment {
+                    score_revision: &score.revision,
+                    name: "x",
+                    spec: "1-2",
+                    unfolded_start: 0,
+                    unfolded_end: 1,
+                    target_bpm: 60.0,
+                    hands: score::Hands::Both,
+                    tempo_percent: 60,
+                    parser_version: score::PARSER_VERSION,
+                    unfolded_bars: Some(&key),
+                },
+                "now",
+            )
+            .unwrap();
+        let l = load_segment(&st, slow.id).unwrap();
+        let ids: Vec<u32> = l
+            .segment
+            .expected_notes(&l.score)
+            .iter()
+            .map(|n| n.occurrence.note.0)
+            .collect();
+        assert_eq!(ids, [0, 2, 3]);
+    }
+
+    #[test]
+    fn a_segment_whose_bars_moved_is_refused() {
+        let st = Store::open_in_memory().unwrap();
+        let score = score::parse_musicxml(GRACE).unwrap();
+        st.put_score(&score.revision, &score.title, None, GRACE, "now")
+            .unwrap();
+        // As if the reader had unfolded the score differently when the
+        // segment was defined.
+        let id = define(&st, &score, score::PARSER_VERSION, Some("1.1 0.1"), 90.0);
+        let err = load_segment(&st, id).err().unwrap().to_string();
+        assert!(err.contains("now unfolds that range as 0.1 1.1"), "{err}");
+        // And the log will not reuse it for other bars.
+        let seg = Segment::resolve(&score, "1-2").unwrap();
+        let err = st
+            .put_segment(
+                &NewSegment {
+                    score_revision: &score.revision,
+                    name: "x",
+                    spec: "1-2",
+                    unfolded_start: seg.start,
+                    unfolded_end: seg.end,
+                    target_bpm: 90.0,
+                    hands: score::Hands::Both,
+                    tempo_percent: 100,
+                    parser_version: score::PARSER_VERSION,
+                    unfolded_bars: Some(&seg.bars_key(&score)),
+                },
+                "now",
+            )
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("covers bars 1.1 0.1"), "{err}");
+    }
 }

@@ -765,7 +765,8 @@ input[type="checkbox"]:checked::after {
   color: #5b6675;
 }
 
-/* The hand a one-hand segment leaves out. A colour, not opacity, so a
+/* Notes the player does not play: the hand a one-hand segment leaves
+   out, and accompaniment parts. A colour, not opacity, so a
    dimmed chord does not dim its dimmed notes twice. */
 #score g.other-hand {
   fill: #b4bcc8;

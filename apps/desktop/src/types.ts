@@ -15,7 +15,11 @@ export interface NoteEntry {
   beat: number;
   pitch: number;
   hand: Hand;
+  /** Continues a tie on every visit: drawn, never struck. */
   tied: boolean;
+  /** In a part the player does not play, such as a duet's secondo
+   * (absent in older fixtures). */
+  accompaniment?: boolean;
 }
 
 export interface BarInfo {
@@ -62,6 +66,9 @@ export interface CueBar {
   measure: number;
   bar: string;
   pass: number;
+  /** The bar's own time signature (absent in older fixtures). */
+  beats?: number;
+  beat_type?: number;
   /** Seconds after the segment's first beat, at the target tempo. */
   start: number;
 }
