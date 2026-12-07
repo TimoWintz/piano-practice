@@ -196,23 +196,14 @@ pub struct Library {
     pieces: Vec<LibraryPiece>,
 }
 
-fn latest_grade(st: &Store, take_id: i64) -> anyhow::Result<Option<String>> {
-    Ok(st
-        .evaluations(take_id)?
-        .last()
-        .map(|e| e.record.rating.clone().unwrap_or_else(|| "ungraded".into())))
-}
-
-fn summaries(st: &Store, rows: Vec<store::SegmentRow>) -> anyhow::Result<Vec<SegmentSummary>> {
+fn summaries(
+    stats: &std::collections::HashMap<i64, store::SegmentTakeStats>,
+    rows: Vec<store::SegmentRow>,
+) -> Vec<SegmentSummary> {
     rows.into_iter()
         .map(|r| {
-            let takes = st.takes(Some(r.id))?;
-            let latest = takes.iter().max_by_key(|t| t.id);
-            let last = match latest {
-                Some(t) => latest_grade(st, t.id)?,
-                None => None,
-            };
-            Ok(SegmentSummary {
+            let st = stats.get(&r.id);
+            SegmentSummary {
                 id: r.id,
                 name: r.name,
                 spec: r.spec,
@@ -221,10 +212,10 @@ fn summaries(st: &Store, rows: Vec<store::SegmentRow>) -> anyhow::Result<Vec<Seg
                 tempo_percent: r.tempo_percent,
                 unfolded_start: r.unfolded_start,
                 unfolded_end: r.unfolded_end,
-                takes: takes.len(),
-                last_take: latest.map(|t| t.id),
-                last,
-            })
+                takes: st.map_or(0, |s| s.takes),
+                last_take: st.and_then(|s| s.last_take),
+                last: st.and_then(|s| s.last_grade.clone()),
+            }
         })
         .collect()
 }
@@ -233,6 +224,8 @@ fn summaries(st: &Store, rows: Vec<store::SegmentRow>) -> anyhow::Result<Vec<Seg
 pub fn library(state: State<AppState>) -> Res<Library> {
     let st = state.log.lock().map_err(err)?;
     let all = st.segments().map_err(anyhow_err)?;
+    let stats = st.segment_take_stats().map_err(anyhow_err)?;
+    let score_titles = st.score_titles().map_err(anyhow_err)?;
     let mut pieces = Vec::new();
     for (
         Entry {
@@ -243,7 +236,10 @@ pub fn library(state: State<AppState>) -> Res<Library> {
     {
         // A piece added before its score was rebuilt stays under the
         // revision it was added with.
-        let added = repertoire::added_revision(&st, p).map_err(anyhow_err)?;
+        let added = repertoire::revisions_of(p)
+            .map_err(anyhow_err)?
+            .into_iter()
+            .find(|rev| score_titles.contains_key(rev));
         let rev = added.as_ref().unwrap_or(current);
         let rows: Vec<_> = all
             .iter()
@@ -262,7 +258,7 @@ pub fn library(state: State<AppState>) -> Res<Library> {
             time: Some(facts.time.clone()),
             tempo: Some(p.tempo),
             added: added.is_some(),
-            segments: summaries(&st, rows).map_err(anyhow_err)?,
+            segments: summaries(&stats, rows),
         });
     }
     // Scores imported with the CLI, in the order their segments were made.
@@ -277,12 +273,7 @@ pub fn library(state: State<AppState>) -> Res<Library> {
         }
     }
     for rev in others {
-        let title = st
-            .find_scores(&rev)
-            .map_err(anyhow_err)?
-            .first()
-            .map(|(_, t)| t.clone())
-            .unwrap_or_default();
+        let title = score_titles.get(&rev).cloned().unwrap_or_default();
         let rows: Vec<_> = all
             .iter()
             .filter(|s| s.score_revision == rev)
@@ -300,7 +291,7 @@ pub fn library(state: State<AppState>) -> Res<Library> {
             time: None,
             tempo: None,
             added: true,
-            segments: summaries(&st, rows).map_err(anyhow_err)?,
+            segments: summaries(&stats, rows),
         });
     }
     Ok(Library {
@@ -586,7 +577,7 @@ pub struct TakeResult {
 #[tauri::command]
 pub fn take_result(state: State<AppState>, take_id: i64) -> Res<TakeResult> {
     let st = state.log.lock().map_err(err)?;
-    let (row, _) = st.take(take_id).map_err(anyhow_err)?;
+    let row = st.take_row(take_id).map_err(anyhow_err)?;
     let evals = st.evaluations(take_id).map_err(anyhow_err)?;
     let latest = evals
         .last()
@@ -624,11 +615,20 @@ pub fn take_result(state: State<AppState>, take_id: i64) -> Res<TakeResult> {
         None => None,
     };
     let review = match st.review(take_id).map_err(anyhow_err)? {
-        Some(row) => Some(review_of(
-            row,
-            latest.record.rating.as_deref(),
-            &e.findings,
-        )?),
+        Some(row) => {
+            let same_eval = row.evaluation_id == latest.id;
+            let shown = if same_eval {
+                latest.record.rating.as_deref()
+            } else {
+                evals
+                    .iter()
+                    .find(|ev| ev.id == row.evaluation_id)
+                    .and_then(|ev| ev.record.rating.as_deref())
+                    .or(latest.record.rating.as_deref())
+            };
+            let beat_tol = if same_eval { 0.0 } else { 0.5 };
+            Some(review_of(row, shown, &e.findings, beat_tol)?)
+        }
         None => None,
     };
     Ok(TakeResult {
@@ -657,22 +657,35 @@ pub struct Review {
 }
 
 /// The findings `disputed` points at, by matching each to one finding.
-fn disputed_indices(disputed: &[Annotated], findings: &[eval::Finding]) -> Vec<usize> {
+fn disputed_indices(
+    disputed: &[Annotated],
+    findings: &[eval::Finding],
+    beat_tolerance: f64,
+) -> Vec<usize> {
     let mut used = vec![false; findings.len()];
     for a in disputed {
-        if let Some(i) = (0..findings.len()).find(|&i| !used[i] && a.matches(&findings[i], 0.0)) {
+        if let Some(i) =
+            (0..findings.len()).find(|&i| !used[i] && a.matches(&findings[i], beat_tolerance))
+        {
             used[i] = true;
         }
     }
     (0..findings.len()).filter(|&i| used[i]).collect()
 }
 
-fn review_of(row: ReviewRow, shown: Option<&str>, findings: &[eval::Finding]) -> Res<Review> {
-    let disputed: Vec<Annotated> = serde_json::from_str(&row.disputed).map_err(err)?;
+fn review_of(
+    row: ReviewRow,
+    shown: Option<&str>,
+    findings: &[eval::Finding],
+    beat_tolerance: f64,
+) -> Res<Review> {
+    let raw_disputed: Vec<Annotated> = serde_json::from_str(&row.disputed).map_err(err)?;
     let missed: Vec<Annotated> = serde_json::from_str(&row.missed).map_err(err)?;
-    let disputed = disputed_indices(&disputed, findings);
+    let disputed = disputed_indices(&raw_disputed, findings, beat_tolerance);
     Ok(Review {
-        corrected: shown != Some(row.rating.as_str()) || !disputed.is_empty() || !missed.is_empty(),
+        corrected: shown != Some(row.rating.as_str())
+            || !raw_disputed.is_empty()
+            || !missed.is_empty(),
         rating: row.rating,
         disputed,
         missed,
@@ -720,7 +733,12 @@ pub fn review_take(
         held_out: false,
     };
     let held_out = st.insert_review(&row).map_err(anyhow_err)?;
-    review_of(ReviewRow { held_out, ..row }, Some(&shown), &e.findings)
+    review_of(
+        ReviewRow { held_out, ..row },
+        Some(&shown),
+        &e.findings,
+        0.0,
+    )
 }
 
 #[derive(Serialize)]

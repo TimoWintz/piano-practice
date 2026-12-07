@@ -531,18 +531,22 @@ function currentGroup(): SegmentGroup | undefined {
   return p && groupSegments(p.segments).find((g) => g.variants.some((v) => v.id === id));
 }
 
+/** Counts segment/preview/report/profile navigations so an older async load
+ * cannot overwrite a newer selection. */
+let navGen = 0;
+
 /** Show a repertoire piece that is not added yet: its score, and the
  * segments adding it would define. */
 async function previewPiece(id: string) {
   const p = state.phase.kind;
   if (p === "starting" || p === "recording" || p === "saving") return;
-  const before = state.phase;
+  const gen = ++navGen;
   try {
     state.error = null;
     renderError();
     const piece = await state.api.previewPiece(id);
     // Something else was opened while the preview loaded: it stays.
-    if (state.phase !== before) return;
+    if (gen !== navGen) return;
     state.view = null;
     state.takes = [];
     setPhase({ kind: "preview", piece, segment: null });
@@ -550,7 +554,7 @@ async function previewPiece(id: string) {
     setScreen("practice");
     await score.show({ ...piece, bars: [], hands: "both" });
   } catch (e) {
-    fail(e);
+    if (gen === navGen) fail(e);
   }
 }
 
@@ -598,13 +602,16 @@ async function refreshTakes() {
   state.takes = state.view ? await state.api.takes(state.view.segment_id) : [];
 }
 
-async function selectSegment(id: number) {
+async function selectSegment(id: number): Promise<boolean> {
   const p = state.phase.kind;
-  if (p === "starting" || p === "recording" || p === "saving") return;
+  if (p === "starting" || p === "recording" || p === "saving") return false;
+  const gen = ++navGen;
   try {
     state.error = null;
     renderError();
-    state.view = await state.api.segment(id);
+    const view = await state.api.segment(id);
+    if (gen !== navGen) return false;
+    state.view = view;
     state.tempo = null;
     if (state.piano) {
       // Put the letters where this segment's notes are.
@@ -614,12 +621,15 @@ async function selectSegment(id: number) {
     const piece = currentPiece();
     if (piece) storageSet(lastSegmentsKey(), { ...lastSegments(), [pieceKey(piece)]: id });
     await refreshTakes();
+    if (gen !== navGen) return false;
     // The phase first: the top bar reads it (a preview's is drawn differently).
     setPhase({ kind: "ready" });
     setScreen("practice");
     await score.show(state.view);
+    return gen === navGen;
   } catch (e) {
-    fail(e);
+    if (gen === navGen) fail(e);
+    return false;
   }
 }
 
@@ -996,6 +1006,7 @@ function segmented(label: string, options: [string, string][], value: string, on
 let settingsOpener: HTMLElement | null = null;
 
 function openSettings() {
+  releaseKeys();
   settingsOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   state.settingsShown = true;
   renderSettings();
@@ -1118,6 +1129,7 @@ function syncProfileName() {
 }
 
 function openProfiles() {
+  releaseKeys();
   profilesOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   state.profilesShown = true;
   state.profileEdit = null;
@@ -1197,6 +1209,7 @@ async function changeProfile(act: () => Promise<Profiles>) {
     state.profileBusy = false;
   }
   if (!(await profileRequest(act))) return;
+  navGen++;
   state.view = null;
   state.takes = [];
   state.tempo = null;
@@ -1464,11 +1477,23 @@ function onCaptureEvent(e: CaptureEvent) {
     p = { kind: "recording", count: null, playing: false, bar: null, notes: 0, since: Date.now(), notices: [] };
     setPhase(p);
   }
+  if (p.kind === "saving") {
+    if (e.event === "echoes_removed") {
+      p.notices.push(`${e.count} clicks echoed back by the piano were left out.`);
+      renderPanel();
+    } else if (e.event === "capture_failed") {
+      p.notices.push(`Capture failed: ${e.reason}`);
+      renderPanel();
+    }
+    return;
+  }
   if (p.kind !== "recording") return;
   if (state.keyTake && windowSound() && state.settings.click !== "off") {
     if (e.event === "count" || e.event === "tick") synth.click(e.n === 1);
-    // The beat after the count-in: a bar's first beat if the count filled whole bars.
-    else if (e.event === "play") synth.click((p.count?.of ?? 0) % state.view!.cue.beats_per_bar === 0);
+    // Without the metronome the count-in ends unheard, matching MIDI capture.
+    else if (e.event === "play" && state.settings.metronome) {
+      synth.click((p.count?.of ?? 0) % state.view!.cue.beats_per_bar === 0);
+    }
   }
   switch (e.event) {
     case "count":
@@ -1483,6 +1508,9 @@ function onCaptureEvent(e: CaptureEvent) {
       p.bar = e.index;
       score.setNow(e.measure);
       break;
+    case "end":
+      setPhase({ kind: "saving", notices: p.notices });
+      return;
     case "note":
       p.notes = e.count;
       break;
@@ -1512,20 +1540,25 @@ async function openTake(id: number) {
 }
 
 async function showReport(takeId: number, saved: Saved | null) {
+  let gen = ++navGen;
   try {
     // A report shown straight after the take counts as agreeing with the
     // evaluator until the player says otherwise.
     if (saved?.graded) await state.api.reviewTake(takeId, null, [], []);
     const result = await state.api.takeResult(takeId);
+    if (gen !== navGen) return;
     if (state.view && result.take.segment_id !== state.view.segment_id) {
-      await selectSegment(result.take.segment_id);
+      if (!(await selectSegment(result.take.segment_id))) return;
+      gen = navGen;
     }
     const { marks, markers } = resultsOnScore(state.view!, result.evaluation);
     score.setResults(marks, markers);
     setPhase({ kind: "report", result, saved, review: reviewState(result) });
     await refreshTakes();
+    if (gen !== navGen) return;
     await refreshLibrary();
   } catch (e) {
+    if (gen !== navGen) return;
     // An ungraded take goes from "Grading…" straight here: without a
     // report, back to the segment rather than stuck in the take's view.
     if (state.phase.kind === "saving") setPhase({ kind: "ready" });
@@ -1796,12 +1829,14 @@ function missedReview(p: Extract<Phase, { kind: "report" }>, rv: ReviewState): N
     const hint = SLIP_KINDS.find((k) => k.kind === rv.slipKind)?.hint;
     if (hint) out.push(h("p", { class: "muted small kind-hint" }, `${capitalize(hint)}.`));
     if (hasRepeats(v)) {
+      const passes = [...new Set(v.bars.filter((b) => b.passes.length > 1).flatMap((b) => b.passes))].sort((a, b) => a - b);
+      if (passes.length && !passes.includes(rv.pass)) rv.pass = passes[0];
       out.push(
         h(
           "div",
           { class: "passes", role: "radiogroup", "aria-label": "Pass" },
           h("span", { class: "muted small" }, "In repeated bars, on pass"),
-          ...[1, 2].map((n) =>
+          ...passes.map((n) =>
             h(
               "button",
               { class: `kind${rv.pass === n ? " chosen" : ""}`, role: "radio", "aria-checked": String(rv.pass === n), "aria-label": `Pass ${n}`, onclick: () => ((rv.pass = n), renderPanel()) },
@@ -1886,9 +1921,17 @@ function onMark(target: { noteId?: number; markerKey?: string }) {
 /** The keys of the computer keyboard in keyboard mode; true if one was used. */
 function onPianoKey(e: KeyboardEvent, down: boolean): boolean {
   const piano = state.piano;
-  if (!piano || e.ctrlKey || e.metaKey || e.altKey || state.settingsShown || state.profilesShown) return false;
+  if (!piano) return false;
+  if (!down) {
+    // Always release a key that was held, even if focus moved or a sheet opened.
+    const msg = piano.up(e.code);
+    if (!msg) return false;
+    playNote(msg);
+    return true;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey || state.settingsShown || state.profilesShown) return false;
   if ((e.target as HTMLElement).closest?.("input, select, textarea")) return false;
-  if (down && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
+  if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
     e.preventDefault();
     shiftLetters(e.code === "ArrowRight" ? 1 : -1);
     return true;
@@ -1896,8 +1939,8 @@ function onPianoKey(e: KeyboardEvent, down: boolean): boolean {
   if (keyOffset(e.code) === null) return false;
   e.preventDefault();
   // The first key pressed is the gesture that lets the window make sound.
-  if (down) synth.start();
-  const msg = down ? (e.repeat ? null : piano.down(e.code)) : piano.up(e.code);
+  synth.start();
+  const msg = e.repeat ? null : piano.down(e.code);
   if (msg) playNote(msg);
   return true;
 }

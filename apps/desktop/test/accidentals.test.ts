@@ -72,9 +72,11 @@ describe("withAccidentals", () => {
     expect(written(withAccidentals(xml))).toEqual(["", "sharp"]);
   });
 
-  it("writes none on a tied note's continuation", () => {
-    const xml = score(0, note("C", 1), note("C", 1, { tieStop: true }) + note("C", 1));
-    expect(written(withAccidentals(xml))).toEqual(["sharp", "", ""]);
+  it("writes none on a tied note's continuation, and restates the accidental after a barline", () => {
+    const crossBar = score(0, note("C", 1), note("C", 1, { tieStop: true }) + note("C", 1));
+    expect(written(withAccidentals(crossBar))).toEqual(["sharp", "", "sharp"]);
+    const sameBar = score(0, note("C", 1) + note("C", 1, { tieStop: true }) + note("C", 1));
+    expect(written(withAccidentals(sameBar))).toEqual(["sharp", "", ""]);
   });
 
   it("leaves a file that writes its own accidentals as it is", () => {

@@ -60,6 +60,8 @@ export class ScoreView {
   private large = false;
   /** The layout for the size last asked for, once drawn. */
   private layout: Promise<void> = Promise.resolve();
+  /** Serialises renders so concurrent calls never interleave on the shared Verovio toolkit. */
+  private renderQueue: Promise<void> = Promise.resolve();
 
   constructor(private el: HTMLElement) {
     new ResizeObserver(() => {
@@ -122,10 +124,16 @@ export class ScoreView {
     else this.scrollToSegment();
   }
 
-  private async render(): Promise<void> {
+  private render(): Promise<void> {
+    const next = this.renderQueue.then(() => this.doRender());
+    this.renderQueue = next.catch(() => {});
+    return next;
+  }
+
+  private async doRender(): Promise<void> {
+    const tk = await getToolkit();
     const view = this.view;
     if (!view) return;
-    const tk = await getToolkit();
     const width = Math.max(this.el.clientWidth, 320);
     this.width = width;
     // The page is as wide as the pane, in Verovio's units: the same number

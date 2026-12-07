@@ -225,7 +225,11 @@ fn record_without_a_terminal_needs_another_way_to_stop() {
     assert!(ok, "{out}");
     let (ok, out) = piano(&db, &["record", "1", "--silence", "0"]);
     assert!(!ok);
-    assert!(out.contains("stdin is not a terminal"), "{out}");
+    if cfg!(feature = "live") {
+        assert!(out.contains("stdin is not a terminal"), "{out}");
+    } else {
+        assert!(out.contains("no live MIDI support"), "{out}");
+    }
 }
 
 #[test]

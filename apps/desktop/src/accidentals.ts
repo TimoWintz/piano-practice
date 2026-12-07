@@ -64,6 +64,7 @@ export function withAccidentals(xml: string): string {
     if (part.localName !== "part") continue;
     // Key per staff; "" is the key of staves without one of their own.
     const keys = new Map<string, number>([["", 0]]);
+    let divisions = 1;
     for (const measure of part.children) {
       if (measure.localName !== "measure") continue;
       const notes: Pitched[] = [];
@@ -71,7 +72,9 @@ export function withAccidentals(xml: string): string {
       let last = 0;
       for (const el of measure.children) {
         switch (el.localName) {
-          case "attributes":
+          case "attributes": {
+            const d = num(child(el, "divisions"));
+            if (d > 0) divisions = d;
             for (const k of el.children) {
               if (k.localName !== "key" || !child(k, "fifths")) continue;
               const staff = k.getAttribute("number");
@@ -79,16 +82,17 @@ export function withAccidentals(xml: string): string {
               keys.set(staff ?? "", num(child(k, "fifths")));
             }
             break;
+          }
           case "backup":
-            t -= num(child(el, "duration"));
+            t -= num(child(el, "duration")) / divisions;
             break;
           case "forward":
-            t += num(child(el, "duration"));
+            t += num(child(el, "duration")) / divisions;
             break;
           case "note": {
             const onset = child(el, "chord") ? last : t;
             last = onset;
-            if (!child(el, "chord") && !child(el, "grace")) t += num(child(el, "duration"));
+            if (!child(el, "chord") && !child(el, "grace")) t += num(child(el, "duration")) / divisions;
             const pitch = child(el, "pitch");
             if (!pitch) break;
             const staff = child(el, "staff")?.textContent?.trim() ?? "1";
@@ -120,10 +124,14 @@ export function withAccidentals(xml: string): string {
           staff = n.staff;
           held = new Map();
         }
+        // A tied continuation carries no accidental of its own, and when it
+        // crosses a barline it does not carry the accidental to later untied
+        // notes in the new bar (for a same-bar tie, the head already set `held`).
+        if (n.continues) continue;
         const at = n.step + n.octave;
         const expected = held.get(at) ?? keyAlter(n.step, n.fifths);
         held.set(at, n.alter);
-        if (n.continues || n.alter === expected || !(n.alter in NAMES)) continue;
+        if (n.alter === expected || !(n.alter in NAMES)) continue;
         const acc = doc.createElementNS(n.note.namespaceURI, "accidental");
         acc.textContent = NAMES[n.alter];
         const before = [...n.note.children].find((c) => AFTER.has(c.localName)) ?? null;
