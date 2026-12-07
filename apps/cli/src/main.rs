@@ -199,8 +199,21 @@ enum SegmentCmd {
         #[arg(long)]
         allow_unsupported: bool,
     },
-    /// List segments
-    List,
+    /// List segments, with their hand and tempo variants
+    List {
+        /// Archived segments too
+        #[arg(long)]
+        all: bool,
+    },
+    /// Give a segment another name; its variants follow
+    Rename { id: i64, name: String },
+    /// Set a segment's target tempo, in quarter notes per minute; its
+    /// variants keep their share of it
+    Tempo { id: i64, bpm: f64 },
+    /// Stop offering a segment (and its variants), keeping its takes
+    Archive { id: i64 },
+    /// Offer an archived segment again
+    Restore { id: i64 },
 }
 
 #[derive(clap::Args)]
@@ -297,7 +310,19 @@ fn run(cli: Cli) -> Result<()> {
             tempo,
             allow_unsupported,
         ),
-        Command::Segment(SegmentCmd::List) => pipeline::segment_list(&open()?),
+        Command::Segment(SegmentCmd::List { all }) => pipeline::segment_list(&open()?, all),
+        Command::Segment(SegmentCmd::Rename { id, ref name }) => {
+            pipeline::segment_set(&open()?, id, store::Setting::Name(name.clone()))
+        }
+        Command::Segment(SegmentCmd::Tempo { id, bpm }) => {
+            pipeline::segment_set(&open()?, id, store::Setting::TargetBpm(bpm))
+        }
+        Command::Segment(SegmentCmd::Archive { id }) => {
+            pipeline::segment_set(&open()?, id, store::Setting::Archived(true))
+        }
+        Command::Segment(SegmentCmd::Restore { id }) => {
+            pipeline::segment_set(&open()?, id, store::Setting::Archived(false))
+        }
         Command::Repertoire(RepertoireCmd::List {
             ref filter,
             added,

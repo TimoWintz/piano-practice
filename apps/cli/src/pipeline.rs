@@ -9,12 +9,13 @@ use midi_io::RawTake;
 use practice::report::{self, ReportContext};
 use score::{load_file, Score, Segment};
 use std::path::Path;
-use store::{NewSegment, Store};
+use store::{NewSegment, Setting, SettingSource, Store};
 
 pub fn import(st: &Store, file: &Path) -> Result<()> {
     let (score, xml) = load_file(file)?;
     let name = file.file_name().map(|n| n.to_string_lossy().to_string());
     let new = st.put_score(&score.revision, &score.title, name.as_deref(), &xml, &now())?;
+    st.put_piece(&score.revision, &now())?;
     println!(
         "{} \"{}\"",
         if new { "Imported" } else { "Already imported" },
@@ -110,8 +111,11 @@ pub fn segment_add(
     }
     let target = valid_tempo(tempo.or(score.tempo_bpm).unwrap_or(DEFAULT_BPM))?;
     let default_name = format!("{} {}", score.title, bars);
-    let (row, new) = st.put_segment(
+    st.put_piece(&score.revision, &now())?;
+    let (mut row, new) = st.put_segment(
         &NewSegment {
+            item_type: store::ItemType::Segment,
+            parent_id: None,
             score_revision: &score.revision,
             name: name.unwrap_or(&default_name),
             spec: bars,
@@ -124,21 +128,23 @@ pub fn segment_add(
         &now(),
     )?;
     if !new {
-        // The log is append-only and a segment is identified by its bars, so
-        // an existing definition cannot take a new name or tempo.
-        let mut conflicts = Vec::new();
-        if name.is_some_and(|n| n != row.name) {
-            conflicts.push(format!("name \"{}\"", row.name));
+        // A segment is identified by its bars: defining them again brings
+        // it back if it was archived and takes the name and tempo given.
+        let mut changes = Vec::new();
+        if row.archived {
+            changes.push(Setting::Archived(false));
         }
-        if tempo.is_some_and(|t| t != row.target_bpm) {
-            conflicts.push(format!("target {} bpm", row.target_bpm));
+        if let Some(n) = name.filter(|n| *n != row.name) {
+            changes.push(Setting::Name(n.to_string()));
         }
-        if !conflicts.is_empty() {
-            bail!(
-                "segment {} already covers these bars, with {}; use it as it is, and pass --tempo to `record` or `grade` to practise at another tempo",
-                row.id,
-                conflicts.join(" and ")
-            );
+        if let Some(t) = tempo.filter(|t| *t != row.target_bpm) {
+            changes.push(Setting::TargetBpm(t));
+        }
+        for c in &changes {
+            st.set_item(row.id, c, SettingSource::Player, &now())?;
+        }
+        if !changes.is_empty() {
+            row = st.segment(row.id)?;
         }
     }
     println!(
@@ -161,22 +167,58 @@ pub fn segment_add(
     Ok(())
 }
 
-pub fn segment_list(st: &Store) -> Result<()> {
+pub fn segment_list(st: &Store, all: bool) -> Result<()> {
     let segs = st.segments()?;
-    if segs.is_empty() {
+    let archived = segs.iter().filter(|s| s.archived).count();
+    if segs.len() == archived {
         println!("No segments yet. Define one with `piano segment add <score> <bars>`.");
     }
-    for s in segs {
+    for s in segs.iter().filter(|s| all || !s.archived) {
         println!(
-            "{:>4}  {:<32}  bars {:<10}  {:<5}  {:>3}%  {:>5} bpm  score {}",
+            "{:>4}  {:<32}  bars {:<10}  {:<5}  {:>3}%  {:>5} bpm  score {}{}",
             s.id,
             s.name,
             s.spec,
             s.hands,
             s.tempo_percent,
             s.target_bpm,
-            &s.score_revision[..12]
+            &s.score_revision[..12],
+            if s.archived { "  (archived)" } else { "" }
         );
+    }
+    if archived > 0 && !all {
+        println!("({archived} archived; `piano segment list --all` shows them.)");
+    }
+    Ok(())
+}
+
+/// Change a segment's name, its target tempo or whether it is offered. Its
+/// takes stay as they were; a variant follows its segment's name and tempo.
+pub fn segment_set(st: &Store, id: i64, setting: Setting) -> Result<()> {
+    let before = st.segment(id)?;
+    st.set_item(id, &setting, SettingSource::Player, &now())?;
+    let s = st.segment(id)?;
+    let variants = st
+        .segments()?
+        .iter()
+        .filter(|v| v.parent_id == Some(id))
+        .count();
+    let with = if variants > 0 {
+        format!(", with its {variants} variants")
+    } else {
+        String::new()
+    };
+    match setting {
+        Setting::Name(_) => println!("Segment {id} \"{}\" is now \"{}\"{with}.", before.name, s.name),
+        Setting::TargetBpm(_) => println!(
+            "Segment {id} \"{}\" now has a target of {} bpm (was {}){with}.",
+            s.name, s.target_bpm, before.target_bpm
+        ),
+        Setting::Archived(true) => println!(
+            "Segment {id} \"{}\" is archived{with}: its takes are kept, and `piano segment restore {id}` brings it back.",
+            s.name
+        ),
+        Setting::Archived(false) => println!("Segment {id} \"{}\" is back{with}.", s.name),
     }
     Ok(())
 }

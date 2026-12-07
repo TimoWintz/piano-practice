@@ -4,15 +4,24 @@
 //! change appends a new evaluation that points at the take (and at the
 //! evaluation it replaces). The schema is plain so it can be read from R with
 //! DBI/RSQLite.
+//!
+//! What a take was played against is kept apart from what the player may
+//! change later. An item (`items`, with its bars in `segments`) is an
+//! immutable anchor: takes point at it, and its revision hashes only what
+//! defines it. Its name, target tempo and whether it is archived are
+//! settings (`item_settings`), appended like everything else: the latest
+//! row of each field wins, and before any, the values the item was defined
+//! with. A hand or tempo variant takes its name and tempo from its segment.
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use midi_io::{CaptureFailure, RawTake, TimedMessage};
 use rusqlite::{params, Connection, OptionalExtension};
 pub use score::Hands;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -29,8 +38,36 @@ CREATE TABLE IF NOT EXISTS scores (
     imported_at TEXT NOT NULL
 );
 
--- A versioned segment definition: boundaries in the unfolded score, the
--- hands it asks for and its tempo as a share of the piece's target.
+-- A piece in the player's library: a score they added or imported. A score
+-- stored on the way (to show its bars, say) is not one.
+CREATE TABLE IF NOT EXISTS pieces (
+    id             INTEGER PRIMARY KEY,
+    score_revision TEXT NOT NULL UNIQUE REFERENCES scores(revision),
+    added_at       TEXT NOT NULL
+);
+
+-- A unit of practice with a history of its own (see docs/DESIGN.md, Item
+-- types). A hand or tempo variant points at its segment.
+CREATE TABLE IF NOT EXISTS items (
+    id         INTEGER PRIMARY KEY,
+    item_type  TEXT NOT NULL,  -- segment, seam, chain, technique, skill_node, reading_drill
+    parent_id  INTEGER REFERENCES items(id),
+    created_at TEXT NOT NULL
+);
+
+-- Items to be practised before another: a seam's two segments, a chain's
+-- parts.
+CREATE TABLE IF NOT EXISTS item_prerequisites (
+    item_id     INTEGER NOT NULL REFERENCES items(id),
+    requires_id INTEGER NOT NULL REFERENCES items(id),
+    created_at  TEXT NOT NULL,
+    PRIMARY KEY (item_id, requires_id)
+);
+
+-- The bars an item covers in a score: what a take of it is played against.
+-- `id` is the item's. Its revision hashes the boundaries in the unfolded
+-- score, the hands and the tempo share; `name` and `target_bpm` are what it
+-- was defined with, and `item_settings` may have changed them since.
 CREATE TABLE IF NOT EXISTS segments (
     id             INTEGER PRIMARY KEY,
     revision       TEXT NOT NULL UNIQUE,
@@ -45,6 +82,19 @@ CREATE TABLE IF NOT EXISTS segments (
     tempo_percent  INTEGER NOT NULL DEFAULT 100   -- share of the base tempo
 );
 
+-- What the player, or an update of the repertoire, set about an item. The
+-- latest row of each field is the current value.
+CREATE TABLE IF NOT EXISTS item_settings (
+    id         INTEGER PRIMARY KEY,
+    item_id    INTEGER NOT NULL REFERENCES items(id),
+    created_at TEXT NOT NULL,
+    field      TEXT NOT NULL,   -- name, target_bpm or archived
+    value      TEXT NOT NULL,   -- the name, the tempo, or 1 or 0
+    source     TEXT NOT NULL    -- player or repertoire
+);
+
+CREATE INDEX IF NOT EXISTS settings_by_item ON item_settings(item_id, field);
+
 CREATE TABLE IF NOT EXISTS takes (
     id                     INTEGER PRIMARY KEY,
     segment_id             INTEGER NOT NULL REFERENCES segments(id),
@@ -53,7 +103,7 @@ CREATE TABLE IF NOT EXISTS takes (
     recorded_at            TEXT NOT NULL,
     practice_day           TEXT NOT NULL,
     mode                   TEXT NOT NULL,   -- 'cold' or 'practice'
-    guidance               TEXT NOT NULL,   -- 'none' in milestone 1
+    guidance               TEXT NOT NULL,   -- 'none' or 'metronome'
     target_bpm             REAL NOT NULL,
     source                 TEXT NOT NULL,   -- 'live' or the file it came from
     device                 TEXT,
@@ -74,6 +124,9 @@ CREATE TABLE IF NOT EXISTS take_messages (
     PRIMARY KEY (take_id, seq)
 );
 
+-- `cold_review` and `indirect_credit` are as decided when the evaluation
+-- was saved; `practice::history` works both out again from the whole log,
+-- in the order the takes were played.
 CREATE TABLE IF NOT EXISTS evaluations (
     id                INTEGER PRIMARY KEY,
     take_id           INTEGER NOT NULL REFERENCES takes(id),
@@ -89,13 +142,14 @@ CREATE TABLE IF NOT EXISTS evaluations (
     rating_reasons    TEXT NOT NULL,   -- JSON list
     ungraded_reason   TEXT,
     cold_review       INTEGER NOT NULL,
-    indirect_credit   TEXT NOT NULL    -- JSON
+    indirect_credit   TEXT NOT NULL    -- JSON: [{"item_id", "share"}]
 );
 
 CREATE INDEX IF NOT EXISTS takes_by_day ON takes(score_revision, practice_day);
 CREATE INDEX IF NOT EXISTS evaluations_by_take ON evaluations(take_id);
 
--- The player's own judgement of a take, given before seeing the report.
+-- The player's own judgement of a take, given before seeing the report
+-- (milestone 1 validation, with the CLI's --label).
 CREATE TABLE IF NOT EXISTS player_labels (
     id          INTEGER PRIMARY KEY,
     take_id     INTEGER NOT NULL UNIQUE REFERENCES takes(id),
@@ -105,9 +159,10 @@ CREATE TABLE IF NOT EXISTS player_labels (
     held_out    INTEGER NOT NULL    -- reserved for the final check
 );
 
--- The player's corrections of a take's report, saved without being asked:
--- a take whose report was shown and left alone agrees with the evaluator.
--- Each row is a full snapshot; the latest row of a take is the current one.
+-- The player's corrections of a take's report. Each row is a full snapshot;
+-- the latest row of a take is the current one. During milestone 1
+-- validation a report left alone was saved as agreeing; now only
+-- corrections are.
 CREATE TABLE IF NOT EXISTS take_reviews (
     id            INTEGER PRIMARY KEY,
     take_id       INTEGER NOT NULL REFERENCES takes(id),
@@ -136,9 +191,35 @@ CREATE TABLE IF NOT EXISTS validation_runs (
 );
 "#;
 
-const APPEND_ONLY: [&str; 8] = [
+/// Version 5 made every segment an item, linked each variant to its
+/// segment, and made a piece of every score imported so far.
+const ITEMS_FROM_SEGMENTS: &str = r#"
+INSERT INTO items (id, item_type, parent_id, created_at)
+SELECT s.id, 'segment',
+       CASE WHEN s.hands = 'both' AND s.tempo_percent = 100 THEN NULL ELSE
+           (SELECT MIN(b.id) FROM segments b
+            WHERE b.score_revision = s.score_revision
+              AND b.unfolded_start = s.unfolded_start
+              AND b.unfolded_end = s.unfolded_end
+              AND b.hands = 'both' AND b.tempo_percent = 100)
+       END,
+       s.created_at
+FROM segments s
+WHERE s.id NOT IN (SELECT id FROM items)
+ORDER BY s.id;
+INSERT INTO pieces (score_revision, added_at)
+SELECT revision, imported_at FROM scores
+WHERE revision NOT IN (SELECT score_revision FROM pieces)
+ORDER BY imported_at, rowid;
+"#;
+
+const APPEND_ONLY: [&str; 12] = [
     "scores",
+    "pieces",
+    "items",
+    "item_prerequisites",
     "segments",
+    "item_settings",
     "takes",
     "take_messages",
     "evaluations",
@@ -151,30 +232,102 @@ pub struct Store {
     conn: Connection,
 }
 
+/// The kinds of item in docs/DESIGN.md. Only segments exist so far; the
+/// others are named so that the log can hold them when they come.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemType {
+    /// A phrase of a piece, or one of its hand and tempo variants.
+    #[default]
+    Segment,
+    /// The join between two segments.
+    Seam,
+    /// A section or the whole piece, made of segments.
+    Chain,
+    Technique,
+    SkillNode,
+    ReadingDrill,
+}
+
+impl ItemType {
+    pub const ALL: [ItemType; 6] = [
+        ItemType::Segment,
+        ItemType::Seam,
+        ItemType::Chain,
+        ItemType::Technique,
+        ItemType::SkillNode,
+        ItemType::ReadingDrill,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ItemType::Segment => "segment",
+            ItemType::Seam => "seam",
+            ItemType::Chain => "chain",
+            ItemType::Technique => "technique",
+            ItemType::SkillNode => "skill_node",
+            ItemType::ReadingDrill => "reading_drill",
+        }
+    }
+}
+
+impl std::fmt::Display for ItemType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for ItemType {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        ItemType::ALL
+            .into_iter()
+            .find(|t| t.as_str() == s)
+            .ok_or_else(|| format!("unknown item type {s:?}"))
+    }
+}
+
+/// An item with bars in a score, as it stands now: its definition, and its
+/// current settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SegmentRow {
     pub id: i64,
+    pub item_type: ItemType,
+    /// The segment a hand or tempo variant was made from.
+    pub parent_id: Option<i64>,
     pub revision: String,
     pub score_revision: String,
-    pub name: String,
     pub spec: String,
     pub unfolded_start: usize,
     pub unfolded_end: usize,
-    pub target_bpm: f64,
     pub created_at: String,
     pub hands: Hands,
     /// Tempo as a percentage of the base segment's (100 for the base).
     pub tempo_percent: u32,
+    /// The current name: a variant's is its segment's with the variant's
+    /// hands and tempo after it.
+    pub name: String,
+    /// The current target tempo: a variant's is its share of its
+    /// segment's.
+    pub target_bpm: f64,
+    /// Put away by the player (or with its segment, for a variant): kept
+    /// with its takes, but no longer offered.
+    pub archived: bool,
 }
 
 impl SegmentRow {
-    /// Both hands at full tempo: the segment its variants are made from.
+    /// Not a variant: the item its variants are made from.
     pub fn is_base(&self) -> bool {
-        self.hands == Hands::Both && self.tempo_percent == 100
+        self.parent_id.is_none()
     }
 }
 
 pub struct NewSegment<'a> {
+    pub item_type: ItemType,
+    /// For a hand or tempo variant: its segment.
+    pub parent_id: Option<i64>,
     pub score_revision: &'a str,
     pub name: &'a str,
     pub spec: &'a str,
@@ -183,6 +336,132 @@ pub struct NewSegment<'a> {
     pub target_bpm: f64,
     pub hands: Hands,
     pub tempo_percent: u32,
+}
+
+/// A piece in the player's library.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PieceRow {
+    pub id: i64,
+    pub score_revision: String,
+    pub added_at: String,
+}
+
+/// Who changed a setting: the player, or a later build of the repertoire.
+/// A repertoire update never overrides the player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingSource {
+    Player,
+    Repertoire,
+}
+
+impl SettingSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SettingSource::Player => "player",
+            SettingSource::Repertoire => "repertoire",
+        }
+    }
+}
+
+/// A change to what an item is called, how fast it is meant to go, or
+/// whether it is offered.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Setting {
+    Name(String),
+    TargetBpm(f64),
+    Archived(bool),
+}
+
+impl Setting {
+    pub fn field(&self) -> &'static str {
+        match self {
+            Setting::Name(_) => "name",
+            Setting::TargetBpm(_) => "target_bpm",
+            Setting::Archived(_) => "archived",
+        }
+    }
+
+    fn value(&self) -> String {
+        match self {
+            Setting::Name(n) => n.clone(),
+            Setting::TargetBpm(t) => t.to_string(),
+            Setting::Archived(a) => (*a as u8).to_string(),
+        }
+    }
+}
+
+/// `right hand at 60%`, `both hands at 80%`, `left hand`; `None` for both
+/// hands at full tempo.
+pub fn variant_label(hands: Hands, tempo_percent: u32) -> Option<String> {
+    let hand = match hands {
+        Hands::Both => "both hands",
+        Hands::Right => "right hand",
+        Hands::Left => "left hand",
+    };
+    match (hands, tempo_percent) {
+        (Hands::Both, 100) => None,
+        (_, 100) => Some(hand.to_string()),
+        (_, p) => Some(format!("{hand} at {p}%")),
+    }
+}
+
+/// A target scaled to a tempo step, to the nearest whole quarter note per
+/// minute.
+pub fn scaled_bpm(base_bpm: f64, tempo_percent: u32) -> f64 {
+    (base_bpm * tempo_percent as f64 / 100.0).round().max(1.0)
+}
+
+/// A `segments` row with its item and its latest settings, before a
+/// variant takes its name and tempo from its segment.
+struct RawSegment {
+    row: SegmentRow,
+    name: Option<String>,
+    target_bpm: Option<String>,
+    archived: Option<String>,
+}
+
+impl RawSegment {
+    /// Settings over the definition, for a row that is not a variant.
+    fn own(self) -> rusqlite::Result<SegmentRow> {
+        let mut row = self.row;
+        if let Some(n) = self.name {
+            row.name = n;
+        }
+        if let Some(t) = self.target_bpm {
+            row.target_bpm = parse_setting(&t)?;
+        }
+        if let Some(a) = self.archived {
+            row.archived = a == "1";
+        }
+        Ok(row)
+    }
+
+    /// A variant's name and tempo from its segment's, already resolved;
+    /// archived when it or its segment is.
+    fn variant_of(self, parent: &SegmentRow) -> rusqlite::Result<SegmentRow> {
+        let mut row = self.own()?;
+        if let Some(what) = variant_label(row.hands, row.tempo_percent) {
+            row.name = format!("{}, {what}", parent.name);
+        } else {
+            row.name = parent.name.clone();
+        }
+        row.target_bpm = scaled_bpm(parent.target_bpm, row.tempo_percent);
+        row.archived |= parent.archived;
+        Ok(row)
+    }
+}
+
+fn parse_setting<T: std::str::FromStr>(v: &str) -> rusqlite::Result<T>
+where
+    T::Err: std::fmt::Display,
+{
+    v.parse().map_err(|e: T::Err| {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            format!("setting {v:?}: {e}").into(),
+        )
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -241,10 +520,12 @@ pub struct EvaluationRow {
     pub record: EvaluationRecord,
 }
 
-/// Content hash of a segment's boundaries within a score revision, with its
+/// Content hash of an item's boundaries within a score revision, with its
 /// hands and tempo share. Both hands at 100 % hash as they did before
-/// variants existed, so those segments keep their revision.
+/// variants existed, and segments as they did before other items, so those
+/// keep their revision.
 pub fn segment_revision(
+    item_type: ItemType,
     score_revision: &str,
     start: usize,
     end: usize,
@@ -254,6 +535,9 @@ pub fn segment_revision(
     let mut key = format!("{score_revision}:{start}:{end}");
     if hands != Hands::Both || tempo_percent != 100 {
         key.push_str(&format!(":{hands}:{tempo_percent}"));
+    }
+    if item_type != ItemType::Segment {
+        key.push_str(&format!(":{item_type}"));
     }
     let mut h = Sha256::new();
     h.update(key.as_bytes());
@@ -301,7 +585,7 @@ impl Store {
             None
         };
         if let Some(ref v) = version {
-            if !matches!(v.as_str(), "1" | "2" | "3" | "4") {
+            if !matches!(v.as_str(), "1" | "2" | "3" | "4" | "5") {
                 return Err(anyhow!(
                     "database schema version {v} is not supported (expected {SCHEMA_VERSION})"
                 ));
@@ -329,6 +613,13 @@ impl Store {
                 "ALTER TABLE segments ADD COLUMN hands TEXT NOT NULL DEFAULT 'both';
                  ALTER TABLE segments ADD COLUMN tempo_percent INTEGER NOT NULL DEFAULT 100;",
             )?;
+        }
+        let old = version
+            .as_deref()
+            .and_then(|v| v.parse::<i64>().ok())
+            .is_some_and(|v| v < 5);
+        if old {
+            tx.execute_batch(ITEMS_FROM_SEGMENTS)?;
         }
         match version {
             None => {
@@ -443,8 +734,58 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The piece a score is in the library as, adding it if it is not.
+    /// Returns whether it was added now.
+    pub fn put_piece(&self, score_revision: &str, now: &str) -> Result<(PieceRow, bool)> {
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO pieces (score_revision, added_at) VALUES (?1, ?2)",
+            params![score_revision, now],
+        )?;
+        let piece = self
+            .piece(score_revision)?
+            .ok_or_else(|| anyhow!("score revision {score_revision} is not in the database"))?;
+        Ok((piece, n == 1))
+    }
+
+    /// The library's piece for a score revision, if it was added.
+    pub fn piece(&self, score_revision: &str) -> Result<Option<PieceRow>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, score_revision, added_at FROM pieces WHERE score_revision = ?1",
+                [score_revision],
+                |r| {
+                    Ok(PieceRow {
+                        id: r.get(0)?,
+                        score_revision: r.get(1)?,
+                        added_at: r.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// The pieces in the library, in the order they were added.
+    pub fn pieces(&self) -> Result<Vec<PieceRow>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT id, score_revision, added_at FROM pieces ORDER BY id")?;
+        let rows = st.query_map([], |r| {
+            Ok(PieceRow {
+                id: r.get(0)?,
+                score_revision: r.get(1)?,
+                added_at: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Define an item with bars in a score, or find it defined already: an
+    /// item is identified by its revision, whatever it is called. Returns
+    /// whether it was defined now.
     pub fn put_segment(&self, s: &NewSegment, now: &str) -> Result<(SegmentRow, bool)> {
         let revision = segment_revision(
+            s.item_type,
             s.score_revision,
             s.unfolded_start,
             s.unfolded_end,
@@ -454,67 +795,220 @@ impl Store {
         if let Some(existing) = self.segment_by_revision(&revision)? {
             return Ok((existing, false));
         }
-        self.conn.execute(
-            "INSERT INTO segments (revision, score_revision, name, spec, unfolded_start, unfolded_end, target_bpm, created_at, hands, tempo_percent)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![revision, s.score_revision, s.name, s.spec, s.unfolded_start as i64, s.unfolded_end as i64, s.target_bpm, now, s.hands.as_str(), s.tempo_percent],
+        if let Some(parent) = s.parent_id {
+            let p = self.segment(parent)?;
+            if !p.is_base() {
+                bail!("segment {parent} is itself a variant");
+            }
+            if p.score_revision != s.score_revision {
+                bail!("a variant must be in its segment's score");
+            }
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO items (item_type, parent_id, created_at) VALUES (?1, ?2, ?3)",
+            params![s.item_type.as_str(), s.parent_id, now],
         )?;
-        Ok((self.segment(self.conn.last_insert_rowid())?, true))
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO segments (id, revision, score_revision, name, spec, unfolded_start, unfolded_end, target_bpm, created_at, hands, tempo_percent)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![id, revision, s.score_revision, s.name, s.spec, s.unfolded_start as i64, s.unfolded_end as i64, s.target_bpm, now, s.hands.as_str(), s.tempo_percent],
+        )?;
+        tx.commit()?;
+        Ok((self.segment(id)?, true))
     }
 
-    fn segment_from_row(r: &rusqlite::Row) -> rusqlite::Result<SegmentRow> {
-        Ok(SegmentRow {
-            id: r.get(0)?,
-            revision: r.get(1)?,
-            score_revision: r.get(2)?,
-            name: r.get(3)?,
-            spec: r.get(4)?,
-            unfolded_start: r.get::<_, i64>(5)? as usize,
-            unfolded_end: r.get::<_, i64>(6)? as usize,
-            target_bpm: r.get(7)?,
-            created_at: r.get(8)?,
-            hands: r.get::<_, String>(9)?.parse().map_err(|e: String| {
-                rusqlite::Error::FromSqlConversionFailure(9, rusqlite::types::Type::Text, e.into())
-            })?,
-            tempo_percent: r.get(10)?,
-        })
+    /// Change one of an item's settings. A variant's name and tempo follow
+    /// its segment's and cannot be set.
+    pub fn set_item(
+        &self,
+        item_id: i64,
+        setting: &Setting,
+        source: SettingSource,
+        now: &str,
+    ) -> Result<()> {
+        let parent: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT parent_id FROM items WHERE id = ?1",
+                [item_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| anyhow!("no item with id {item_id}"))?;
+        match setting {
+            Setting::Name(n) if n.trim().is_empty() => bail!("a name cannot be empty"),
+            Setting::TargetBpm(t) if !(t.is_finite() && *t > 0.0) => {
+                bail!("tempo must be a positive number of quarter notes per minute, not {t}")
+            }
+            Setting::Name(_) | Setting::TargetBpm(_) if parent.is_some() => bail!(
+                "item {item_id} is a variant of {}: its name and tempo follow that segment's",
+                parent.unwrap_or_default()
+            ),
+            _ => {}
+        }
+        self.conn.execute(
+            "INSERT INTO item_settings (item_id, created_at, field, value, source) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![item_id, now, setting.field(), setting.value(), source.as_str()],
+        )?;
+        Ok(())
     }
 
-    const SEGMENT_COLS: &'static str =
-        "id, revision, score_revision, name, spec, unfolded_start, unfolded_end, target_bpm, created_at, hands, tempo_percent";
-
-    fn segment_by_revision(&self, revision: &str) -> Result<Option<SegmentRow>> {
+    /// Who last set one of an item's fields (`name`, `target_bpm` or
+    /// `archived`), if anyone has since it was defined.
+    pub fn setting_source(&self, item_id: i64, field: &str) -> Result<Option<String>> {
         Ok(self
             .conn
             .query_row(
-                &format!(
-                    "SELECT {} FROM segments WHERE revision = ?1",
-                    Self::SEGMENT_COLS
-                ),
-                [revision],
-                Self::segment_from_row,
+                "SELECT source FROM item_settings WHERE item_id = ?1 AND field = ?2 ORDER BY id DESC LIMIT 1",
+                params![item_id, field],
+                |r| r.get(0),
             )
             .optional()?)
     }
 
-    pub fn segment(&self, id: i64) -> Result<SegmentRow> {
-        self.conn
-            .query_row(
-                &format!("SELECT {} FROM segments WHERE id = ?1", Self::SEGMENT_COLS),
-                [id],
-                Self::segment_from_row,
-            )
-            .optional()?
-            .ok_or_else(|| anyhow!("no segment with id {id}"))
+    /// Record that `item_id` builds on `requires_id`. Refuses a cycle.
+    pub fn add_prerequisite(&self, item_id: i64, requires_id: i64, now: &str) -> Result<()> {
+        if item_id == requires_id {
+            bail!("an item cannot require itself");
+        }
+        // Refuse if `requires_id` already builds on `item_id`.
+        let mut todo = vec![requires_id];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(i) = todo.pop() {
+            if i == item_id {
+                bail!("item {requires_id} already builds on item {item_id}");
+            }
+            if seen.insert(i) {
+                todo.extend(self.prerequisites(i)?);
+            }
+        }
+        self.conn.execute(
+            "INSERT OR IGNORE INTO item_prerequisites (item_id, requires_id, created_at) VALUES (?1, ?2, ?3)",
+            params![item_id, requires_id, now],
+        )?;
+        Ok(())
     }
 
-    pub fn segments(&self) -> Result<Vec<SegmentRow>> {
-        let mut st = self.conn.prepare(&format!(
-            "SELECT {} FROM segments ORDER BY id",
-            Self::SEGMENT_COLS
-        ))?;
-        let rows = st.query_map([], Self::segment_from_row)?;
+    /// The items `item_id` builds on directly.
+    pub fn prerequisites(&self, item_id: i64) -> Result<Vec<i64>> {
+        let mut st = self.conn.prepare(
+            "SELECT requires_id FROM item_prerequisites WHERE item_id = ?1 ORDER BY requires_id",
+        )?;
+        let rows = st.query_map([item_id], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    const SEGMENT_QUERY: &'static str =
+        "SELECT s.id, i.item_type, i.parent_id, s.revision, s.score_revision, s.name, s.spec,
+                s.unfolded_start, s.unfolded_end, s.target_bpm, s.created_at, s.hands, s.tempo_percent,
+                (SELECT value FROM item_settings x WHERE x.item_id = s.id AND x.field = 'name' ORDER BY x.id DESC LIMIT 1),
+                (SELECT value FROM item_settings x WHERE x.item_id = s.id AND x.field = 'target_bpm' ORDER BY x.id DESC LIMIT 1),
+                (SELECT value FROM item_settings x WHERE x.item_id = s.id AND x.field = 'archived' ORDER BY x.id DESC LIMIT 1)
+         FROM segments s JOIN items i ON i.id = s.id";
+
+    fn raw_segment(r: &rusqlite::Row) -> rusqlite::Result<RawSegment> {
+        let text = |i: usize, e: String| {
+            rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, e.into())
+        };
+        Ok(RawSegment {
+            row: SegmentRow {
+                id: r.get(0)?,
+                item_type: r.get::<_, String>(1)?.parse().map_err(|e| text(1, e))?,
+                parent_id: r.get(2)?,
+                revision: r.get(3)?,
+                score_revision: r.get(4)?,
+                name: r.get(5)?,
+                spec: r.get(6)?,
+                unfolded_start: r.get::<_, i64>(7)? as usize,
+                unfolded_end: r.get::<_, i64>(8)? as usize,
+                target_bpm: r.get(9)?,
+                created_at: r.get(10)?,
+                hands: r.get::<_, String>(11)?.parse().map_err(|e| text(11, e))?,
+                tempo_percent: r.get(12)?,
+                archived: false,
+            },
+            name: r.get(13)?,
+            target_bpm: r.get(14)?,
+            archived: r.get(15)?,
+        })
+    }
+
+    fn raw_where(&self, filter: &str, arg: impl rusqlite::ToSql) -> Result<Option<RawSegment>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{} WHERE {filter}", Self::SEGMENT_QUERY),
+                [arg],
+                Self::raw_segment,
+            )
+            .optional()?)
+    }
+
+    /// Resolve a row's settings, and a variant's from its segment's.
+    fn resolve(&self, raw: RawSegment) -> Result<SegmentRow> {
+        Ok(match raw.row.parent_id {
+            None => raw.own()?,
+            Some(p) => {
+                let parent = self
+                    .raw_where("s.id = ?1", p)?
+                    .ok_or_else(|| anyhow!("segment {} has no segment {p}", raw.row.id))?
+                    .own()?;
+                raw.variant_of(&parent)?
+            }
+        })
+    }
+
+    fn segment_by_revision(&self, revision: &str) -> Result<Option<SegmentRow>> {
+        match self.raw_where("s.revision = ?1", revision)? {
+            Some(raw) => Ok(Some(self.resolve(raw)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn segment(&self, id: i64) -> Result<SegmentRow> {
+        let raw = self
+            .raw_where("s.id = ?1", id)?
+            .ok_or_else(|| anyhow!("no segment with id {id}"))?;
+        self.resolve(raw)
+    }
+
+    /// Every segment and variant, archived ones included, in the order
+    /// they were defined.
+    pub fn segments(&self) -> Result<Vec<SegmentRow>> {
+        let mut st = self
+            .conn
+            .prepare(&format!("{} ORDER BY s.id", Self::SEGMENT_QUERY))?;
+        let raws = st
+            .query_map([], Self::raw_segment)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut bases: HashMap<i64, SegmentRow> = HashMap::new();
+        let mut variants = Vec::new();
+        let mut order = Vec::with_capacity(raws.len());
+        for raw in raws {
+            order.push(raw.row.id);
+            if raw.row.parent_id.is_some() {
+                variants.push(raw);
+            } else {
+                let row = raw.own()?;
+                bases.insert(row.id, row);
+            }
+        }
+        let mut resolved: HashMap<i64, SegmentRow> = HashMap::new();
+        for raw in variants {
+            let p = raw.row.parent_id.unwrap_or_default();
+            let parent = bases
+                .get(&p)
+                .ok_or_else(|| anyhow!("segment {} has no segment {p}", raw.row.id))?;
+            let row = raw.variant_of(parent)?;
+            resolved.insert(row.id, row);
+        }
+        resolved.extend(bases);
+        Ok(order
+            .into_iter()
+            .filter_map(|id| resolved.remove(&id))
+            .collect())
     }
 
     /// Store a take with its first evaluation, atomically: the log never
@@ -708,26 +1202,62 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Passages JSON of the latest evaluation of each take of this score on
-    /// `day` recorded before `before_take`. Used to decide whether a take is
-    /// the first contact with its material that day.
-    pub fn earlier_passages(
-        &self,
-        score_revision: &str,
-        day: &str,
-        before_take: i64,
-    ) -> Result<Vec<(i64, String)>> {
+    /// What each take was played against and what it reached, by its
+    /// latest evaluation: everything needed to tell which takes were cold
+    /// reviews. Only the takes of one score on one practice day with
+    /// `day`; in the order they were saved, which need not be the order they
+    /// were played.
+    pub fn take_exposures(&self, day: Option<(&str, &str)>) -> Result<Vec<TakeExposure>> {
+        let (rev, d) = day.unzip();
         let mut st = self.conn.prepare(
-            "SELECT t.id, e.passages FROM takes t
+            "SELECT t.id, t.segment_id, t.score_revision, t.practice_day, t.recorded_at, t.mode, t.guidance,
+                    s.hands, e.passages, e.rating
+             FROM takes t
+             JOIN segments s ON s.id = t.segment_id
              JOIN evaluations e ON e.id = (SELECT MAX(id) FROM evaluations WHERE take_id = t.id)
-             WHERE t.score_revision = ?1 AND t.practice_day = ?2 AND t.id < ?3
+             WHERE (?1 IS NULL OR t.score_revision = ?1) AND (?2 IS NULL OR t.practice_day = ?2)
              ORDER BY t.id",
         )?;
-        let rows = st.query_map(params![score_revision, day, before_take], |r| {
-            Ok((r.get(0)?, r.get(1)?))
+        let rows = st.query_map(params![rev, d], |r| {
+            Ok(TakeExposure {
+                take_id: r.get(0)?,
+                segment_id: r.get(1)?,
+                score_revision: r.get(2)?,
+                practice_day: r.get(3)?,
+                recorded_at: r.get(4)?,
+                mode: r.get(5)?,
+                guidance: r.get(6)?,
+                hands: r.get::<_, String>(7)?.parse().map_err(|e: String| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        7,
+                        rusqlite::types::Type::Text,
+                        e.into(),
+                    )
+                })?,
+                passages: r.get(8)?,
+                rating: r.get(9)?,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+}
+
+/// A take as the cold-review rules see it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TakeExposure {
+    pub take_id: i64,
+    pub segment_id: i64,
+    pub score_revision: String,
+    pub practice_day: String,
+    pub recorded_at: String,
+    pub mode: String,
+    pub guidance: String,
+    /// The hands its segment asks for.
+    pub hands: Hands,
+    /// JSON: the passages its latest evaluation reached.
+    pub passages: String,
+    /// Its latest evaluation's grade, `None` if ungraded.
+    pub rating: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1022,6 +1552,8 @@ mod tests {
             let (seg, new) = s
                 .put_segment(
                     &NewSegment {
+                        item_type: ItemType::Segment,
+                        parent_id: None,
                         score_revision: "abc",
                         name: "A",
                         spec: "1-2",
@@ -1038,6 +1570,8 @@ mod tests {
             let (again, new) = s
                 .put_segment(
                     &NewSegment {
+                        item_type: ItemType::Segment,
+                        parent_id: None,
                         score_revision: "abc",
                         name: "B",
                         spec: "1-2",
@@ -1073,12 +1607,20 @@ mod tests {
         assert_eq!(raw, sample_take());
         assert_eq!(row.mode, "cold");
         assert_eq!(s.evaluations(take_id).unwrap()[0].record, eval_record());
+        let exposed = s.take_exposures(Some(("abc", "2026-11-29"))).unwrap();
+        assert_eq!(exposed.len(), 1);
         assert_eq!(
-            s.earlier_passages("abc", "2026-11-29", take_id + 1)
-                .unwrap()
-                .len(),
-            1
+            (
+                exposed[0].take_id,
+                exposed[0].hands,
+                exposed[0].rating.clone()
+            ),
+            (take_id, Hands::Both, None)
         );
+        assert!(s
+            .take_exposures(Some(("abc", "2026-11-30")))
+            .unwrap()
+            .is_empty());
         assert_eq!(s.score_xml("abc").unwrap(), "<x/>");
 
         assert!(!s.insert_label(take_id, "hard", "[]", "now").unwrap());
@@ -1154,7 +1696,7 @@ mod migration {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(v, "4");
+        assert_eq!(v, "5");
     }
 
     #[test]
@@ -1177,7 +1719,14 @@ mod migration {
             .unwrap();
             conn.execute(
                 "INSERT INTO segments VALUES (1, ?1, 'abc', 'A', '1-2', 0, 1, 90.0, 'then')",
-                [segment_revision("abc", 0, 1, Hands::Both, 100)],
+                [segment_revision(
+                    ItemType::Segment,
+                    "abc",
+                    0,
+                    1,
+                    Hands::Both,
+                    100,
+                )],
             )
             .unwrap();
         }
@@ -1185,7 +1734,12 @@ mod migration {
         let old = s.segment(1).unwrap();
         assert_eq!((old.hands, old.tempo_percent), (Hands::Both, 100));
         assert!(old.is_base());
-        let new = |hands, tempo_percent| NewSegment {
+        assert_eq!(old.item_type, ItemType::Segment);
+        // Every score imported so far is a piece.
+        assert_eq!(s.pieces().unwrap().len(), 1);
+        let new = |hands, tempo_percent, parent_id| NewSegment {
+            item_type: ItemType::Segment,
+            parent_id,
             score_revision: "abc",
             name: "A",
             spec: "1-2",
@@ -1196,21 +1750,103 @@ mod migration {
             tempo_percent,
         };
         // The same bars, both hands at full tempo: the old row.
-        let (same, made) = s.put_segment(&new(Hands::Both, 100), "now").unwrap();
+        let (same, made) = s.put_segment(&new(Hands::Both, 100, None), "now").unwrap();
         assert!(!made);
         assert_eq!(same.id, 1);
-        // Variants are new rows with their own revisions.
-        let (rh, made) = s.put_segment(&new(Hands::Right, 60), "now").unwrap();
+        // Variants are new rows with their own revisions, and their name and
+        // tempo from their segment.
+        let (rh, made) = s
+            .put_segment(&new(Hands::Right, 60, Some(1)), "now")
+            .unwrap();
         assert!(made);
         assert_eq!(
-            (rh.hands, rh.tempo_percent, rh.target_bpm),
-            (Hands::Right, 60, 54.0)
+            (rh.hands, rh.tempo_percent, rh.target_bpm, rh.parent_id),
+            (Hands::Right, 60, 54.0, Some(1))
         );
-        let (slow, made) = s.put_segment(&new(Hands::Both, 60), "now").unwrap();
+        assert_eq!(rh.name, "A, right hand at 60%");
+        let (slow, made) = s
+            .put_segment(&new(Hands::Both, 60, Some(1)), "now")
+            .unwrap();
         assert!(made);
         assert_ne!(rh.revision, slow.revision);
         assert_ne!(slow.revision, old.revision);
         assert_eq!(s.segments().unwrap().len(), 3);
+        // A variant of a variant is refused.
+        assert!(s
+            .put_segment(&new(Hands::Left, 60, Some(rh.id)), "now")
+            .is_err());
+    }
+
+    #[test]
+    fn version_4_variants_are_linked_to_their_segment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v4.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO meta VALUES ('schema_version', '4');
+                 CREATE TABLE scores (revision TEXT PRIMARY KEY, title TEXT NOT NULL, source_name TEXT,
+                     musicxml TEXT NOT NULL, imported_at TEXT NOT NULL);
+                 CREATE TABLE segments (id INTEGER PRIMARY KEY, revision TEXT NOT NULL UNIQUE,
+                     score_revision TEXT NOT NULL REFERENCES scores(revision), name TEXT NOT NULL,
+                     spec TEXT NOT NULL, unfolded_start INTEGER NOT NULL, unfolded_end INTEGER NOT NULL,
+                     target_bpm REAL NOT NULL, created_at TEXT NOT NULL,
+                     hands TEXT NOT NULL DEFAULT 'both', tempo_percent INTEGER NOT NULL DEFAULT 100);
+                 INSERT INTO scores VALUES ('abc', 'T', NULL, '<x/>', '2026-01-01'), ('def', 'U', NULL, '<y/>', '2026-02-01');",
+            )
+            .unwrap();
+            for (id, start, hands, pct, bpm, name) in [
+                (1, 0, Hands::Both, 100, 90.0, "A"),
+                (2, 2, Hands::Both, 100, 90.0, "B"),
+                (3, 0, Hands::Right, 60, 54.0, "A, right hand at 60%"),
+                (4, 2, Hands::Left, 100, 90.0, "B, left hand"),
+            ] {
+                conn.execute(
+                    "INSERT INTO segments VALUES (?1, ?2, 'abc', ?3, 'x', ?4, ?4 + 1, ?5, 'then', ?6, ?7)",
+                    params![
+                        id,
+                        segment_revision(ItemType::Segment, "abc", start, start + 1, hands, pct),
+                        name,
+                        start as i64,
+                        bpm,
+                        hands.as_str(),
+                        pct
+                    ],
+                )
+                .unwrap();
+            }
+        }
+        let s = Store::open(&path).unwrap();
+        let rows = s.segments().unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.parent_id).collect::<Vec<_>>(),
+            [None, None, Some(1), Some(2)]
+        );
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.name.as_str(), r.target_bpm))
+                .collect::<Vec<_>>(),
+            [
+                ("A", 90.0),
+                ("B", 90.0),
+                ("A, right hand at 60%", 54.0),
+                ("B, left hand", 90.0)
+            ]
+        );
+        assert_eq!(
+            s.pieces()
+                .unwrap()
+                .iter()
+                .map(|p| p.score_revision.as_str())
+                .collect::<Vec<_>>(),
+            ["abc", "def"]
+        );
+        // Opening it again changes nothing.
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.segments().unwrap(), rows);
+        assert_eq!(s.pieces().unwrap().len(), 2);
     }
 
     fn store_with_takes(n: usize) -> (Store, Vec<i64>) {
@@ -1219,6 +1855,8 @@ mod migration {
         let (seg, _) = s
             .put_segment(
                 &NewSegment {
+                    item_type: ItemType::Segment,
+                    parent_id: None,
                     score_revision: "abc",
                     name: "A",
                     spec: "1",
@@ -1325,6 +1963,8 @@ mod migration {
         let (seg, _) = s
             .put_segment(
                 &NewSegment {
+                    item_type: ItemType::Segment,
+                    parent_id: None,
                     score_revision: "abc",
                     name: "A",
                     spec: "1",
@@ -1408,6 +2048,8 @@ mod migration {
         let (seg, _) = s
             .put_segment(
                 &NewSegment {
+                    item_type: ItemType::Segment,
+                    parent_id: None,
                     score_revision: "rev1",
                     name: "A",
                     spec: "1",
@@ -1459,5 +2101,195 @@ mod migration {
                 last_grade: Some("good".into()),
             })
         );
+    }
+}
+
+#[cfg(test)]
+mod items {
+    use super::*;
+
+    fn with_segment() -> (Store, SegmentRow) {
+        let s = Store::open_in_memory().unwrap();
+        s.put_score("abc", "T", None, "<x/>", "now").unwrap();
+        let (seg, _) = s
+            .put_segment(
+                &NewSegment {
+                    item_type: ItemType::Segment,
+                    parent_id: None,
+                    score_revision: "abc",
+                    name: "A",
+                    spec: "1-2",
+                    unfolded_start: 0,
+                    unfolded_end: 1,
+                    target_bpm: 90.0,
+                    hands: Hands::Both,
+                    tempo_percent: 100,
+                },
+                "now",
+            )
+            .unwrap();
+        (s, seg)
+    }
+
+    fn variant(s: &Store, parent: i64, hands: Hands, pct: u32) -> SegmentRow {
+        s.put_segment(
+            &NewSegment {
+                item_type: ItemType::Segment,
+                parent_id: Some(parent),
+                score_revision: "abc",
+                name: "ignored",
+                spec: "1-2",
+                unfolded_start: 0,
+                unfolded_end: 1,
+                target_bpm: 1.0,
+                hands,
+                tempo_percent: pct,
+            },
+            "now",
+        )
+        .unwrap()
+        .0
+    }
+
+    #[test]
+    fn settings_change_an_item_but_not_its_revision() {
+        let (s, seg) = with_segment();
+        let rh = variant(&s, seg.id, Hands::Right, 80);
+        assert_eq!(
+            (rh.name.as_str(), rh.target_bpm),
+            ("A, right hand at 80%", 72.0)
+        );
+
+        s.set_item(
+            seg.id,
+            &Setting::Name("Opening".into()),
+            SettingSource::Player,
+            "later",
+        )
+        .unwrap();
+        s.set_item(
+            seg.id,
+            &Setting::TargetBpm(100.0),
+            SettingSource::Player,
+            "later",
+        )
+        .unwrap();
+        let now = s.segment(seg.id).unwrap();
+        assert_eq!((now.name.as_str(), now.target_bpm), ("Opening", 100.0));
+        assert_eq!(now.revision, seg.revision);
+        // The variant follows its segment.
+        let rh = s.segment(rh.id).unwrap();
+        assert_eq!(
+            (rh.name.as_str(), rh.target_bpm),
+            ("Opening, right hand at 80%", 80.0)
+        );
+        assert_eq!(s.segments().unwrap()[1], rh);
+        assert_eq!(
+            s.setting_source(seg.id, "name").unwrap().as_deref(),
+            Some("player")
+        );
+        assert_eq!(s.setting_source(seg.id, "archived").unwrap(), None);
+
+        // A variant's name and tempo cannot be set; bad values are refused.
+        assert!(s
+            .set_item(rh.id, &Setting::TargetBpm(60.0), SettingSource::Player, "x")
+            .is_err());
+        assert!(s
+            .set_item(seg.id, &Setting::TargetBpm(0.0), SettingSource::Player, "x")
+            .is_err());
+        assert!(s
+            .set_item(
+                seg.id,
+                &Setting::Name("  ".into()),
+                SettingSource::Player,
+                "x"
+            )
+            .is_err());
+        assert!(s
+            .set_item(999, &Setting::Archived(true), SettingSource::Player, "x")
+            .is_err());
+    }
+
+    #[test]
+    fn archiving_a_segment_archives_its_variants_and_can_be_undone() {
+        let (s, seg) = with_segment();
+        let lh = variant(&s, seg.id, Hands::Left, 60);
+        s.set_item(seg.id, &Setting::Archived(true), SettingSource::Player, "x")
+            .unwrap();
+        assert!(s.segments().unwrap().iter().all(|r| r.archived));
+        s.set_item(
+            seg.id,
+            &Setting::Archived(false),
+            SettingSource::Player,
+            "y",
+        )
+        .unwrap();
+        assert!(!s.segment(lh.id).unwrap().archived);
+        // A variant can be put away alone.
+        s.set_item(lh.id, &Setting::Archived(true), SettingSource::Player, "z")
+            .unwrap();
+        assert!(s.segment(lh.id).unwrap().archived);
+        assert!(!s.segment(seg.id).unwrap().archived);
+        // Nothing was deleted or rewritten.
+        assert!(s.conn.execute("DELETE FROM item_settings", []).is_err());
+        assert!(s
+            .conn
+            .execute("UPDATE items SET parent_id = NULL", [])
+            .is_err());
+    }
+
+    #[test]
+    fn other_item_types_hash_apart_from_segments() {
+        let (s, seg) = with_segment();
+        let (chain, made) = s
+            .put_segment(
+                &NewSegment {
+                    item_type: ItemType::Chain,
+                    parent_id: None,
+                    score_revision: "abc",
+                    name: "Whole piece",
+                    spec: "1-2",
+                    unfolded_start: 0,
+                    unfolded_end: 1,
+                    target_bpm: 90.0,
+                    hands: Hands::Both,
+                    tempo_percent: 100,
+                },
+                "now",
+            )
+            .unwrap();
+        assert!(made);
+        assert_eq!(chain.item_type, ItemType::Chain);
+        assert_ne!(chain.revision, seg.revision);
+        assert_eq!(
+            "skill_node".parse::<ItemType>().unwrap(),
+            ItemType::SkillNode
+        );
+        assert!("phrase".parse::<ItemType>().is_err());
+
+        s.add_prerequisite(chain.id, seg.id, "now").unwrap();
+        s.add_prerequisite(chain.id, seg.id, "again").unwrap();
+        assert_eq!(s.prerequisites(chain.id).unwrap(), [seg.id]);
+        assert!(
+            s.add_prerequisite(seg.id, chain.id, "now").is_err(),
+            "a cycle"
+        );
+        assert!(s.add_prerequisite(seg.id, seg.id, "now").is_err());
+    }
+
+    #[test]
+    fn pieces_are_added_once() {
+        let s = Store::open_in_memory().unwrap();
+        s.put_score("abc", "T", None, "<x/>", "now").unwrap();
+        assert!(
+            s.piece("abc").unwrap().is_none(),
+            "a stored score is not a piece"
+        );
+        let (p, added) = s.put_piece("abc", "now").unwrap();
+        assert!(added);
+        let (again, added) = s.put_piece("abc", "later").unwrap();
+        assert!(!added);
+        assert_eq!(again, p);
+        assert!(s.put_piece("nope", "now").is_err());
     }
 }

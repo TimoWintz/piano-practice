@@ -71,6 +71,7 @@ check(
 const scoreWidth = await page.locator("#score").evaluate((e) => e.clientWidth);
 const staffHeight = () => page.locator("#score g.measure").nth(4).evaluate((m) => m.querySelector("g.staff").getBoundingClientRect().height);
 const normalStaff = await staffHeight();
+await page.evaluate(() => (window.mockReviews = { delayMs: 0, failNext: false, calls: [] }));
 await page.keyboard.press("Space");
 await page.waitForSelector(".count .beat.now");
 check(!(await page.locator("#topbar").isVisible()), "during a take the top bar is hidden");
@@ -88,8 +89,8 @@ check((await nowBar()) === "6" && (await page.locator("#score .now-bar").count()
 await page.waitForSelector(".verdict", { timeout: 15000 });
 check(!(await page.locator("#score .now-bar").count()), "the mark is gone once the take ends");
 check(await page.locator("#topbar").isVisible(), "and the top bar is back");
-await page.waitForSelector("text=Counted as agreeing with the evaluator");
-check(true, "a report left alone counts as agreeing with the evaluator");
+await page.waitForSelector("text=Anything wrong? Correct the grade or a finding below.");
+check((await page.evaluate(() => window.mockReviews.calls.length)) === 0, "a report left alone saves no review");
 check(!(await page.locator("#score.picking").count()), "the score takes no slips until asked");
 
 // Report.

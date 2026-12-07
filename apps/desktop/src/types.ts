@@ -124,6 +124,10 @@ export interface PieceView {
 
 export interface SegmentSummary {
   id: number;
+  /** "segment", or another kind of item. */
+  item_type?: string;
+  /** For a hand or tempo variant: the segment it was made from. */
+  parent_id?: number | null;
   name: string;
   spec: string;
   target_bpm: number;

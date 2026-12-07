@@ -1,6 +1,7 @@
 //! Hand and tempo variants of a segment: right or left hand alone, and 80 %
-//! or 60 % of the target tempo. Each is a segment of its own, with its own
-//! takes, made from the base segment (both hands at full tempo).
+//! or 60 % of the target tempo. Each is an item of its own, with its own
+//! takes, that points at the segment it was made from (both hands at full
+//! tempo) and takes its name and target tempo from it.
 //!
 //! The variants are steps of one acquisition ladder (see docs/DESIGN.md);
 //! only the base segment is meant to enter retention.
@@ -9,36 +10,20 @@ use crate::pipeline::{now, stored_score};
 use anyhow::Result;
 use score::{Hands, Score, Segment};
 use std::collections::BTreeMap;
-use store::{NewSegment, SegmentRow, Store};
+use store::{ItemType, NewSegment, SegmentRow, Store};
 
 /// Tempo steps as a share of the base segment's target, fastest first.
 pub const TEMPO_STEPS: [u32; 3] = [100, 80, 60];
 
-/// `right hand at 60%`, `both hands at 80%`, `left hand`; `None` for the
-/// base.
-pub fn label(hands: Hands, tempo_percent: u32) -> Option<String> {
-    let hand = match hands {
-        Hands::Both => "both hands",
-        Hands::Right => "right hand",
-        Hands::Left => "left hand",
-    };
-    match (hands, tempo_percent) {
-        (Hands::Both, 100) => None,
-        (_, 100) => Some(hand.to_string()),
-        (_, p) => Some(format!("{hand} at {p}%")),
-    }
-}
-
-/// The base segment's target scaled to a tempo step, to the nearest whole
-/// quarter note per minute.
-pub fn scaled_bpm(base_bpm: f64, tempo_percent: u32) -> f64 {
-    (base_bpm * tempo_percent as f64 / 100.0).round().max(1.0)
-}
+pub use store::{scaled_bpm, variant_label as label};
 
 /// Define every variant of `base` that has notes to play: up to eight rows
 /// besides the base. Defining them again returns the rows already there.
 pub fn define_variants(st: &Store, score: &Score, base: &SegmentRow) -> Result<Vec<SegmentRow>> {
     let mut out = Vec::new();
+    if !base.is_base() || base.item_type != ItemType::Segment {
+        return Ok(out);
+    }
     for hands in Hands::ALL {
         let segment = Segment {
             spec: base.spec.clone(),
@@ -56,6 +41,8 @@ pub fn define_variants(st: &Store, score: &Score, base: &SegmentRow) -> Result<V
             let name = format!("{}, {what}", base.name);
             let (row, _) = st.put_segment(
                 &NewSegment {
+                    item_type: ItemType::Segment,
+                    parent_id: Some(base.id),
                     score_revision: &base.score_revision,
                     name: &name,
                     spec: &base.spec,
@@ -79,7 +66,10 @@ pub fn ensure_variants(st: &Store) -> Result<usize> {
     let all = st.segments()?;
     let before = all.len();
     let mut scores: BTreeMap<String, Score> = BTreeMap::new();
-    for base in all.iter().filter(|s| s.is_base()) {
+    for base in all
+        .iter()
+        .filter(|s| s.is_base() && s.item_type == ItemType::Segment)
+    {
         if !scores.contains_key(&base.score_revision) {
             let score = stored_score(st, &base.score_revision)?;
             scores.insert(base.score_revision.clone(), score);
@@ -120,6 +110,8 @@ mod tests {
         let (base, _) = st
             .put_segment(
                 &NewSegment {
+                    item_type: ItemType::Segment,
+                    parent_id: None,
                     score_revision: &score.revision,
                     name: "Reaper's Song, bars 5-8",
                     spec: "5-8",
@@ -143,5 +135,6 @@ mod tests {
         assert_eq!(rh60.target_bpm, 60.0);
         assert_eq!(rh60.name, "Reaper's Song, bars 5-8, right hand at 60%");
         assert!(rows.iter().all(|r| r.unfolded_start == base.unfolded_start));
+        assert!(rows[1..].iter().all(|r| r.parent_id == Some(base.id)));
     }
 }

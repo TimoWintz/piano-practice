@@ -1,14 +1,14 @@
 //! The shared pipeline: live capture, file takes and replay all go through
 //! [`evaluate_take`], and new takes are saved with [`save_take`].
 
+use crate::history::{self, Assessment, IndirectCredit};
 use anyhow::{anyhow, bail, Context, Result};
 use eval::{Evaluation, Finding, Metrics, Outcome, Passage, Thresholds};
 use midi_io::RawTake;
 use score::{load_file, parse_musicxml, Score, Segment};
 use serde::Serialize;
-use std::collections::BTreeSet;
 use std::path::Path;
-use store::{EvaluationRecord, NewTake, Store};
+use store::{EvaluationRecord, NewTake, Store, TakeExposure};
 
 pub const DEFAULT_BPM: f64 = 80.0;
 
@@ -78,9 +78,12 @@ pub fn stored_score(st: &Store, revision: &str) -> Result<Score> {
     Ok(score)
 }
 
+/// An evaluation to store, with whether its take counts as a cold review
+/// and the credit it gives other items (see [`crate::history`]).
 pub fn to_record(
     e: &Evaluation,
     cold_review: bool,
+    indirect_credit: &[IndirectCredit],
     replaces: Option<i64>,
 ) -> Result<EvaluationRecord> {
     let (rating, reasons, ungraded) = match &e.outcome {
@@ -104,7 +107,7 @@ pub fn to_record(
         rating_reasons: serde_json::to_string(&reasons)?,
         ungraded_reason: ungraded,
         cold_review,
-        indirect_credit: "[]".into(),
+        indirect_credit: serde_json::to_string(indirect_credit)?,
     })
 }
 
@@ -173,31 +176,6 @@ pub fn evaluate_take(l: &Loaded, raw: &RawTake, target_bpm: f64, th: &Thresholds
     eval::evaluate(&expected, raw, target_bpm, th)
 }
 
-/// Whether a take is the first contact with its material today.
-fn first_contact_today(
-    st: &Store,
-    score_revision: &str,
-    day: &str,
-    before_take: i64,
-    passages: &[Passage],
-) -> Result<bool> {
-    let mine: BTreeSet<usize> = passages
-        .iter()
-        .flat_map(|p| p.written_measures.iter().copied())
-        .collect();
-    for (_, json) in st.earlier_passages(score_revision, day, before_take)? {
-        let earlier: Vec<Passage> = serde_json::from_str(&json)?;
-        if earlier
-            .iter()
-            .flat_map(|p| p.written_measures.iter())
-            .any(|m| mine.contains(m))
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 /// How a new take is to be saved.
 #[derive(Clone, Debug, Default)]
 pub struct TakeSettings {
@@ -260,31 +238,38 @@ pub fn save_take(
     let e = evaluate_take(&l, &raw, target, &s.thresholds);
     let day = practice_day();
     let recorded_at = now();
-    let guided = s.guidance != "none";
-    // Every take already in the log was recorded before this one.
-    let first_contact =
-        first_contact_today(st, &l.row.score_revision, &day, i64::MAX, &e.passages)?;
-    let graded = e.outcome.rating().is_some();
-    // A cold review is unguided, graded, and the first contact of the day.
-    let cold_review = s.cold && !guided && graded && first_contact;
-    let cold_note = match (s.cold, cold_review) {
-        (true, false) if !graded => Some("the take is ungraded"),
-        (true, false) if guided => Some("played with a metronome"),
-        (true, false) => Some("these bars were already played today"),
-        _ => None,
-    };
+    let mode = if s.cold { "cold" } else { "practice" };
+    // The take among the day's others, before it is saved.
+    let mut takes = st.take_exposures(Some((&l.row.score_revision, &day)))?;
+    takes.push(TakeExposure {
+        take_id: i64::MAX,
+        segment_id,
+        score_revision: l.row.score_revision.clone(),
+        practice_day: day.clone(),
+        recorded_at: recorded_at.clone(),
+        mode: mode.into(),
+        guidance: s.guidance.clone(),
+        hands: l.row.hands,
+        passages: serde_json::to_string(&e.passages)?,
+        rating: e.outcome.rating().map(|r| r.to_string().to_lowercase()),
+    });
+    let Assessment {
+        cold_review,
+        cold_note,
+        indirect_credit,
+    } = history::assess(st, &l.score, &takes, i64::MAX)?;
     let (take_id, eval_id) = st.insert_take_with_evaluation(
         &NewTake {
             segment: &l.row,
             recorded_at: &recorded_at,
             practice_day: &day,
-            mode: if s.cold { "cold" } else { "practice" },
+            mode,
             guidance: &s.guidance,
             target_bpm: target,
             source: &s.source,
         },
         &raw,
-        &to_record(&e, cold_review, None)?,
+        &to_record(&e, cold_review, &indirect_credit, None)?,
     )?;
     Ok(SavedTake {
         take_id,
@@ -352,7 +337,23 @@ pub fn reproduce(st: &Store, take_id: i64) -> Result<Reproduced> {
     }
     let th: Thresholds = serde_json::from_str(&stored.record.thresholds)?;
     let evaluation = evaluate_take(&loaded, &raw, row.target_bpm, &th);
-    let record = to_record(&evaluation, stored.record.cold_review, Some(stored.id))?;
+    // Whether it was a cold review, and its credit, worked out again from
+    // the log as it is now, with the passages this evaluation reached.
+    let mut day = st.take_exposures(Some((&row.score_revision, &row.practice_day)))?;
+    for t in day.iter_mut().filter(|t| t.take_id == take_id) {
+        t.passages = serde_json::to_string(&evaluation.passages)?;
+        t.rating = evaluation
+            .outcome
+            .rating()
+            .map(|r| r.to_string().to_lowercase());
+    }
+    let a = history::assess(st, &loaded.score, &day, take_id)?;
+    let record = to_record(
+        &evaluation,
+        a.cold_review,
+        &a.indirect_credit,
+        Some(stored.id),
+    )?;
     let diff = differences(&stored.record, &record);
     Ok(Reproduced {
         row,
