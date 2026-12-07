@@ -1,5 +1,6 @@
 //! Segments: ranges of the unfolded score, and the notes they expect.
 
+use crate::ties::TieChains;
 use crate::{Hand, Hands, OccurrenceId, Position, Score, Unsupported, Q};
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
@@ -170,14 +171,13 @@ impl Segment {
     pub fn expected_notes(&self, score: &Score) -> Vec<ExpectedNote> {
         let seg_start = score.unfolded_start[self.start];
         let mut out: Vec<ExpectedNote> = Vec::new();
-        // Open ties within the segment: (part, staff, pitch) -> (index in `out`, end onset).
-        // Tracking ties directly over the segment's unfolded range ensures:
+        // Ties are followed over the segment's own unfolded range, with heads
+        // by their index in `out`, so that:
         // - a tie entering `self.start` from outside is played as a single fresh attack
         //   whose duration covers all continuations inside the segment;
         // - a tie leaving `self.end` does not inflate duration with bars outside the segment;
         // - different passes of a repeat never overwrite each other's tie chains.
-        let mut open: std::collections::HashMap<(usize, u32, u8), (usize, Q)> =
-            std::collections::HashMap::new();
+        let mut chains: TieChains<usize> = TieChains::new();
         for u in self.start..=self.end {
             let um = score.unfolded[u];
             let m_start = score.unfolded_start[u];
@@ -192,42 +192,24 @@ impl Segment {
             for n in m_notes {
                 let pitch = n.pitch.unwrap();
                 let onset = m_start - seg_start + n.offset;
-                let key = (n.part, n.staff, pitch);
-                let mut continued = false;
-                if n.tie_stop {
-                    if let Some(&(idx, end)) = open.get(&key) {
-                        if end == onset {
-                            out[idx].duration += n.duration;
-                            continued = true;
-                            if n.tie_start {
-                                open.insert(key, (idx, onset + n.duration));
-                            } else {
-                                open.remove(&key);
-                            }
-                        }
-                    }
+                if let Some(idx) = chains.continues(n, onset, |_| true) {
+                    out[idx].duration += n.duration;
+                    continue;
                 }
-                if !continued {
-                    let idx = out.len();
-                    out.push(ExpectedNote {
-                        occurrence: OccurrenceId {
-                            note: n.id,
-                            pass: um.pass,
-                        },
-                        pitch,
-                        hand: n.hand,
-                        onset,
-                        duration: n.duration,
-                        staccato: n.staccato,
-                        measure: um.measure,
-                        position: score.position(u, n.offset),
-                    });
-                    if n.tie_start {
-                        open.insert(key, (idx, onset + n.duration));
-                    } else {
-                        open.remove(&key);
-                    }
-                }
+                chains.attack(n, onset, out.len());
+                out.push(ExpectedNote {
+                    occurrence: OccurrenceId {
+                        note: n.id,
+                        pass: um.pass,
+                    },
+                    pitch,
+                    hand: n.hand,
+                    onset,
+                    duration: n.duration,
+                    staccato: n.staccato,
+                    measure: um.measure,
+                    position: score.position(u, n.offset),
+                });
             }
         }
         out.sort_by(|a, b| {

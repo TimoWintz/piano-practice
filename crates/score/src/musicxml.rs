@@ -6,6 +6,7 @@
 //! to play but is not modelled (grace notes, ornaments, D.C./D.S. jumps, two
 //! voices in one hand...) is listed in [`Score::unsupported`].
 
+use crate::ties::TieChains;
 use crate::unfold::unfold;
 use crate::{Hand, Measure, NoteId, Score, TimeSig, UnfoldedMeasure, Unsupported, WrittenNote, Q};
 use anyhow::{anyhow, bail, Context, Result};
@@ -285,7 +286,6 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
                             tie_stop: tie_stop && !rest,
                             staccato,
                             tied_from: None,
-                            sounding: dur,
                         });
                     }
                     "backup" => {
@@ -498,8 +498,7 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
     })
 }
 
-/// Merge tied notes: continuations are not new attacks, and the head's
-/// sounding duration covers the whole tie.
+/// Link tied notes: continuations are not new attacks.
 ///
 /// Ties are followed in the unfolded order, so a tie from the bar before a
 /// repeat into a second ending links to its head on that pass.
@@ -511,43 +510,20 @@ fn link_ties(unfolded: &[UnfoldedMeasure], unfolded_start: &[Q], notes: &mut [Wr
     for v in by_measure.values_mut() {
         v.sort_by_key(|&i| (notes[i].offset, notes[i].id));
     }
-    // key -> (head index, end of the chain so far, length of the chain)
-    let mut open: HashMap<(usize, u32, u8), (usize, Q, Q)> = HashMap::new();
+    // Heads by their index in `notes`.
+    let mut chains: TieChains<usize> = TieChains::new();
     for (u, um) in unfolded.iter().enumerate() {
         let Some(ids) = by_measure.get(&um.measure) else {
             continue;
         };
         for &i in ids {
-            let n = &notes[i];
-            let key = (n.part, n.staff, n.pitch.unwrap());
-            let onset = unfolded_start[u] + n.offset;
-            let (tie_stop, tie_start, dur) = (n.tie_stop, n.tie_start, n.duration);
-            let mut continued = false;
-            if tie_stop {
-                if let Some(&(head, end, len)) = open.get(&key) {
-                    if end == onset && head != i {
-                        let len = len + dur;
-                        if len > notes[head].sounding {
-                            notes[head].sounding = len;
-                        }
-                        if notes[i].tied_from.is_none() {
-                            notes[i].tied_from = Some(notes[head].id);
-                        }
-                        continued = true;
-                        if tie_start {
-                            open.insert(key, (head, onset + dur, len));
-                        } else {
-                            open.remove(&key);
-                        }
-                    }
+            let onset = unfolded_start[u] + notes[i].offset;
+            match chains.continues(&notes[i], onset, |head| head != i) {
+                Some(head) => {
+                    let head_id = notes[head].id;
+                    notes[i].tied_from.get_or_insert(head_id);
                 }
-            }
-            if !continued {
-                if tie_start {
-                    open.insert(key, (i, onset + dur, dur));
-                } else {
-                    open.remove(&key);
-                }
+                None => chains.attack(&notes[i], onset, i),
             }
         }
     }

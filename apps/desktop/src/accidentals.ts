@@ -102,7 +102,9 @@ export function withAccidentals(xml: string): string {
             notes.push({
               note: el,
               staff,
-              onset,
+              // Rounded, so that float error in the sums of divided
+              // durations cannot set apart notes struck together.
+              onset: Math.round(onset * 1e6) / 1e6,
               order: notes.length,
               step: child(pitch, "step")?.textContent?.trim() ?? "",
               octave: child(pitch, "octave")?.textContent?.trim() ?? "",

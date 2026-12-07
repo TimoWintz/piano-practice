@@ -7,7 +7,7 @@
 
 use anyhow::{anyhow, Context, Result};
 use midi_io::{CaptureFailure, RawTake, TimedMessage};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 pub use score::Hands;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -283,15 +283,20 @@ impl Store {
     fn init(mut conn: Connection) -> Result<Store> {
         // The CLI and the desktop app may use one log at the same time.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Outside the transaction: SQLite ignores it inside one.
+        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        // Write-locked from the start, so two programs opening a new log at
+        // once take turns rather than both deciding to create it.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // Check the schema version before making any changes, so an older
         // binary never mutates a database created by a newer schema.
-        let has_meta: bool = conn.query_row(
+        let has_meta: bool = tx.query_row(
             "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'meta'",
             [],
             |r| r.get(0),
         )?;
         let version: Option<String> = if has_meta {
-            conn.query_row(
+            tx.query_row(
                 "SELECT value FROM meta WHERE key = 'schema_version'",
                 [],
                 |r| r.get(0),
@@ -301,14 +306,15 @@ impl Store {
             None
         };
         if let Some(ref v) = version {
-            if !matches!(v.as_str(), "1" | "2" | "3" | "4") {
+            if !v
+                .parse::<i64>()
+                .is_ok_and(|n| (1..=SCHEMA_VERSION).contains(&n))
+            {
                 return Err(anyhow!(
                     "database schema version {v} is not supported (expected {SCHEMA_VERSION})"
                 ));
             }
         }
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
-        let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA)?;
         for t in APPEND_ONLY {
             tx.execute_batch(&format!(
@@ -346,6 +352,8 @@ impl Store {
             }
         }
         tx.commit()?;
+        // After the version check, and outside any transaction.
+        conn.execute_batch("PRAGMA journal_mode = WAL;")?;
         Ok(Store { conn })
     }
 

@@ -598,8 +598,10 @@ async function refreshLibrary() {
   if (state.screen === "practice") renderTopbar();
 }
 
-async function refreshTakes() {
-  state.takes = state.view ? await state.api.takes(state.view.segment_id) : [];
+/** Reload the takes of the segment shown, unless another navigation began meanwhile. */
+async function refreshTakes(gen = navGen) {
+  const takes = state.view ? await state.api.takes(state.view.segment_id) : [];
+  if (gen === navGen) state.takes = takes;
 }
 
 async function selectSegment(id: number): Promise<boolean> {
@@ -620,7 +622,7 @@ async function selectSegment(id: number): Promise<boolean> {
     }
     const piece = currentPiece();
     if (piece) storageSet(lastSegmentsKey(), { ...lastSegments(), [pieceKey(piece)]: id });
-    await refreshTakes();
+    await refreshTakes(gen);
     if (gen !== navGen) return false;
     // The phase first: the top bar reads it (a preview's is drawn differently).
     setPhase({ kind: "ready" });
@@ -1439,6 +1441,8 @@ async function startTake() {
   const s = state.settings;
   score.setResults([], []);
   takeAsked = false;
+  // A segment or preview still loading must not replace the take.
+  navGen++;
   setPhase({ kind: "starting" });
   if (s.keyboard) {
     // Notes held from before the take are not part of it.
@@ -1554,7 +1558,7 @@ async function showReport(takeId: number, saved: Saved | null) {
     const { marks, markers } = resultsOnScore(state.view!, result.evaluation);
     score.setResults(marks, markers);
     setPhase({ kind: "report", result, saved, review: reviewState(result) });
-    await refreshTakes();
+    await refreshTakes(gen);
     if (gen !== navGen) return;
     await refreshLibrary();
   } catch (e) {

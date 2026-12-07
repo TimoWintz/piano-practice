@@ -77,9 +77,8 @@ pub fn capture(opts: &CaptureOptions) -> Result<RawTake> {
         },
     };
     let port_name = names[idx].clone();
-    let start = Instant::now();
     let shared = Arc::new(Mutex::new(Shared {
-        start,
+        start: Instant::now(),
         offset_us: None,
         messages: Vec::new(),
         last_input: None,
@@ -109,6 +108,21 @@ pub fn capture(opts: &CaptureOptions) -> Result<RawTake> {
             (),
         )
         .map_err(|e| anyhow!("could not open MIDI input {port_name:?}: {e}"))?;
+    // Count the take from the moment the port is open. A message that came
+    // in while it opened is moved onto the new clock with the offset.
+    let start = {
+        let mut s = shared.lock().unwrap();
+        let now = Instant::now();
+        let shift = now.saturating_duration_since(s.start).as_micros();
+        s.start = now;
+        if let Some(offset) = s.offset_us.as_mut() {
+            *offset += shift as i128;
+        }
+        for m in &mut s.messages {
+            m.t_us = m.t_us.saturating_sub(shift as u64);
+        }
+        now
+    };
 
     if let Some(tx) = &opts.started {
         let _ = tx.send((start, port_name.clone()));

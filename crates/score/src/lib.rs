@@ -9,6 +9,7 @@
 mod musicxml;
 mod pitch;
 mod segment;
+mod ties;
 mod unfold;
 
 pub use musicxml::{load_file, parse_musicxml};
@@ -187,8 +188,6 @@ pub struct WrittenNote {
     pub staccato: bool,
     /// Set when this note continues a tie: it is not a new attack.
     pub tied_from: Option<NoteId>,
-    /// Sounding duration including tied continuations (heads only).
-    pub sounding: Q,
 }
 
 /// Notation the levels 1–3 evaluator does not handle.
