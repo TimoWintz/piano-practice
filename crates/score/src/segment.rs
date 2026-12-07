@@ -169,42 +169,65 @@ impl Segment {
 
     pub fn expected_notes(&self, score: &Score) -> Vec<ExpectedNote> {
         let seg_start = score.unfolded_start[self.start];
-        let mut out = Vec::new();
+        let mut out: Vec<ExpectedNote> = Vec::new();
+        // Open ties within the segment: (part, staff, pitch) -> (index in `out`, end onset).
+        // Tracking ties directly over the segment's unfolded range ensures:
+        // - a tie entering `self.start` from outside is played as a single fresh attack
+        //   whose duration covers all continuations inside the segment;
+        // - a tie leaving `self.end` does not inflate duration with bars outside the segment;
+        // - different passes of a repeat never overwrite each other's tie chains.
+        let mut open: std::collections::HashMap<(usize, u32, u8), (usize, Q)> =
+            std::collections::HashMap::new();
         for u in self.start..=self.end {
             let um = score.unfolded[u];
             let m_start = score.unfolded_start[u];
-            for n in score
+            let mut m_notes: Vec<&crate::WrittenNote> = score
                 .notes
                 .iter()
-                .filter(|n| n.measure == um.measure && self.hands.includes(n.hand))
-            {
-                let Some(pitch) = n.pitch else { continue };
-                let duration = match n.tied_from {
-                    None => n.sounding,
-                    Some(head) => {
-                        // A tie into the first bar from outside the segment is
-                        // played as a fresh attack.
-                        let head_measure = score.note(head).measure;
-                        if u == self.start && head_measure != um.measure {
-                            n.duration
-                        } else {
-                            continue;
+                .filter(|n| {
+                    n.measure == um.measure && n.pitch.is_some() && self.hands.includes(n.hand)
+                })
+                .collect();
+            m_notes.sort_by_key(|n| (n.offset, n.id));
+            for n in m_notes {
+                let pitch = n.pitch.unwrap();
+                let onset = m_start - seg_start + n.offset;
+                let key = (n.part, n.staff, pitch);
+                let mut continued = false;
+                if n.tie_stop {
+                    if let Some(&(idx, end)) = open.get(&key) {
+                        if end == onset {
+                            out[idx].duration += n.duration;
+                            continued = true;
+                            if n.tie_start {
+                                open.insert(key, (idx, onset + n.duration));
+                            } else {
+                                open.remove(&key);
+                            }
                         }
                     }
-                };
-                out.push(ExpectedNote {
-                    occurrence: OccurrenceId {
-                        note: n.id,
-                        pass: um.pass,
-                    },
-                    pitch,
-                    hand: n.hand,
-                    onset: m_start - seg_start + n.offset,
-                    duration,
-                    staccato: n.staccato,
-                    measure: um.measure,
-                    position: score.position(u, n.offset),
-                });
+                }
+                if !continued {
+                    let idx = out.len();
+                    out.push(ExpectedNote {
+                        occurrence: OccurrenceId {
+                            note: n.id,
+                            pass: um.pass,
+                        },
+                        pitch,
+                        hand: n.hand,
+                        onset,
+                        duration: n.duration,
+                        staccato: n.staccato,
+                        measure: um.measure,
+                        position: score.position(u, n.offset),
+                    });
+                    if n.tie_start {
+                        open.insert(key, (idx, onset + n.duration));
+                    } else {
+                        open.remove(&key);
+                    }
+                }
             }
         }
         out.sort_by(|a, b| {

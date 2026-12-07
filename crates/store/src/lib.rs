@@ -199,6 +199,13 @@ pub struct TakeRow {
     pub source: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SegmentTakeStats {
+    pub takes: usize,
+    pub last_take: Option<i64>,
+    pub last_grade: Option<String>,
+}
+
 pub struct NewTake<'a> {
     pub segment: &'a SegmentRow,
     pub recorded_at: &'a str,
@@ -273,59 +280,72 @@ impl Store {
         Self::init(Connection::open_in_memory()?)
     }
 
-    fn init(conn: Connection) -> Result<Store> {
+    fn init(mut conn: Connection) -> Result<Store> {
         // The CLI and the desktop app may use one log at the same time.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
-        conn.execute_batch(SCHEMA)?;
+        // Check the schema version before making any changes, so an older
+        // binary never mutates a database created by a newer schema.
+        let has_meta: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'meta'",
+            [],
+            |r| r.get(0),
+        )?;
+        let version: Option<String> = if has_meta {
+            conn.query_row(
+                "SELECT value FROM meta WHERE key = 'schema_version'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?
+        } else {
+            None
+        };
+        if let Some(ref v) = version {
+            if !matches!(v.as_str(), "1" | "2" | "3" | "4") {
+                return Err(anyhow!(
+                    "database schema version {v} is not supported (expected {SCHEMA_VERSION})"
+                ));
+            }
+        }
+        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        let tx = conn.transaction()?;
+        tx.execute_batch(SCHEMA)?;
         for t in APPEND_ONLY {
-            conn.execute_batch(&format!(
+            tx.execute_batch(&format!(
                 "CREATE TRIGGER IF NOT EXISTS {t}_no_update BEFORE UPDATE ON {t} \
                  BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;\n\
                  CREATE TRIGGER IF NOT EXISTS {t}_no_delete BEFORE DELETE ON {t} \
                  BEGIN SELECT RAISE(ABORT, 'the event log is append-only'); END;"
             ))?;
         }
-        let version: Option<String> = conn
-            .query_row(
-                "SELECT value FROM meta WHERE key = 'schema_version'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()?;
-        match version {
-            None => {
-                conn.execute(
-                    "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
-                    [SCHEMA_VERSION.to_string()],
-                )?;
-            }
-            Some(v) if v == SCHEMA_VERSION.to_string() => {}
-            // Versions 2 and 4 added tables, made above; version 3 columns, below.
-            Some(v) if v == "1" || v == "2" || v == "3" => {
-                conn.execute(
-                    "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
-                    [SCHEMA_VERSION.to_string()],
-                )?;
-            }
-            Some(v) => {
-                return Err(anyhow!(
-                    "database schema version {v} is not supported (expected {SCHEMA_VERSION})"
-                ))
-            }
-        }
         // Version 3 added the segments' hands and tempo share.
-        let has_hands: bool = conn.query_row(
+        let has_hands: bool = tx.query_row(
             "SELECT COUNT(*) > 0 FROM pragma_table_info('segments') WHERE name = 'hands'",
             [],
             |r| r.get(0),
         )?;
         if !has_hands {
-            conn.execute_batch(
+            tx.execute_batch(
                 "ALTER TABLE segments ADD COLUMN hands TEXT NOT NULL DEFAULT 'both';
                  ALTER TABLE segments ADD COLUMN tempo_percent INTEGER NOT NULL DEFAULT 100;",
             )?;
         }
+        match version {
+            None => {
+                tx.execute(
+                    "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
+                    [SCHEMA_VERSION.to_string()],
+                )?;
+            }
+            Some(ref v) if v == &SCHEMA_VERSION.to_string() => {}
+            Some(_) => {
+                tx.execute(
+                    "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
+                    [SCHEMA_VERSION.to_string()],
+                )?;
+            }
+        }
+        tx.commit()?;
         Ok(Store { conn })
     }
 
@@ -413,6 +433,13 @@ impl Store {
             "SELECT revision, title FROM scores WHERE substr(revision, 1, length(?1)) = ?1 ORDER BY imported_at",
         )?;
         let rows = st.query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// All stored score revisions mapped to their titles, in one query.
+    pub fn score_titles(&self) -> Result<std::collections::HashMap<String, String>> {
+        let mut st = self.conn.prepare("SELECT revision, title FROM scores")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -559,16 +586,20 @@ impl Store {
         })
     }
 
-    pub fn take(&self, id: i64) -> Result<(TakeRow, RawTake)> {
-        let row = self
-            .conn
+    /// Metadata of one take, without reading its MIDI messages.
+    pub fn take_row(&self, id: i64) -> Result<TakeRow> {
+        self.conn
             .query_row(
                 &format!("SELECT {} FROM takes WHERE id = ?1", Self::TAKE_COLS),
                 [id],
                 Self::take_from_row,
             )
             .optional()?
-            .ok_or_else(|| anyhow!("no take with id {id}"))?;
+            .ok_or_else(|| anyhow!("no take with id {id}"))
+    }
+
+    pub fn take(&self, id: i64) -> Result<(TakeRow, RawTake)> {
+        let row = self.take_row(id)?;
         let (device, end_us, f_at, f_reason): (Option<String>, i64, Option<i64>, Option<String>) = self.conn.query_row(
             "SELECT device, end_us, capture_failure_at_us, capture_failure_reason FROM takes WHERE id = ?1",
             [id],
@@ -607,6 +638,37 @@ impl Store {
         );
         let mut st = self.conn.prepare(&sql)?;
         let rows = st.query_map([segment], Self::take_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Take count, latest take id and latest grade for every segment that has
+    /// at least one take, in a single query.
+    pub fn segment_take_stats(&self) -> Result<std::collections::HashMap<i64, SegmentTakeStats>> {
+        let mut st = self.conn.prepare(
+            "SELECT g.segment_id,
+                    g.take_count,
+                    g.last_take,
+                    (SELECT COALESCE(e.rating, 'ungraded')
+                     FROM evaluations e
+                     WHERE e.take_id = g.last_take
+                     ORDER BY e.id DESC
+                     LIMIT 1) AS last_grade
+             FROM (
+                 SELECT segment_id, COUNT(*) AS take_count, MAX(id) AS last_take
+                 FROM takes
+                 GROUP BY segment_id
+             ) g",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                SegmentTakeStats {
+                    takes: r.get::<_, i64>(1)? as usize,
+                    last_take: Some(r.get::<_, i64>(2)?),
+                    last_grade: r.get(3)?,
+                },
+            ))
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -1296,5 +1358,106 @@ mod migration {
             })
             .collect();
         assert_eq!(held, [false, false, false, true, false, false, false, true]);
+    }
+
+    #[test]
+    fn future_schema_version_is_rejected_without_mutating_the_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("future.sqlite3");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO meta VALUES ('schema_version', '99');",
+            )
+            .unwrap();
+        }
+        let err = Store::open(&path).err().unwrap();
+        assert!(err.to_string().contains("schema version 99"), "{err}");
+        // Only the original `meta` table should exist; no tables or triggers added.
+        let objects: Vec<String> = {
+            let conn = Connection::open(&path).unwrap();
+            let mut st = conn
+                .prepare("SELECT name FROM sqlite_master ORDER BY name")
+                .unwrap();
+            st.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        assert_eq!(objects, ["meta", "sqlite_autoindex_meta_1"]);
+    }
+
+    #[test]
+    fn file_store_uses_wal_and_aggregates_segment_stats() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log.sqlite3");
+        let mut s = Store::open(&path).unwrap();
+        let mode: String = s
+            .conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
+
+        s.put_score("rev1", "Piece 1", None, "<x/>", "now").unwrap();
+        assert_eq!(
+            s.score_titles().unwrap().get("rev1").map(String::as_str),
+            Some("Piece 1")
+        );
+
+        let (seg, _) = s
+            .put_segment(
+                &NewSegment {
+                    score_revision: "rev1",
+                    name: "A",
+                    spec: "1",
+                    unfolded_start: 0,
+                    unfolded_end: 0,
+                    target_bpm: 90.0,
+                    hands: Hands::Both,
+                    tempo_percent: 100,
+                },
+                "now",
+            )
+            .unwrap();
+        assert!(s.segment_take_stats().unwrap().is_empty());
+
+        let nt = NewTake {
+            segment: &seg,
+            recorded_at: "now",
+            practice_day: "2026-12-07",
+            mode: "cold",
+            guidance: "none",
+            target_bpm: 90.0,
+            source: "live",
+        };
+        let (t1, _) = s
+            .insert_take_with_evaluation(&nt, &RawTake::default(), &tests::eval_record())
+            .unwrap();
+        let mut graded = tests::eval_record();
+        graded.rating = Some("hard".into());
+        graded.ungraded_reason = None;
+        let (t2, e2) = s
+            .insert_take_with_evaluation(&nt, &RawTake::default(), &graded)
+            .unwrap();
+        // Append a newer evaluation replacing e2.
+        let mut newer = graded.clone();
+        newer.replaces = Some(e2);
+        newer.rating = Some("good".into());
+        s.insert_evaluation(t2, &newer).unwrap();
+
+        let row = s.take_row(t1).unwrap();
+        assert_eq!(row.id, t1);
+        assert_eq!(row.segment_id, seg.id);
+
+        let stats = s.segment_take_stats().unwrap();
+        assert_eq!(
+            stats.get(&seg.id),
+            Some(&SegmentTakeStats {
+                takes: 2,
+                last_take: Some(t2),
+                last_grade: Some("good".into()),
+            })
+        );
     }
 }

@@ -718,7 +718,7 @@ pub fn evaluate(
             if let Some(off) = p.off_us {
                 let written_ms = score::q_to_f64(expected[e].duration) * play_q_ms;
                 if written_ms > 0.0 {
-                    let ratio = (off - p.on_us) as f64 / 1000.0 / written_ms;
+                    let ratio = off.saturating_sub(p.on_us) as f64 / 1000.0 / written_ms;
                     ratios.push(ratio);
                     if expected[e].staccato && ratio > th.staccato_max_ratio {
                         staccato_held.push(expected[e].position.clone());

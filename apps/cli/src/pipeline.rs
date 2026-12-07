@@ -309,7 +309,7 @@ pub fn replay(st: &Store, take_id: i64, append: bool, json: bool) -> Result<bool
 }
 
 pub fn show(st: &Store, take_id: i64, json: bool) -> Result<()> {
-    let (row, _) = st.take(take_id)?;
+    let row = st.take_row(take_id)?;
     let evals = st.evaluations(take_id)?;
     let latest = evals
         .last()

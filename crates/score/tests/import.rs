@@ -237,3 +237,71 @@ fn one_hand_segments_expect_that_hand_only() {
         assert_eq!(notes.len(), all.iter().filter(|n| n.hand == hand).count());
     }
 }
+
+#[test]
+fn ties_crossing_segment_boundaries_resolve_within_segment() {
+    // Bar 1: C4 whole (tie start)
+    // Bar 2: C4 half (tie stop + start), C4 half (tie stop + start)
+    // Bar 3: C4 half (tie stop), D4 half
+    let xml = r#"<?xml version="1.0"?>
+<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><tie type="start"/></note></measure>
+<measure number="2">
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><tie type="stop"/><tie type="start"/></note>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><tie type="stop"/><tie type="start"/></note></measure>
+<measure number="3">
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><tie type="stop"/></note>
+<note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration></note></measure>
+</part></score-partwise>"#;
+    let score = score::parse_musicxml(xml).unwrap();
+
+    // Segment 2-3: tie entering bar 2 is ONE fresh attack lasting 2 + 2 + 2 = 6 quarters,
+    // followed by D4 in bar 3.
+    let seg23 = Segment::resolve(&score, "2-3")
+        .unwrap()
+        .expected_notes(&score);
+    assert_eq!(seg23.len(), 2, "{seg23:?}");
+    assert_eq!(seg23[0].position.bar, "2");
+    assert_eq!(seg23[0].position.beat, 1.0);
+    assert_eq!(seg23[0].duration, score::Q::from_integer(6));
+    assert_eq!(seg23[1].position.bar, "3");
+    assert_eq!(seg23[1].position.beat, 3.0);
+
+    // Segment 1: tie leaving bar 1 stops at the end of bar 1 (4 quarters, not 10).
+    let seg1 = Segment::resolve(&score, "1")
+        .unwrap()
+        .expected_notes(&score);
+    assert_eq!(seg1.len(), 1);
+    assert_eq!(seg1[0].duration, score::Q::from_integer(4));
+}
+
+#[test]
+fn ties_into_different_endings_keep_each_pass_duration() {
+    // Bar 1: C4 whole (tie start)
+    // Ending 1 (bar 2): C4 half (tie stop), D4 half
+    // Ending 2 (bar 3): C4 whole (tie stop)
+    let xml = r#"<?xml version="1.0"?>
+<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><barline location="left"><repeat direction="forward"/></barline>
+<attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><tie type="start"/></note></measure>
+<measure number="2"><barline location="left"><ending number="1" type="start"/></barline>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><tie type="stop"/></note>
+<note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration></note>
+<barline location="right"><ending number="1" type="stop"/><repeat direction="backward"/></barline></measure>
+<measure number="3"><barline location="left"><ending number="2" type="start"/></barline>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><tie type="stop"/></note>
+<barline location="right"><ending number="2" type="discontinue"/></barline></measure>
+</part></score-partwise>"#;
+    let score = score::parse_musicxml(xml).unwrap();
+    let notes = Segment::resolve(&score, "all")
+        .unwrap()
+        .expected_notes(&score);
+    let c4s: Vec<_> = notes.iter().filter(|n| n.pitch == 60).collect();
+    assert_eq!(c4s.len(), 2, "{notes:?}");
+    assert_eq!(c4s[0].position.pass, 1);
+    assert_eq!(c4s[0].duration, score::Q::from_integer(6));
+    assert_eq!(c4s[1].position.pass, 2);
+    assert_eq!(c4s[1].duration, score::Q::from_integer(8));
+}
