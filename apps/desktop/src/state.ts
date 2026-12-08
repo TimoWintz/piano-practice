@@ -1,0 +1,118 @@
+// What the window shows: one state object, the score pane, and setPhase
+// and setScreen, through which every change of phase or screen goes.
+
+import type { Backend } from "./api";
+import { loadFilter } from "./catalogue";
+import { $, h } from "./dom";
+import { VirtualPiano } from "./keys";
+import { renderLibrary } from "./library";
+import { renderPanel } from "./panel";
+import { type Phase, type Screen, isFocus } from "./phase";
+import { renderTopbar } from "./practice";
+import { ScoreView } from "./score";
+import { loadSettings, storageGet } from "./storage";
+import { Synth } from "./synth";
+import type { Library, Ports, Profiles, SegmentView, TakeSummary } from "./types";
+
+export const state = {
+  api: null as unknown as Backend,
+  library: null as Library | null,
+  /** What the library shows, and in what order; kept between runs. */
+  filter: loadFilter(storageGet("libraryView")),
+  /** The library's pieces that match the filter, in its order: indices into
+   * library.pieces, as the backend arranged them. */
+  shown: [] as number[],
+  /** The library's level, tag and order controls are shown. */
+  filtersOpen: false,
+  screen: "library" as Screen,
+  view: null as SegmentView | null,
+  ports: null as Ports | null,
+  portsError: null as string | null,
+  /** The Settings sheet is open. */
+  settingsShown: false,
+  /** The players on this computer, and the one whose pieces are shown. */
+  profiles: null as Profiles | null,
+  /** The Profiles sheet is open. */
+  profilesShown: false,
+  /** A name being typed in the Profiles sheet: for a new profile, or the open one's. */
+  profileEdit: null as { mode: "new" | "rename"; name: string } | null,
+  /** A change to the profiles is on its way: nothing else can start until it is done. */
+  profileBusy: false,
+  /** Why the last change in the Profiles sheet did not go through. */
+  profileMessage: null as string | null,
+  /** "Take options" as last opened or closed, kept while the panel is redrawn. */
+  optionsOpen: false,
+  takes: [] as TakeSummary[],
+  tempo: null as number | null,
+  settings: loadSettings(),
+  phase: { kind: "empty" } as Phase,
+  error: null as string | null,
+  /** The computer keyboard as a piano, while keyboard mode is on. */
+  piano: null as VirtualPiano | null,
+  keyLabel: ((c: string) => c) as (code: string) => string,
+  /** A take from the computer keyboard is running: notes go to the recorder. */
+  keyTake: false,
+};
+
+export let score: ScoreView;
+
+/** The score pane, made once the page is there. */
+export function initScore(view: ScoreView) {
+  score = view;
+}
+
+export const synth = new Synth();
+
+let ticker = 0;
+
+export function setPhase(p: Phase) {
+  state.phase = p;
+  if (p.kind !== "starting" && p.kind !== "recording") state.keyTake = false;
+  if (p.kind !== "recording") score.setNow(null);
+  clearInterval(ticker);
+  if (p.kind === "recording") ticker = window.setInterval(renderPanel, 250);
+  const focus = isFocus(p);
+  $("app").classList.toggle("focus", focus);
+  void score.setLarge(focus);
+  renderPanel();
+}
+
+export function setScreen(s: Screen) {
+  state.screen = s;
+  $("app").dataset.screen = s;
+  if (s === "library") renderLibrary();
+  else renderTopbar();
+}
+
+export function fail(e: unknown) {
+  state.error = e instanceof Error ? e.message : String(e);
+  renderError();
+}
+
+export function renderError() {
+  const el = $("error");
+  el.hidden = !state.error;
+  el.innerHTML = "";
+  if (state.error) {
+    el.append(h("span", {}, state.error), h("button", { class: "ghost", onclick: () => ((state.error = null), renderError()) }, "Dismiss"));
+  }
+}
+
+/** Counts segment/preview/report/profile navigations so an older async load
+ * cannot overwrite a newer selection. */
+let navGen = 0;
+
+/** A navigation starts: its number. */
+export function nav(): number {
+  return ++navGen;
+}
+
+/** Whether navigation `gen` is still the latest. */
+export function navIs(gen: number): boolean {
+  return gen === navGen;
+}
+
+/** The latest navigation's number. */
+export function navNow(): number {
+  return navGen;
+}
