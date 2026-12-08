@@ -172,8 +172,9 @@ export function mockBackend(): Backend {
       for (let i = 0; i < n; i++) {
         at(400 + i * beat, () => h.event({ event: "count", n: (i % s.cue.beats_per_bar) + 1, i, of: n }));
       }
-      const play = 400 + n * beat;
-      at(play, () => h.event({ event: n ? "play" : "ready" }));
+      const lead = n ? (s.cue.lead_in ?? n * s.cue.beat) * (beat / s.cue.beat) : 0;
+      const play = 400 + lead;
+      at(play, () => h.event(n ? { event: "play", beat: null } : { event: "ready" }));
       // The bars at the take's tempo, then the end one beat after the last.
       const scale = (s.target_bpm / (req.tempo ?? s.target_bpm)) * 1000;
       s.cue.bars.forEach((b, index) => at(play + b.start * scale, () => h.event({ event: "bar", index, measure: b.measure, pass: b.pass })));

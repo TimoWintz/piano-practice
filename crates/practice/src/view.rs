@@ -88,20 +88,24 @@ pub fn note_table(score: &Score) -> Vec<NoteEntry> {
     let parts = score
         .notes
         .iter()
-        .map(|n| n.part)
+        .map(|n| n.part + 1)
         .max()
-        .map_or(0, |p| p + 1);
-    // Staves before each part, so staff numbers run across parts.
+        .unwrap_or(0)
+        .max(score.parts.len());
+    // Staves before each part, so staff numbers run across parts as the
+    // engraving numbers them: by the staves a part declares, even one it
+    // leaves empty.
     let mut offset = vec![0u32; parts + 1];
     for p in 0..parts {
-        let staves = score
+        let declared = score.parts.get(p).map_or(1, |i| i.staves);
+        let used = score
             .notes
             .iter()
             .filter(|n| n.part == p)
             .map(|n| n.staff)
             .max()
             .unwrap_or(1);
-        offset[p + 1] = offset[p] + staves;
+        offset[p + 1] = offset[p] + declared.max(used);
     }
     score
         .notes
@@ -326,6 +330,37 @@ mod tests {
         let first_rh = t.iter().find(|n| n.staff == 1).unwrap();
         assert_eq!((first_rh.bar.as_str(), first_rh.beat), ("1", 1.0));
         assert_eq!(first_rh.hand, Hand::Right);
+    }
+
+    #[test]
+    fn note_table_counts_a_parts_declared_staves_even_if_one_is_empty() {
+        // The primo declares two staves but writes only in the upper one:
+        // the secondo's staves are still 3 and 4 in the engraving.
+        let part = |id: &str, notes: &str| {
+            format!(
+                r#"<part id="{id}"><measure number="1"><attributes><divisions>1</divisions><staves>2</staves></attributes>{notes}</measure></part>"#
+            )
+        };
+        let note = |step: &str, octave: u8, staff: u32| {
+            format!(
+                "<note><pitch><step>{step}</step><octave>{octave}</octave></pitch><duration>4</duration><staff>{staff}</staff></note>"
+            )
+        };
+        let xml = format!(
+            r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"><part-name>Primo</part-name></score-part><score-part id="P2"><part-name>Secondo</part-name></score-part></part-list>{}{}</score-partwise>"#,
+            part("P1", &note("C", 5, 1)),
+            part(
+                "P2",
+                &format!(
+                    "{}<backup><duration>4</duration></backup>{}",
+                    note("G", 3, 1),
+                    note("C", 2, 2)
+                )
+            )
+        );
+        let t = note_table(&score::parse_musicxml(&xml).unwrap());
+        let staves: Vec<_> = t.iter().map(|n| (n.staff, n.accompaniment)).collect();
+        assert_eq!(staves, [(1, false), (3, true), (4, true)]);
     }
 
     /// The desktop app's note-mapping test reads these tables; this keeps

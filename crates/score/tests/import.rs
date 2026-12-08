@@ -592,3 +592,45 @@ fn bars_key_names_written_measures_and_passes() {
     assert!(key.starts_with("0.1 "), "{key}");
     assert!(key.contains(".2"), "{key}");
 }
+
+#[test]
+fn an_accompaniments_notation_does_not_block_the_players_bars() {
+    // An ornament and a grace note in the secondo's bar 1, a fermata in the
+    // primo's.
+    let secondo = r#"<note><grace/><pitch><step>A</step><octave>3</octave></pitch><staff>1</staff></note><note><pitch><step>G</step><octave>3</octave></pitch><duration>2</duration><staff>1</staff><notations><ornaments><trill-mark/></ornaments></notations></note>"#;
+    let primo = r#"<note><pitch><step>C</step><octave>5</octave></pitch><duration>2</duration><staff>1</staff><notations><fermata/></notations></note>"#;
+    let xml = format!(
+        r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"><part-name>Secondo</part-name></score-part><score-part id="P2"><part-name>Primo</part-name></score-part></part-list>
+<part id="P1"><measure number="1"><attributes><divisions>1</divisions><staves>2</staves></attributes>{secondo}</measure></part>
+<part id="P2"><measure number="1"><attributes><divisions>1</divisions><staves>2</staves></attributes>{primo}</measure></part></score-partwise>"#
+    );
+    let score = score::parse_musicxml(&xml).unwrap();
+    let what: Vec<_> = score.unsupported.iter().map(|u| u.what.as_str()).collect();
+    assert_eq!(what, ["fermata"]);
+}
+
+#[test]
+fn one_staff_parts_named_for_a_duet_are_not_one_piano() {
+    let part = |id: &str, step: &str| {
+        format!(
+            r#"<part id="{id}"><measure number="1"><attributes><divisions>1</divisions><clef><sign>G</sign></clef></attributes>{}</measure></part>"#,
+            pitched(step, 5, 4, "")
+        )
+    };
+    for (first, second, played) in [
+        ("Secondo", "Primo", 1),
+        ("Primo", "Piano", 0),
+        ("Flute", "Secondo", 0),
+    ] {
+        let xml = format!(
+            r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"><part-name>{first}</part-name></score-part><score-part id="P2"><part-name>{second}</part-name></score-part></part-list>{}{}</score-partwise>"#,
+            part("P1", "C"),
+            part("P2", "E")
+        );
+        let score = score::parse_musicxml(&xml).unwrap();
+        let roles: Vec<_> = score.parts.iter().map(|p| p.accompaniment).collect();
+        assert_eq!(roles, [played != 0, played != 1], "{first}/{second}");
+        let notes: Vec<_> = score.played_notes().map(|n| (n.part, n.hand)).collect();
+        assert_eq!(notes, [(played, Hand::Right)], "{first}/{second}");
+    }
+}

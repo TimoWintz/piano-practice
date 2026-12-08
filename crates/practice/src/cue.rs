@@ -102,6 +102,11 @@ pub struct Cue {
     pub beats_per_bar: u32,
     /// Clicks before the first beat of the segment.
     pub count_in_clicks: u32,
+    /// From the first count-in click to the segment's start. A whole number
+    /// of beats, unless the segment opens with a pickup shorter than a beat
+    /// or starting between beats: then it starts off the last click.
+    #[serde(with = "secs")]
+    pub lead_in: Duration,
     count_in_bars: u32,
     pickup_beats: u32,
     /// Lowest and highest pitch of the segment, for a virtual piano.
@@ -195,7 +200,8 @@ pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
     let beat_q = time.beat_len();
     let map = TimeMap::new(score, l.segment.start, l.segment.end, target_bpm);
     let at = |q: Q| map.at(q);
-    let beat = at(beat_q);
+    // The count-in is at the target tempo, whatever comes in the first bar.
+    let beat = Duration::from_secs_f64(score::q_to_f64(beat_q) * 60.0 / target_bpm);
     let seg_start = score.unfolded_start[l.segment.start];
     let mut clicks = Vec::new();
     let mut changes = Vec::new();
@@ -219,20 +225,18 @@ pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
                     }
                 ));
             }
-            // A short opening bar holds the last beats of its time signature.
-            let first_n = if m.implicit && m.duration < m.time.measure_len() {
-                let missing = (m.time.measure_len() - m.duration) / m.time.beat_len();
-                score::q_to_f64(missing).round() as u32
-            } else {
-                0
-            };
-            let mut k = 0;
-            while m.time.beat_len() * Q::from_integer(k as i64) < m.duration {
+            // Clicks fall on the bar's beats. A short opening bar holds the
+            // end of its time signature, so its beats are counted from where
+            // a full bar would have started, and it may start between them.
+            let missing = pickup(m);
+            let beat_len = m.time.beat_len();
+            let mut j = (missing / beat_len).ceil().to_integer();
+            while beat_len * Q::from_integer(j) < missing + m.duration {
                 clicks.push(Click {
-                    at: at(bar_q + m.time.beat_len() * Q::from_integer(k as i64)),
-                    n: first_n + k + 1,
+                    at: at(bar_q + beat_len * Q::from_integer(j) - missing),
+                    n: j as u32 + 1,
                 });
-                k += 1;
+                j += 1;
             }
             CueBar {
                 measure: um.measure,
@@ -257,16 +261,18 @@ pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
     let length = at(score.unfolded_start[last]
         + score.measures[score.unfolded[last].measure].duration
         - seg_start);
-    // A pickup bar starts late: count the beats before it too.
-    let pickup_beats = if first.implicit && first.duration < time.measure_len() {
-        score::q_to_f64((time.measure_len() - first.duration) / beat_q).round() as u32
+    // A pickup bar starts late: count the beats before it too, and start
+    // where it does, which may be between two clicks.
+    let lead_beats = pickup(first) / beat_q;
+    let pickup_beats = lead_beats.ceil().to_integer() as u32;
+    let (count_in_clicks, lead_in) = if count_in_bars == 0 {
+        (0, Duration::ZERO)
     } else {
-        0
-    };
-    let count_in_clicks = if count_in_bars == 0 {
-        0
-    } else {
-        (count_in_bars * time.beats + pickup_beats).max(1)
+        let whole = count_in_bars * time.beats;
+        (
+            (whole + pickup_beats).max(1),
+            beat.mul_f64(whole as f64 + score::q_to_f64(lead_beats)),
+        )
     };
 
     let expected = l.segment.expected_notes(score);
@@ -307,6 +313,7 @@ pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
         beat,
         beats_per_bar: time.beats.max(1),
         count_in_clicks,
+        lead_in,
         count_in_bars,
         pickup_beats,
         range: expected
@@ -324,6 +331,15 @@ pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
             meter.beats.max(1),
         ),
         changes,
+    }
+}
+
+/// How much of a full bar a short opening bar leaves out before it.
+fn pickup(m: &score::Measure) -> Q {
+    if m.implicit && m.duration < m.time.measure_len() {
+        m.time.measure_len() - m.duration
+    } else {
+        Q::from_integer(0)
     }
 }
 
@@ -489,5 +505,49 @@ mod tests {
         // A segment that starts after the change takes its target as is.
         let c = cue(&loaded(&xml, "2-3"), 90.0, 1);
         assert!(close(c.bars[1].start, beat * 2.0));
+    }
+
+    #[test]
+    fn a_pickup_shorter_than_a_beat_starts_between_clicks() {
+        // 4/4 with an eighth-note pickup, at 60 quarters a minute.
+        let xml = r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="0" implicit="yes"><attributes><divisions>2</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+<note><pitch><step>B</step><octave>3</octave></pitch><duration>1</duration></note></measure>
+<measure number="1"><note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration></note></measure>
+</part></score-partwise>"#;
+        let c = cue(&loaded(xml, "0-1"), 60.0, 1);
+        // A bar, then the pickup bar's four beats; the segment starts on
+        // the "and" of the last.
+        assert_eq!(c.count_in_clicks, 8);
+        assert_eq!(c.lead_in, Duration::from_millis(7500));
+        assert_eq!(
+            c.tempo_line(),
+            "4/4 at 60 quarter notes per minute; count-in: 8 beats"
+        );
+        // No click in the pickup; bar 1's beats from half a beat in.
+        let clicks: Vec<_> = c.clicks.iter().map(|k| (k.at.as_millis(), k.n)).collect();
+        assert_eq!(clicks, [(500, 1), (1500, 2), (2500, 3), (3500, 4)]);
+        assert_eq!(c.click(0).n, 1);
+
+        // A quarter-note pickup keeps a whole number of beats.
+        let quarter = xml.replace("<duration>1</duration>", "<duration>2</duration>");
+        let c = cue(&loaded(&quarter, "0-1"), 60.0, 1);
+        assert_eq!((c.count_in_clicks, c.lead_in), (7, Duration::from_secs(7)));
+        assert_eq!((c.clicks[0].at, c.clicks[0].n), (Duration::ZERO, 4));
+    }
+
+    #[test]
+    fn the_count_in_keeps_the_target_tempo_through_an_early_tempo_marking() {
+        // 2/2: a beat is a half note, and the tempo changes a quarter in.
+        let xml = r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><time><beats>2</beats><beat-type>2</beat-type></time></attributes>
+<direction><sound tempo="60"/></direction>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>
+<direction><sound tempo="120"/></direction>
+<note><pitch><step>D</step><octave>4</octave></pitch><duration>3</duration></note></measure>
+</part></score-partwise>"#;
+        let c = cue(&loaded(xml, "1"), 60.0, 1);
+        assert_eq!(c.beat, Duration::from_secs(2));
+        assert_eq!(c.lead_in, Duration::from_secs(4));
     }
 }

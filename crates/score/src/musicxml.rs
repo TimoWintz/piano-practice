@@ -146,6 +146,11 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
         }
     };
 
+    // Notation found in one part's notes, as (part, measure, what): flagged
+    // once the parts the player plays are known, since an accompaniment's
+    // grace notes or ornaments do not change what the player is expected to
+    // play.
+    let mut part_flags: Vec<(usize, usize, &str)> = Vec::new();
     let mut measures: Vec<Measure> = Vec::new();
     let mut content_len: Vec<Q> = Vec::new();
     let mut notes: Vec<WrittenNote> = Vec::new();
@@ -230,7 +235,7 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
                         note_elements += 1;
                         let is_chord = child(el, "chord").is_some();
                         if child(el, "grace").is_some() {
-                            flag(Some(mi), "grace note");
+                            part_flags.push((pi, mi, "grace note"));
                             continue;
                         }
                         let dur_div = parse_int(child_text(el, "duration")).unwrap_or(0);
@@ -248,7 +253,7 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
                         }
                         let rest = child(el, "rest").is_some();
                         if child(el, "unpitched").is_some() {
-                            flag(Some(mi), "unpitched note");
+                            part_flags.push((pi, mi, "unpitched note"));
                             continue;
                         }
                         let pitch = if rest {
@@ -264,7 +269,7 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
                                 .and_then(|a| a.parse::<f64>().ok())
                                 .unwrap_or(0.0);
                             if alter.fract() != 0.0 {
-                                flag(Some(mi), "microtonal alteration");
+                                part_flags.push((pi, mi, "microtonal alteration"));
                             }
                             let octave = parse_int(child_text(p, "octave")).unwrap_or(4) as i32;
                             let base = crate::pitch::step_semitone(step.to_ascii_uppercase())
@@ -295,11 +300,11 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
                                         if d.children().any(|c| {
                                             c.is_element() && !c.has_tag_name("accidental-mark")
                                         }) {
-                                            flag(Some(mi), "ornament");
+                                            part_flags.push((pi, mi, "ornament"));
                                         }
                                     }
-                                    "tremolo" => flag(Some(mi), "tremolo"),
-                                    "fermata" => flag(Some(mi), "fermata"),
+                                    "tremolo" => part_flags.push((pi, mi, "tremolo")),
+                                    "fermata" => part_flags.push((pi, mi, "fermata")),
                                     "tied" if !rest => {
                                         // <tied> mirrors <tie>; use it when <tie> is absent.
                                         match d.attribute("type") {
@@ -501,7 +506,6 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
     }
 
     // Parts and hands.
-    let split_piano = parts.len() == 2 && part_staves.iter().all(|&s| s == 1);
     let names: Vec<String> = parts
         .iter()
         .map(|p| {
@@ -510,11 +514,21 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
                 .map_or_else(String::new, |n| n.trim().to_string())
         })
         .collect();
-    let player = names
-        .iter()
-        .position(|n| n.to_lowercase().contains("primo"))
+    let named = |word: &str| names.iter().position(|n| n.to_lowercase().contains(word));
+    // Two one-staff parts are one piano, unless they are named as a duet's.
+    let split_piano = parts.len() == 2
+        && part_staves.iter().all(|&s| s == 1)
+        && named("primo").is_none()
+        && named("secondo").is_none();
+    let player = named("primo")
+        .or_else(|| named("secondo").map(|s| usize::from(s == 0)))
         .unwrap_or(0);
     let is_accompaniment = |part: usize| !split_piano && part != player;
+    for &(part, measure, what) in &part_flags {
+        if !is_accompaniment(part) {
+            flag(Some(measure), what);
+        }
+    }
     if part_staves
         .iter()
         .enumerate()
