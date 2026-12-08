@@ -2,7 +2,7 @@
 // on: ready → starting → recording → saving → report. Pure, and tested
 // (test/phase.test.ts); setPhase (state.ts) applies a phase to the window.
 
-import type { PieceView, Rating, Saved, Slip, SlipKind, TakeResult } from "./types";
+import type { CaptureEvent, PieceView, Rating, Saved, Slip, SlipKind, TakeResult } from "./types";
 
 export type Phase =
   | { kind: "empty" }
@@ -42,7 +42,60 @@ export interface ReviewState {
 
 export type Screen = "library" | "practice";
 
-/** A take is under way: the window shows the score and the take, nothing else. */
+export type Recording = Extract<Phase, { kind: "recording" }>;
+
+/** A take is under way: the window shows the score and the take, nothing
+ * else, and nothing else can be opened until it is over. */
 export function isFocus(p: Phase): boolean {
   return p.kind === "starting" || p.kind === "recording" || p.kind === "saving";
+}
+
+/** Whether Record can start a take from here. */
+export function canRecord(p: Phase): boolean {
+  return p.kind === "ready" || p.kind === "report";
+}
+
+/** The phase a capture event moves the take to: the same object when it
+ * changes nothing. The first event of a take starts the recording; `end`
+ * hands it over to grading, which still hears of what went wrong. */
+export function capture(p: Phase, e: CaptureEvent, now: number): Phase {
+  if (p.kind === "starting") p = { kind: "recording", count: null, playing: false, bar: null, notes: 0, since: now, notices: [] };
+  const notice = noticeOf(e);
+  if (p.kind === "saving") return notice ? { ...p, notices: [...p.notices, notice] } : p;
+  if (p.kind !== "recording") return p;
+  switch (e.event) {
+    case "count":
+      return { ...p, count: { n: e.n, i: e.i, of: e.of } };
+    case "play":
+    case "ready":
+      return p.playing ? p : { ...p, playing: true };
+    case "bar":
+      return { ...p, playing: true, bar: e.index };
+    case "note":
+      return p.notes === e.count ? p : { ...p, notes: e.count };
+    case "end":
+      return { kind: "saving", notices: p.notices };
+  }
+  return notice ? { ...p, notices: [...p.notices, notice] } : p;
+}
+
+/** What the panel says of an event that changes how the take is heard or
+ * kept. */
+function noticeOf(e: CaptureEvent): string | null {
+  switch (e.event) {
+    case "no_click_output":
+      return `No clicks: ${e.reason}. Count on screen.`;
+    case "echoes_removed":
+      return `${e.count} clicks echoed back by the piano were left out.`;
+    case "capture_failed":
+      return `Capture failed: ${e.reason}`;
+  }
+  return null;
+}
+
+/** The take is saved: grading, if the take was still running. */
+export function saved(p: Phase): Phase {
+  if (p.kind === "starting") return { kind: "saving", notices: [] };
+  if (p.kind === "recording") return { kind: "saving", notices: p.notices };
+  return p;
 }

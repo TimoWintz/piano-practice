@@ -4,6 +4,7 @@
 
 import { NO_FILTER, SORTS, type LibraryFilter, isFiltered, tagLabel, toQuery } from "./catalogue";
 import { $, gradeChip, h } from "./dom";
+import { isFocus } from "./phase";
 import { currentPiece, hasSegment, lastSegments, pieceKey, renderTopbar, selectSegment } from "./practice";
 import { renderProfileButton } from "./profiles";
 import { settingsButton } from "./settings";
@@ -268,8 +269,7 @@ export async function openPiece(p: LibraryPiece) {
 /** Show a repertoire piece that is not added yet: its score, and the
  * segments adding it would define. */
 export async function previewPiece(id: string) {
-  const p = state.phase.kind;
-  if (p === "starting" || p === "recording" || p === "saving") return;
+  if (isFocus(state.phase)) return;
   const gen = nav();
   try {
     state.error = null;

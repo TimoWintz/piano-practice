@@ -188,19 +188,21 @@ export function optionsSummary(target: number): string {
 /** The take's own options, folded under a line that says what they are. */
 export function takeOptions(target: number): HTMLElement {
   const s = state.settings;
+  // The controls show their own state: only the summary changes with them.
   const set = (patch: Partial<Settings>) => {
     Object.assign(s, patch);
     storageSet("settings", s);
-    renderPanel();
+    summary.textContent = optionsSummary(target);
   };
+  const summary = h("span", { id: "options-summary", class: "muted small" }, optionsSummary(target));
   const d = h(
     "details",
     {
       class: "options",
-      // Every change of option redraws the panel: the new one opens as this one was.
+      // A new panel (another phase or segment) opens them as they were.
       ontoggle: (e: Event) => (state.optionsOpen = (e.target as HTMLDetailsElement).open),
     },
-    h("summary", {}, "Take options", h("span", { id: "options-summary", class: "muted small" }, optionsSummary(target))),
+    h("summary", {}, "Take options", summary),
   );
   d.open = state.optionsOpen;
   d.append(

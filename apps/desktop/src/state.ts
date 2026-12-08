@@ -12,6 +12,7 @@ import { renderTopbar } from "./practice";
 import { ScoreView } from "./score";
 import { loadSettings, storageGet } from "./storage";
 import { Synth } from "./synth";
+import { updateRecording } from "./take";
 import type { Library, Ports, Profiles, SegmentView, TakeSummary } from "./types";
 
 export const state = {
@@ -65,12 +66,21 @@ export const synth = new Synth();
 
 let ticker = 0;
 
+/** Move the panel to another phase (see phase.ts), and the window with
+ * it. Within a take only what changed is drawn: the strip above the score
+ * is updated in place, its clock four times a second. */
 export function setPhase(p: Phase) {
+  const before = state.phase;
   state.phase = p;
   if (p.kind !== "starting" && p.kind !== "recording") state.keyTake = false;
   if (p.kind !== "recording") score.setNow(null);
-  clearInterval(ticker);
-  if (p.kind === "recording") ticker = window.setInterval(renderPanel, 250);
+  if (p.kind !== "recording") {
+    clearInterval(ticker);
+    ticker = 0;
+  } else if (!ticker) {
+    ticker = window.setInterval(() => state.phase.kind === "recording" && updateRecording(state.phase), 250);
+  }
+  if (p.kind === "recording" && before.kind === "recording" && updateRecording(p)) return;
   const focus = isFocus(p);
   $("app").classList.toggle("focus", focus);
   void score.setLarge(focus);

@@ -4,6 +4,7 @@
 import { $, barsLabel, capitalize, gradeDot, h } from "./dom";
 import { releaseKeys } from "./keyboard";
 import { baseFor } from "./keys";
+import { isFocus } from "./phase";
 import { settingsButton } from "./settings";
 import { fail, nav, navIs, renderError, score, setPhase, setScreen, state } from "./state";
 import { storageGet, storageSet } from "./storage";
@@ -66,8 +67,7 @@ export async function refreshTakes() {
 }
 
 export async function selectSegment(id: number): Promise<boolean> {
-  const p = state.phase.kind;
-  if (p === "starting" || p === "recording" || p === "saving") return false;
+  if (isFocus(state.phase)) return false;
   const gen = nav();
   try {
     state.error = null;

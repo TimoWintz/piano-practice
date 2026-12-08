@@ -26,6 +26,7 @@ import { $ } from "./dom";
 import { initKeyboard } from "./keyboard";
 import { refreshLibrary, renderLibrary } from "./library";
 import { renderPanel } from "./panel";
+import { saved } from "./phase";
 import { closeProfiles } from "./profiles";
 import { onMark, onSpot } from "./review";
 import { ScoreView } from "./score";
@@ -51,7 +52,8 @@ async function main() {
   await state.api.onTake({
     event: onCaptureEvent,
     saved: (s) => {
-      if (state.phase.kind === "starting" || state.phase.kind === "recording") setPhase({ kind: "saving", notices: state.phase.kind === "recording" ? state.phase.notices : [] });
+      const p = saved(state.phase);
+      if (p !== state.phase) setPhase(p);
       onSaved(s);
     },
     error: (m) => {

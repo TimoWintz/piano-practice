@@ -4,8 +4,7 @@
 
 import { h } from "./dom";
 import { releaseKeys, windowSound } from "./keyboard";
-import { renderPanel } from "./panel";
-import type { Phase } from "./phase";
+import { type Phase, type Recording, canRecord, capture } from "./phase";
 import { showReport } from "./review";
 import { fail, score, setPhase, state, synth } from "./state";
 import type { CaptureEvent, Saved } from "./types";
@@ -29,62 +28,89 @@ export function stopButton(): HTMLElement {
 }
 
 /** During a take, a strip above the score: how long and how many notes,
- * the count-in or the bar being played, and Stop. */
-export function recordingPanel(p: Extract<Phase, { kind: "recording" }>): Node[] {
-  const v = state.view!;
+ * the count-in or the bar being played, and Stop. Made once per take;
+ * after that `updateRecording` changes only what changed, so Stop stays
+ * under the pointer and the count is announced once per beat. */
+let strip: {
+  root: HTMLElement;
+  clock: HTMLElement;
+  notes: HTMLElement;
+  counter: HTMLElement;
+  notices: HTMLElement;
+  /** What the counter and the notices show now. */
+  shown: { counter: string; notices: number };
+} | null = null;
+
+export function recordingPanel(p: Recording): Node[] {
+  const clock = h("span");
+  const notes = h("span", { class: "muted" });
   const counter = h("div", { class: "count", "aria-live": "assertive" });
+  const notices = h("div", { class: "notices" });
+  const root = h("div", { class: "recbar" }, h("div", { class: "rec-line" }, h("span", { class: "rec-dot" }), clock, notes), counter, stopButton());
+  strip = { root, clock, notes, counter, notices, shown: { counter: "", notices: 0 } };
+  updateRecording(p);
+  return [root, notices];
+}
+
+/** Show the take as it is now on the strip; false if the panel no longer
+ * has the strip, to be drawn anew. */
+export function updateRecording(p: Recording): boolean {
+  if (!strip?.root.isConnected) return false;
+  const secs = Math.floor((Date.now() - p.since) / 1000);
+  setText(strip.clock, `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`);
+  setText(strip.notes, `${p.notes} note${p.notes === 1 ? "" : "s"}`);
+  const key = JSON.stringify([p.playing, p.count, p.bar]);
+  if (key !== strip.shown.counter) {
+    strip.counter.replaceChildren(...counterOf(p));
+    strip.shown.counter = key;
+  }
+  for (const n of p.notices.slice(strip.shown.notices)) strip.notices.append(h("p", { class: "notice" }, n));
+  strip.shown.notices = p.notices.length;
+  return true;
+}
+
+function setText(el: HTMLElement, text: string) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+/** The beats of the count-in bar, the bar being played, or what to do. */
+function counterOf(p: Recording): Node[] {
+  const v = state.view!;
   if (!p.playing && p.count) {
     const per = v.cue.beats_per_bar;
     const barStart = p.count.i - (p.count.n - 1);
+    const out: Node[] = [];
     for (let k = 0; k < per; k++) {
       const i = barStart + k;
       if (i < 0 || i >= p.count.of) continue;
-      counter.append(h("span", { class: i === p.count.i ? "beat now" : i < p.count.i ? "beat past" : "beat" }, String(k + 1)));
+      out.push(h("span", { class: i === p.count.i ? "beat now" : i < p.count.i ? "beat past" : "beat" }, String(k + 1)));
     }
-  } else if (!p.playing) {
-    counter.append(h("span", { class: "wait" }, "Get ready"));
-  } else if (p.bar !== null && v.cue.bars[p.bar]) {
-    const bars = v.cue.bars;
-    const b = bars[p.bar];
-    const repeated = bars.some((o) => o.measure === b.measure && o.pass !== b.pass);
-    counter.append(
-      h(
-        "div",
-        { class: "bar-now" },
-        h("span", { class: "bar-label" }, `Bar ${b.bar}`),
-        h(
-          "span",
-          { class: "bar-side" },
-          h("span", { class: "bar-of" }, [repeated ? `pass ${b.pass}` : null, `${p.bar + 1} of ${bars.length}`].filter(Boolean).join(" · ")),
-          h("span", { class: "bar-track" }, ...bars.map((_, i) => h("span", { class: i === p.bar ? "now" : i < p.bar! ? "past" : "" }))),
-        ),
-      ),
-    );
-  } else {
-    counter.append(h("span", { class: "play" }, "Play"));
+    return out;
   }
-  const secs = Math.floor((Date.now() - p.since) / 1000);
+  if (!p.playing) return [h("span", { class: "wait" }, "Get ready")];
+  if (p.bar === null || !v.cue.bars[p.bar]) return [h("span", { class: "play" }, "Play")];
+  const bars = v.cue.bars;
+  const at = p.bar;
+  const b = bars[at];
+  const repeated = bars.some((o) => o.measure === b.measure && o.pass !== b.pass);
   return [
     h(
       "div",
-      { class: "recbar" },
+      { class: "bar-now" },
+      h("span", { class: "bar-label" }, `Bar ${b.bar}`),
       h(
-        "div",
-        { class: "rec-line" },
-        h("span", { class: "rec-dot" }),
-        h("span", {}, `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`),
-        h("span", { class: "muted" }, `${p.notes} note${p.notes === 1 ? "" : "s"}`),
+        "span",
+        { class: "bar-side" },
+        h("span", { class: "bar-of" }, [repeated ? `pass ${b.pass}` : null, `${at + 1} of ${bars.length}`].filter(Boolean).join(" · ")),
+        h("span", { class: "bar-track" }, ...bars.map((_, i) => h("span", { class: i === at ? "now" : i < at ? "past" : "" }))),
       ),
-      counter,
-      stopButton(),
     ),
-    ...p.notices.map((n) => h("p", { class: "notice" }, n)),
   ];
 }
 
 export async function startTake() {
   const v = state.view;
-  if (!v || state.phase.kind !== "ready" && state.phase.kind !== "report") return;
+  if (!v || !canRecord(state.phase)) return;
   const s = state.settings;
   score.setResults([], []);
   takeAsked = false;
@@ -123,59 +149,17 @@ export async function startTake() {
 }
 
 export function onCaptureEvent(e: CaptureEvent) {
-  let p = state.phase;
-  if (p.kind === "starting") {
-    p = { kind: "recording", count: null, playing: false, bar: null, notes: 0, since: Date.now(), notices: [] };
-    setPhase(p);
-  }
-  if (p.kind === "saving") {
-    if (e.event === "echoes_removed") {
-      p.notices.push(`${e.count} clicks echoed back by the piano were left out.`);
-      renderPanel();
-    } else if (e.event === "capture_failed") {
-      p.notices.push(`Capture failed: ${e.reason}`);
-      renderPanel();
-    }
-    return;
-  }
-  if (p.kind !== "recording") return;
-  if (state.keyTake && windowSound() && state.settings.click !== "off") {
+  const before = state.phase;
+  // The count-in and the metronome, when the window sounds the notes.
+  if ((before.kind === "starting" || before.kind === "recording") && state.keyTake && windowSound() && state.settings.click !== "off") {
     if (e.event === "count" || e.event === "tick") synth.click(e.n === 1);
     // Without the metronome the count-in ends unheard, matching MIDI capture.
     else if (e.event === "play" && state.settings.metronome && e.beat != null) synth.click(e.beat === 1);
   }
-  switch (e.event) {
-    case "count":
-      p.count = { n: e.n, i: e.i, of: e.of };
-      break;
-    case "play":
-    case "ready":
-      p.playing = true;
-      break;
-    case "bar":
-      p.playing = true;
-      p.bar = e.index;
-      score.setNow(e.measure);
-      break;
-    case "end":
-      setPhase({ kind: "saving", notices: p.notices });
-      return;
-    case "note":
-      p.notes = e.count;
-      break;
-    case "no_click_output":
-      p.notices.push(`No clicks: ${e.reason}. Count on screen.`);
-      break;
-    case "echoes_removed":
-      p.notices.push(`${e.count} clicks echoed back by the piano were left out.`);
-      break;
-    case "capture_failed":
-      p.notices.push(`Capture failed: ${e.reason}`);
-      break;
-    default:
-      return;
-  }
-  renderPanel();
+  const next = capture(before, e, Date.now());
+  if (next === before) return;
+  if (e.event === "bar" && next.kind === "recording") score.setNow(e.measure);
+  setPhase(next);
 }
 
 export function onSaved(s: Saved) {

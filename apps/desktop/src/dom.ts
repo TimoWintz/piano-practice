@@ -89,13 +89,24 @@ export function holdButton(text: string, label: string, act: () => void): HTMLBu
   return b;
 }
 
-/** A choice among a few options, as a row (or a column) of buttons. */
+/** A choice among a few options, as a row (or a column) of buttons. It
+ * shows the choice itself, so the buttons stay as they are. */
 export function segmented(label: string, options: [string, string][], value: string, onchange: (v: string) => void, column = false): HTMLElement {
-  return h(
-    "div",
-    { class: `segmented${column ? " column" : ""}`, role: "radiogroup", "aria-label": label },
-    ...options.map(([v, text]) =>
-      h("button", { role: "radio", "aria-checked": String(v === value), onclick: () => v !== value && onchange(v) }, text),
+  const buttons = options.map(([v, text]) =>
+    h(
+      "button",
+      {
+        role: "radio",
+        "aria-checked": String(v === value),
+        onclick: () => {
+          if (v === value) return;
+          value = v;
+          buttons.forEach((b, i) => b.setAttribute("aria-checked", String(options[i][0] === v)));
+          onchange(v);
+        },
+      },
+      text,
     ),
   );
+  return h("div", { class: `segmented${column ? " column" : ""}`, role: "radiogroup", "aria-label": label }, ...buttons);
 }

@@ -76,6 +76,8 @@ await page.locator("#score .pages").evaluate((p) => (p.dataset.before = "take"))
 await page.evaluate(() => (window.mockReviews = { delayMs: 0, failNext: false, calls: [] }));
 await page.keyboard.press("Space");
 await page.waitForSelector(".count .beat.now");
+// The strip is made once a take: Stop stays the same button throughout.
+await page.locator("#panel .stop").evaluate((b) => (b.dataset.kept = "1"));
 check(!(await page.locator("#topbar").isVisible()), "during a take the top bar is hidden");
 check((await page.locator("#score").evaluate((e) => e.clientWidth)) > scoreWidth + 300, "and the score takes the window's width");
 check((await staffHeight()) > normalStaff * 1.4, "engraved larger");
@@ -89,6 +91,7 @@ check((await nowBar()) === "5" && (await page.locator(".bar-label").textContent(
 await shot("2b-bar-5");
 await page.waitForFunction(() => document.querySelector(".bar-label")?.textContent === "Bar 6");
 check((await nowBar()) === "6" && (await page.locator("#score .now-bar").count()) === 1, "the mark moves on to bar 6");
+check((await page.locator('#panel .stop[data-kept="1"]').count()) === 1, "the strip above the score is updated in place");
 // Nobody presses Stop: the take ends after bar 8, and the report comes at once.
 await page.waitForSelector(".verdict", { timeout: 15000 });
 check(!(await page.locator("#score .now-bar").count()), "the mark is gone once the take ends");
@@ -187,6 +190,8 @@ await openSegment(page, "Repeat study");
 await page.waitForSelector("#score .band");
 check(!(await page.getByLabel("Cold attempt").isVisible()), "the take's options are folded away");
 await page.getByText("Take options").click();
+// The options show their own state: the panel is not drawn anew under them.
+await page.locator("#panel .options").evaluate((d) => (d.dataset.kept = "1"));
 await page.getByLabel("Cold attempt").uncheck();
 check((await page.locator("#options-summary").textContent()).includes("practice"), "the folded options say what they are");
 // The tempo has no field to type in: − and + step it, and it can go back.
@@ -209,6 +214,7 @@ await tempo.getByRole("button", { name: "Faster" }).click();
 const countIn = page.getByRole("radiogroup", { name: "Count-in" });
 await countIn.getByRole("radio", { name: "Two bars" }).click();
 check((await countIn.getByRole("radio", { name: "Two bars" }).getAttribute("aria-checked")) === "true", "the count-in is chosen with a button");
+check((await page.locator('#panel .options[data-kept="1"]').count()) === 1, "and the options change in place");
 await countIn.getByRole("radio", { name: "One bar" }).click();
 await page.getByRole("button", { name: "Record" }).click();
 check((await page.evaluate(() => window.lastTake)).tempo === target + 2, "the take is recorded at the stepped tempo");
