@@ -52,6 +52,8 @@ pub(crate) mod testutil {
                     target_bpm: 90.0,
                     hands: score::Hands::Both,
                     tempo_percent: 100,
+                    parser_version: score.parser_version,
+                    unfolded_bars: Some(&seg.bars_key(&score)),
                 },
                 "now",
             )

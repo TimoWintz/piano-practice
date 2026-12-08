@@ -1489,9 +1489,7 @@ function onCaptureEvent(e: CaptureEvent) {
   if (state.keyTake && windowSound() && state.settings.click !== "off") {
     if (e.event === "count" || e.event === "tick") synth.click(e.n === 1);
     // Without the metronome the count-in ends unheard, matching MIDI capture.
-    else if (e.event === "play" && state.settings.metronome) {
-      synth.click((p.count?.of ?? 0) % state.view!.cue.beats_per_bar === 0);
-    }
+    else if (e.event === "play" && state.settings.metronome && e.beat != null) synth.click(e.beat === 1);
   }
   switch (e.event) {
     case "count":

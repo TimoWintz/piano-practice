@@ -116,7 +116,7 @@ mod capture {
                 eprint!("{}{n} ", if i == 0 { "  " } else { "" });
                 let _ = std::io::stderr().flush();
             }
-            CaptureEvent::Play => eprintln!(" play!"),
+            CaptureEvent::Play { .. } => eprintln!(" play!"),
             CaptureEvent::EchoesRemoved { count } => {
                 eprintln!("({count} clicks echoed back by the piano were left out of the take.)")
             }

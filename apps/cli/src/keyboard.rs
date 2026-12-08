@@ -260,7 +260,7 @@ fn print(e: CaptureEvent) {
         }
         CaptureEvent::Ready => eprint!("Play when ready.\r\n"),
         CaptureEvent::Count { n, i, .. } => eprint!("{}{n} ", if i == 0 { "  " } else { "" }),
-        CaptureEvent::Play => eprint!(" play!\r\n"),
+        CaptureEvent::Play { .. } => eprint!(" play!\r\n"),
         CaptureEvent::End => eprint!("End of the segment.\r\n"),
     }
     let _ = std::io::stderr().flush();

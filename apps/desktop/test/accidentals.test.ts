@@ -79,9 +79,27 @@ describe("withAccidentals", () => {
     expect(written(withAccidentals(sameBar))).toEqual(["sharp", "", ""]);
   });
 
-  it("leaves a file that writes its own accidentals as it is", () => {
-    const xml = score(0, note("C", 1).replace("<staff>", "<accidental>sharp</accidental><staff>") + note("D", 1));
+  const marked = (n: string, acc: string) => n.replace("<staff>", `<accidental>${acc}</accidental><staff>`);
+
+  it("leaves a file that writes all its accidentals as it is", () => {
+    const xml = score(0, marked(note("C", 1), "sharp") + note("C", 1) + marked(note("D", 1), "sharp"));
     expect(withAccidentals(xml)).toBe(xml);
+  });
+
+  it("fills in the accidentals a file leaves out beside those it writes", () => {
+    // Only a cautionary natural is written; the sharps are left out.
+    const xml = score(0, note("C", 1) + note("D", 1), marked(note("C", 0), "natural") + note("F", 1));
+    expect(written(withAccidentals(xml))).toEqual(["sharp", "sharp", "natural", "sharp"]);
+  });
+
+  it("lets a written accidental hold for the rest of the bar", () => {
+    const xml = score(0, marked(note("C", 1), "sharp") + note("C", 1) + note("C", 0));
+    expect(written(withAccidentals(xml))).toEqual(["sharp", "", "natural"]);
+  });
+
+  it("writes a natural against the key signature in a file without <alter>", () => {
+    const xml = score(1, note("F", 0) + note("G", 0));
+    expect(written(withAccidentals(xml))).toEqual(["natural", ""]);
   });
 
   it("prints the sharp in Süss fel nap, bar 12, and the flat in bar 13", async () => {

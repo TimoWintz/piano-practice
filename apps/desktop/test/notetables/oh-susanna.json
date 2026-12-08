@@ -1,6 +1,7 @@
 {
   "notes": [
     {
+      "accompaniment": false,
       "bar": "0",
       "beat": 1.0,
       "hand": "right",
@@ -12,6 +13,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "0",
       "beat": 1.5,
       "hand": "right",
@@ -23,6 +25,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "1",
       "beat": 1.0,
       "hand": "right",
@@ -34,6 +37,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "1",
       "beat": 2.0,
       "hand": "right",
@@ -45,6 +49,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "1",
       "beat": 3.0,
       "hand": "right",
@@ -56,6 +61,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "1",
       "beat": 4.5,
       "hand": "right",
@@ -67,6 +73,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "1",
       "beat": 1.0,
       "hand": "left",
@@ -78,6 +85,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "1",
       "beat": 3.0,
       "hand": "left",
@@ -89,6 +97,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "2",
       "beat": 1.0,
       "hand": "right",
@@ -100,6 +109,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "2",
       "beat": 2.0,
       "hand": "right",
@@ -111,6 +121,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "2",
       "beat": 3.0,
       "hand": "right",
@@ -122,6 +133,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "2",
       "beat": 4.5,
       "hand": "right",
@@ -133,6 +145,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "2",
       "beat": 1.0,
       "hand": "left",
@@ -144,6 +157,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "2",
       "beat": 3.0,
       "hand": "left",
@@ -155,6 +169,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "3",
       "beat": 1.0,
       "hand": "right",
@@ -166,6 +181,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "3",
       "beat": 2.0,
       "hand": "right",
@@ -177,6 +193,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "3",
       "beat": 3.0,
       "hand": "right",
@@ -188,6 +205,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "3",
       "beat": 4.0,
       "hand": "right",
@@ -199,6 +217,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "3",
       "beat": 1.0,
       "hand": "left",
@@ -210,6 +229,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "3",
       "beat": 3.0,
       "hand": "left",
@@ -221,6 +241,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "4",
       "beat": 1.0,
       "hand": "right",
@@ -232,6 +253,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "4",
       "beat": 4.0,
       "hand": "right",
@@ -243,6 +265,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "4",
       "beat": 4.5,
       "hand": "right",
@@ -254,6 +277,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "4",
       "beat": 1.0,
       "hand": "left",
@@ -265,6 +289,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "5",
       "beat": 1.0,
       "hand": "right",
@@ -276,6 +301,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "5",
       "beat": 2.0,
       "hand": "right",
@@ -287,6 +313,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "5",
       "beat": 3.0,
       "hand": "right",
@@ -298,6 +325,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "5",
       "beat": 4.5,
       "hand": "right",
@@ -309,6 +337,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "5",
       "beat": 1.0,
       "hand": "left",
@@ -320,6 +349,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "5",
       "beat": 3.0,
       "hand": "left",
@@ -331,6 +361,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "6",
       "beat": 1.0,
       "hand": "right",
@@ -342,6 +373,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "6",
       "beat": 2.0,
       "hand": "right",
@@ -353,6 +385,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "6",
       "beat": 3.0,
       "hand": "right",
@@ -364,6 +397,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "6",
       "beat": 4.5,
       "hand": "right",
@@ -375,6 +409,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "6",
       "beat": 1.0,
       "hand": "left",
@@ -386,6 +421,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "6",
       "beat": 3.0,
       "hand": "left",
@@ -397,6 +433,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "7",
       "beat": 1.0,
       "hand": "right",
@@ -408,6 +445,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "7",
       "beat": 2.0,
       "hand": "right",
@@ -419,6 +457,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "7",
       "beat": 3.0,
       "hand": "right",
@@ -430,6 +469,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "7",
       "beat": 4.0,
       "hand": "right",
@@ -441,6 +481,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "7",
       "beat": 1.0,
       "hand": "left",
@@ -452,6 +493,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "8",
       "beat": 1.0,
       "hand": "right",
@@ -463,6 +505,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "8",
       "beat": 1.0,
       "hand": "left",
@@ -474,6 +517,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "9",
       "beat": 1.0,
       "hand": "right",
@@ -485,6 +529,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "9",
       "beat": 3.0,
       "hand": "right",
@@ -496,6 +541,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "9",
       "beat": 1.0,
       "hand": "left",
@@ -507,6 +553,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "10",
       "beat": 1.0,
       "hand": "right",
@@ -518,6 +565,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "10",
       "beat": 2.0,
       "hand": "right",
@@ -529,6 +577,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "10",
       "beat": 4.0,
       "hand": "right",
@@ -540,6 +589,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "10",
       "beat": 1.0,
       "hand": "left",
@@ -551,6 +601,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "11",
       "beat": 1.0,
       "hand": "right",
@@ -562,6 +613,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "11",
       "beat": 2.0,
       "hand": "right",
@@ -573,6 +625,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "11",
       "beat": 3.0,
       "hand": "right",
@@ -584,6 +637,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "11",
       "beat": 4.0,
       "hand": "right",
@@ -595,6 +649,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "11",
       "beat": 1.0,
       "hand": "left",
@@ -606,6 +661,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "12",
       "beat": 1.0,
       "hand": "right",
@@ -617,6 +673,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "12",
       "beat": 4.0,
       "hand": "right",
@@ -628,6 +685,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "12",
       "beat": 4.5,
       "hand": "right",
@@ -639,6 +697,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "12",
       "beat": 1.0,
       "hand": "left",
@@ -650,6 +709,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "13",
       "beat": 1.0,
       "hand": "right",
@@ -661,6 +721,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "13",
       "beat": 2.0,
       "hand": "right",
@@ -672,6 +733,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "13",
       "beat": 3.0,
       "hand": "right",
@@ -683,6 +745,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "13",
       "beat": 4.5,
       "hand": "right",
@@ -694,6 +757,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "13",
       "beat": 1.0,
       "hand": "left",
@@ -705,6 +769,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "13",
       "beat": 3.0,
       "hand": "left",
@@ -716,6 +781,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "14",
       "beat": 1.0,
       "hand": "right",
@@ -727,6 +793,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "14",
       "beat": 2.0,
       "hand": "right",
@@ -738,6 +805,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "14",
       "beat": 3.0,
       "hand": "right",
@@ -749,6 +817,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "14",
       "beat": 4.5,
       "hand": "right",
@@ -760,6 +829,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "14",
       "beat": 1.0,
       "hand": "left",
@@ -771,6 +841,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "14",
       "beat": 3.0,
       "hand": "left",
@@ -782,6 +853,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "15",
       "beat": 1.0,
       "hand": "right",
@@ -793,6 +865,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "15",
       "beat": 2.0,
       "hand": "right",
@@ -804,6 +877,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "15",
       "beat": 3.0,
       "hand": "right",
@@ -815,6 +889,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "15",
       "beat": 4.0,
       "hand": "right",
@@ -826,6 +901,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "15",
       "beat": 1.0,
       "hand": "left",
@@ -837,6 +913,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "16",
       "beat": 1.0,
       "hand": "right",
@@ -848,6 +925,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "16",
       "beat": 1.0,
       "hand": "left",

@@ -5,9 +5,22 @@
 //! endings and tempo. Anything that would change what the player is expected
 //! to play but is not modelled (grace notes, ornaments, D.C./D.S. jumps, two
 //! voices in one hand...) is listed in [`Score::unsupported`].
+//!
+//! The player plays one part: the one named *primo* if there is one, as in a
+//! piano duet, or else the first. Other parts, such as a duet's secondo or a
+//! teacher's accompaniment, are kept as accompaniment and never expected.
+//! The exception is a score of exactly two one-staff parts, read as one
+//! piano written on two parts: the first is the right hand, the second the
+//! left. In a part of two staves the upper staff is the right hand and the
+//! lower the left, as engravers place notes on the staff of the hand that
+//! plays them. A part of one staff is played by the left hand where it is in
+//! bass clef and by the right elsewhere.
 
 use crate::unfold::unfold;
-use crate::{Hand, Measure, NoteId, Score, TimeSig, UnfoldedMeasure, Unsupported, WrittenNote, Q};
+use crate::{
+    Hand, Measure, NoteId, OccurrenceId, PartInfo, Score, TempoMark, TiedOccurrence, TimeSig,
+    Unsupported, WrittenNote, PARSER_VERSION, Q,
+};
 use anyhow::{anyhow, bail, Context, Result};
 use roxmltree::{Document, Node, ParsingOptions};
 use sha2::{Digest, Sha256};
@@ -77,7 +90,17 @@ struct PartState {
     time: TimeSig,
 }
 
+/// Read MusicXML text with the current [`PARSER_VERSION`].
 pub fn parse_musicxml(xml: &str) -> Result<Score> {
+    parse_musicxml_as(xml, PARSER_VERSION)
+}
+
+/// Read MusicXML text numbering notes as parser `version` did, for a segment
+/// stored under it (see the crate docs).
+pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
+    if !(1..=PARSER_VERSION).contains(&version) {
+        bail!("score parser version {version} is not supported (this build reads 1 to {PARSER_VERSION})");
+    }
     let opts = ParsingOptions {
         allow_dtd: true,
         ..ParsingOptions::default()
@@ -106,6 +129,11 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
     if parts.is_empty() {
         bail!("the score has no parts");
     }
+    let part_names: HashMap<&str, &str> = child(root, "part-list")
+        .into_iter()
+        .flat_map(|l| l.children().filter(|c| c.has_tag_name("score-part")))
+        .filter_map(|p| Some((p.attribute("id")?, child_text(p, "part-name").unwrap_or(""))))
+        .collect();
 
     let mut unsupported: Vec<Unsupported> = Vec::new();
     let mut unsupported_seen: BTreeSet<(Option<usize>, String)> = BTreeSet::new();
@@ -118,10 +146,19 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
         }
     };
 
+    // Notation found in one part's notes, as (part, measure, what): flagged
+    // once the parts the player plays are known, since an accompaniment's
+    // grace notes or ornaments do not change what the player is expected to
+    // play.
+    let mut part_flags: Vec<(usize, usize, &str)> = Vec::new();
     let mut measures: Vec<Measure> = Vec::new();
     let mut content_len: Vec<Q> = Vec::new();
     let mut notes: Vec<WrittenNote> = Vec::new();
-    let mut tempo_bpm: Option<(usize, f64)> = None;
+    // The clef sign each note is written under, by index in `notes`.
+    let mut note_clefs: Vec<Option<String>> = Vec::new();
+    // Every `<note>` element so far, kept or not: version 2's note IDs.
+    let mut note_elements: u32 = 0;
+    let mut tempos: Vec<TempoMark> = Vec::new();
     let mut part_staves: Vec<u32> = Vec::new();
 
     for (pi, part) in parts.iter().enumerate() {
@@ -133,6 +170,7 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
             },
         };
         let mut staves = 1u32;
+        let mut clefs: HashMap<u32, String> = HashMap::new();
         let mut current_ending: Option<Vec<u32>> = None;
         let part_measures: Vec<Node> = part
             .children()
@@ -185,11 +223,19 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
                         if let Some(s) = parse_int(child_text(el, "staves")) {
                             staves = staves.max(s as u32);
                         }
+                        for c in el.children().filter(|c| c.has_tag_name("clef")) {
+                            let staff = parse_int(c.attribute("number")).unwrap_or(1).max(1) as u32;
+                            if let Some(sign) = child_text(c, "sign") {
+                                clefs.insert(staff, sign.to_ascii_uppercase());
+                            }
+                        }
                     }
                     "note" => {
+                        let element_id = note_elements;
+                        note_elements += 1;
                         let is_chord = child(el, "chord").is_some();
                         if child(el, "grace").is_some() {
-                            flag(Some(mi), "grace note");
+                            part_flags.push((pi, mi, "grace note"));
                             continue;
                         }
                         let dur_div = parse_int(child_text(el, "duration")).unwrap_or(0);
@@ -207,7 +253,7 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
                         }
                         let rest = child(el, "rest").is_some();
                         if child(el, "unpitched").is_some() {
-                            flag(Some(mi), "unpitched note");
+                            part_flags.push((pi, mi, "unpitched note"));
                             continue;
                         }
                         let pitch = if rest {
@@ -223,7 +269,7 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
                                 .and_then(|a| a.parse::<f64>().ok())
                                 .unwrap_or(0.0);
                             if alter.fract() != 0.0 {
-                                flag(Some(mi), "microtonal alteration");
+                                part_flags.push((pi, mi, "microtonal alteration"));
                             }
                             let octave = parse_int(child_text(p, "octave")).unwrap_or(4) as i32;
                             let base = crate::pitch::step_semitone(step.to_ascii_uppercase())
@@ -254,11 +300,11 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
                                         if d.children().any(|c| {
                                             c.is_element() && !c.has_tag_name("accidental-mark")
                                         }) {
-                                            flag(Some(mi), "ornament");
+                                            part_flags.push((pi, mi, "ornament"));
                                         }
                                     }
-                                    "tremolo" => flag(Some(mi), "tremolo"),
-                                    "fermata" => flag(Some(mi), "fermata"),
+                                    "tremolo" => part_flags.push((pi, mi, "tremolo")),
+                                    "fermata" => part_flags.push((pi, mi, "fermata")),
                                     "tied" if !rest => {
                                         // <tied> mirrors <tie>; use it when <tie> is absent.
                                         match d.attribute("type") {
@@ -271,8 +317,13 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
                                 }
                             }
                         }
+                        note_clefs.push(clefs.get(&staff).cloned());
                         notes.push(WrittenNote {
-                            id: NoteId(notes.len() as u32),
+                            id: NoteId(if version >= 2 {
+                                element_id
+                            } else {
+                                notes.len() as u32
+                            }),
                             measure: mi,
                             offset: onset,
                             duration: dur,
@@ -284,8 +335,7 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
                             tie_start: tie_start && !rest,
                             tie_stop: tie_stop && !rest,
                             staccato,
-                            tied_from: None,
-                            sounding: dur,
+                            accompaniment: false, // assigned below
                         });
                     }
                     "backup" => {
@@ -360,8 +410,12 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
                             if let Some(t) =
                                 s.attribute("tempo").and_then(|t| t.parse::<f64>().ok())
                             {
-                                if t > 0.0 && tempo_bpm.is_none_or(|(m0, _)| mi < m0) {
-                                    tempo_bpm = Some((mi, t));
+                                if t > 0.0 && t.is_finite() {
+                                    tempos.push(TempoMark {
+                                        measure: mi,
+                                        offset: pos,
+                                        bpm: t,
+                                    });
                                 }
                             }
                             for a in ["dacapo", "dalsegno", "tocoda", "fine", "segno", "coda"] {
@@ -451,31 +505,75 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
         }
     }
 
-    // Hands.
-    if parts.len() > 2 || (parts.len() == 2 && part_staves[0] > 1) {
-        flag(None, "more than one instrument");
+    // Parts and hands.
+    let names: Vec<String> = parts
+        .iter()
+        .map(|p| {
+            p.attribute("id")
+                .and_then(|id| part_names.get(id))
+                .map_or_else(String::new, |n| n.trim().to_string())
+        })
+        .collect();
+    let named = |word: &str| names.iter().position(|n| n.to_lowercase().contains(word));
+    // Two one-staff parts are one piano, unless they are named as a duet's.
+    let split_piano = parts.len() == 2
+        && part_staves.iter().all(|&s| s == 1)
+        && named("primo").is_none()
+        && named("secondo").is_none();
+    let player = named("primo")
+        .or_else(|| named("secondo").map(|s| usize::from(s == 0)))
+        .unwrap_or(0);
+    let is_accompaniment = |part: usize| !split_piano && part != player;
+    for &(part, measure, what) in &part_flags {
+        if !is_accompaniment(part) {
+            flag(Some(measure), what);
+        }
     }
-    if part_staves.iter().any(|s| *s > 2) {
+    if part_staves
+        .iter()
+        .enumerate()
+        .any(|(p, s)| *s > 2 && !is_accompaniment(p))
+    {
         flag(None, "more than two staves in a part");
     }
-    for n in notes.iter_mut() {
-        n.hand = if parts.len() == 1 || part_staves[0] > 1 {
-            if n.part == 0 && n.staff == 1 {
+    for (n, clef) in notes.iter_mut().zip(&note_clefs) {
+        n.accompaniment = is_accompaniment(n.part);
+        n.hand = if split_piano {
+            if n.part == 0 {
                 Hand::Right
             } else {
                 Hand::Left
             }
-        } else if n.part == 0 {
-            Hand::Right
-        } else {
+        } else if part_staves[n.part] > 1 {
+            if n.staff == 1 {
+                Hand::Right
+            } else {
+                Hand::Left
+            }
+        } else if clef.as_deref() == Some("F") {
             Hand::Left
+        } else {
+            Hand::Right
         };
     }
+    let part_info = names
+        .into_iter()
+        .zip(&part_staves)
+        .enumerate()
+        .map(|(p, (name, &staves))| PartInfo {
+            name,
+            staves,
+            accompaniment: is_accompaniment(p),
+        })
+        .collect();
 
     check_voices(&notes, &mut flag);
 
+    // Tempo markings in document order; several parts may repeat one.
+    tempos.sort_by(|a, b| a.measure.cmp(&b.measure).then(a.offset.cmp(&b.offset)));
+    tempos.dedup_by(|b, a| a.measure == b.measure && a.offset == b.offset);
+
     let (unfolded, unfolded_start) = unfold(&measures);
-    link_ties(&unfolded, &unfolded_start, &mut notes);
 
     let mut hasher = Sha256::new();
     hasher.update(xml.as_bytes());
@@ -486,77 +584,52 @@ pub fn parse_musicxml(xml: &str) -> Result<Score> {
         .collect::<String>();
 
     unsupported.sort_by(|a, b| a.measure.cmp(&b.measure).then(a.what.cmp(&b.what)));
-    Ok(Score {
+    let mut score = Score {
         revision,
+        parser_version: version,
         title,
-        tempo_bpm: tempo_bpm.map(|(_, t)| t),
+        tempo_bpm: tempos.first().map(|t| t.bpm),
+        tempos,
+        parts: part_info,
         measures,
         notes,
         unsupported,
         unfolded,
         unfolded_start,
-    })
+        ties: Vec::new(),
+    };
+    score.ties = all_ties(&score);
+    Ok(score)
 }
 
-/// Merge tied notes: continuations are not new attacks, and the head's
-/// sounding duration covers the whole tie.
-///
-/// Ties are followed in the unfolded order, so a tie from the bar before a
-/// repeat into a second ending links to its head on that pass.
-fn link_ties(unfolded: &[UnfoldedMeasure], unfolded_start: &[Q], notes: &mut [WrittenNote]) {
-    let mut by_measure: HashMap<usize, Vec<usize>> = HashMap::new();
-    for (i, n) in notes.iter().enumerate().filter(|(_, n)| n.pitch.is_some()) {
-        by_measure.entry(n.measure).or_default().push(i);
-    }
-    for v in by_measure.values_mut() {
-        v.sort_by_key(|&i| (notes[i].offset, notes[i].id));
-    }
-    // key -> (head index, end of the chain so far, length of the chain)
-    let mut open: HashMap<(usize, u32, u8), (usize, Q, Q)> = HashMap::new();
-    for (u, um) in unfolded.iter().enumerate() {
-        let Some(ids) = by_measure.get(&um.measure) else {
-            continue;
-        };
-        for &i in ids {
-            let n = &notes[i];
-            let key = (n.part, n.staff, n.pitch.unwrap());
-            let onset = unfolded_start[u] + n.offset;
-            let (tie_stop, tie_start, dur) = (n.tie_stop, n.tie_start, n.duration);
-            let mut continued = false;
-            if tie_stop {
-                if let Some(&(head, end, len)) = open.get(&key) {
-                    if end == onset && head != i {
-                        let len = len + dur;
-                        if len > notes[head].sounding {
-                            notes[head].sounding = len;
-                        }
-                        if notes[i].tied_from.is_none() {
-                            notes[i].tied_from = Some(notes[head].id);
-                        }
-                        continued = true;
-                        if tie_start {
-                            open.insert(key, (head, onset + dur, len));
-                        } else {
-                            open.remove(&key);
-                        }
-                    }
-                }
-            }
-            if !continued {
-                if tie_start {
-                    open.insert(key, (i, onset + dur, dur));
-                } else {
-                    open.remove(&key);
-                }
-            }
-        }
-    }
+/// The visits that continue a tie, followed over the whole unfolded score.
+fn all_ties(score: &Score) -> Vec<TiedOccurrence> {
+    let Some(last) = score.unfolded.len().checked_sub(1) else {
+        return Vec::new();
+    };
+    let mut out: Vec<TiedOccurrence> = crate::ties::attacks(score, 0, last)
+        .into_iter()
+        .flat_map(|a| {
+            let head = OccurrenceId {
+                note: a.note.id,
+                pass: a.pass,
+            };
+            a.continuations
+                .into_iter()
+                .map(move |occurrence| TiedOccurrence { occurrence, head })
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// Flag measures where one hand has two voices sounding at once.
 fn check_voices(notes: &[WrittenNote], flag: &mut impl FnMut(Option<usize>, &str)) {
     let mut by: HashMap<(usize, Hand), Vec<&WrittenNote>> = HashMap::new();
-    for n in notes.iter().filter(|n| n.pitch.is_some()) {
+    for n in notes
+        .iter()
+        .filter(|n| n.pitch.is_some() && !n.accompaniment)
+    {
         by.entry((n.measure, n.hand)).or_default().push(n);
     }
     let mut keys: Vec<_> = by.keys().copied().collect();

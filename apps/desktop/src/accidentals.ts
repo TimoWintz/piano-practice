@@ -1,11 +1,13 @@
 // Verovio draws an accidental only where the MusicXML has an <accidental>
 // element; a pitch's <alter> alone sounds but is not printed. MusicXML makes
 // <accidental> optional, and some files (the starter repertoire's among them)
-// leave it out everywhere, so a C sharp is drawn as a plain C. For such a file
-// the accidentals are worked out here, as engravers write them: a note shows
-// one where its alteration differs from what the key signature, or an earlier
-// note on the same line or space of the same staff in the bar, implies. A note
-// continuing a tie shows none. A file with any <accidental> is left as it is.
+// leave it out everywhere, so a C sharp is drawn as a plain C. Others write
+// some and leave out the rest, such as a file that writes only cautionary
+// accidentals. The missing ones are worked out here, as engravers write them:
+// a note shows one where its alteration differs from what the key signature,
+// or an earlier note on the same line or space of the same staff in the bar,
+// implies. A note continuing a tie shows none. A note that has an
+// <accidental> keeps it, and it holds for the rest of the bar as any other.
 
 const NAMES: Record<number, string> = {
   [-2]: "flat-flat",
@@ -42,6 +44,8 @@ interface Pitched {
   alter: number;
   fifths: number;
   continues: boolean;
+  /** The file gives the note an <accidental> of its own. */
+  written: boolean;
 }
 
 function child(el: Element, name: string): Element | null {
@@ -55,7 +59,8 @@ function num(el: Element | null): number {
 
 /** The MusicXML with an <accidental> on every note that needs one. */
 export function withAccidentals(xml: string): string {
-  if (/<accidental[\s>/]/.test(xml) || !xml.includes("<alter")) return xml;
+  // Without an alteration or a key signature, no note needs one.
+  if (!xml.includes("<alter") && !/<fifths>\s*-?[1-9]/.test(xml)) return xml;
   const doc = new DOMParser().parseFromString(xml, "application/xml");
   if (doc.getElementsByTagName("parsererror").length) return xml;
   if (doc.documentElement.localName !== "score-partwise") return xml;
@@ -109,6 +114,7 @@ export function withAccidentals(xml: string): string {
               alter: num(child(pitch, "alter")),
               fifths: keys.get(staff) ?? keys.get("") ?? 0,
               continues: tied,
+              written: child(el, "accidental") !== null,
             });
             break;
           }
@@ -131,7 +137,7 @@ export function withAccidentals(xml: string): string {
         const at = n.step + n.octave;
         const expected = held.get(at) ?? keyAlter(n.step, n.fifths);
         held.set(at, n.alter);
-        if (n.alter === expected || !(n.alter in NAMES)) continue;
+        if (n.written || n.alter === expected || !(n.alter in NAMES)) continue;
         const acc = doc.createElementNS(n.note.namespaceURI, "accidental");
         acc.textContent = NAMES[n.alter];
         const before = [...n.note.children].find((c) => AFTER.has(c.localName)) ?? null;

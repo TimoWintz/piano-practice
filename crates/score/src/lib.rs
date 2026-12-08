@@ -5,15 +5,38 @@
 //! import, and each visit to a written note is an [`OccurrenceId`] (note and
 //! pass). A [`Segment`] is a range of unfolded measures; it produces the
 //! [`ExpectedNote`]s that the evaluator aligns against a take.
+//!
+//! # What the event log depends on
+//!
+//! The log stores segments as unfolded measure indices and evaluations by
+//! [`OccurrenceId`], and re-reads the stored MusicXML on every load. Both
+//! numberings are therefore part of the stored format, and how they are
+//! derived is versioned by [`PARSER_VERSION`]:
+//!
+//! - version 1 numbered the notes the reader kept (pitched notes and rests,
+//!   not grace, cue or unpitched notes), so reading a grace note would have
+//!   renumbered every later note;
+//! - version 2 numbers every `<note>` element in document order, kept or
+//!   not, so a [`NoteId`] depends on the MusicXML text alone.
+//!
+//! Both unfold repeats the same way. A stored segment records the version it
+//! was defined under and is always read with it ([`parse_musicxml_as`]), and
+//! it records its bars ([`Segment::bars_key`]) so a change to unfolding is
+//! caught on load rather than silently moving the segment. A change to either
+//! numbering must add a version and keep the earlier ones readable.
 
 mod musicxml;
 mod pitch;
 mod segment;
+mod ties;
 mod unfold;
 
-pub use musicxml::{load_file, parse_musicxml};
+pub use musicxml::{load_file, parse_musicxml, parse_musicxml_as};
 pub use pitch::{parse_pitch, pitch_name};
 pub use segment::{ExpectedNote, Segment};
+
+/// How note IDs and unfolded measures are numbered; see the crate docs.
+pub const PARSER_VERSION: u32 = 2;
 
 use num_rational::Rational64;
 use num_traits::ToPrimitive;
@@ -111,7 +134,10 @@ impl std::str::FromStr for Hands {
     }
 }
 
-/// Stable ID of a written note within one score revision (document order).
+/// Stable ID of a written note within one score revision: under
+/// [`PARSER_VERSION`] 2, the index of its `<note>` element among all of the
+/// document's `<note>` elements. IDs increase in document order but need not
+/// be consecutive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct NoteId(pub u32);
 
@@ -178,6 +204,8 @@ pub struct WrittenNote {
     pub duration: Q,
     /// MIDI pitch; `None` for a rest.
     pub pitch: Option<u8>,
+    /// The hand that plays it; for an accompaniment note, the hand its
+    /// staff would be played with, which means nothing to the player.
     pub hand: Hand,
     pub part: usize,
     pub staff: u32,
@@ -185,10 +213,36 @@ pub struct WrittenNote {
     pub tie_start: bool,
     pub tie_stop: bool,
     pub staccato: bool,
-    /// Set when this note continues a tie: it is not a new attack.
-    pub tied_from: Option<NoteId>,
-    /// Sounding duration including tied continuations (heads only).
-    pub sounding: Q,
+    /// In a part the player does not play, such as a duet's secondo or a
+    /// teacher's accompaniment: drawn, never expected.
+    #[serde(default)]
+    pub accompaniment: bool,
+}
+
+/// A note visit that continues a tie rather than striking the key again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct TiedOccurrence {
+    pub occurrence: OccurrenceId,
+    /// The visit that struck the key.
+    pub head: OccurrenceId,
+}
+
+/// A tempo marking (`<sound tempo>`), in quarter notes per minute.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TempoMark {
+    /// Written measure index.
+    pub measure: usize,
+    /// Offset from the start of the measure.
+    pub offset: Q,
+    pub bpm: f64,
+}
+
+/// A part of the score and whether the player plays it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartInfo {
+    pub name: String,
+    pub staves: u32,
+    pub accompaniment: bool,
 }
 
 /// Notation the levels 1–3 evaluator does not handle.
@@ -213,14 +267,26 @@ pub struct UnfoldedMeasure {
 pub struct Score {
     /// SHA-256 of the MusicXML text; identifies this immutable revision.
     pub revision: String,
+    /// How the note IDs were numbered ([`PARSER_VERSION`] unless read with
+    /// [`parse_musicxml_as`]).
+    pub parser_version: u32,
     pub title: String,
+    /// The first tempo marking of the piece.
     pub tempo_bpm: Option<f64>,
+    /// Every tempo marking, in document order (see [`Score::tempo_at`]).
+    pub tempos: Vec<TempoMark>,
+    pub parts: Vec<PartInfo>,
     pub measures: Vec<Measure>,
+    /// Written notes and rests, in increasing [`NoteId`] order.
     pub notes: Vec<WrittenNote>,
     pub unsupported: Vec<Unsupported>,
     pub unfolded: Vec<UnfoldedMeasure>,
     /// Start of each unfolded measure, in quarters from the start of the score.
     pub unfolded_start: Vec<Q>,
+    /// Visits that continue a tie across the whole unfolded score, sorted by
+    /// occurrence. A segment starting inside a tie strikes it afresh; see
+    /// [`Segment::expected_notes`].
+    pub ties: Vec<TiedOccurrence>,
 }
 
 impl Score {
@@ -258,8 +324,94 @@ impl Score {
             .map(|u| u.index)
     }
 
+    /// The note with this ID. Panics if there is none.
     pub fn note(&self, id: NoteId) -> &WrittenNote {
-        &self.notes[id.0 as usize]
+        self.find_note(id)
+            .unwrap_or_else(|| panic!("no note {id} in the score"))
+    }
+
+    pub fn find_note(&self, id: NoteId) -> Option<&WrittenNote> {
+        self.notes
+            .binary_search_by_key(&id, |n| n.id)
+            .ok()
+            .map(|i| &self.notes[i])
+    }
+
+    /// The visit that struck the key this visit continues, if it continues
+    /// a tie.
+    pub fn tied_from(&self, occurrence: OccurrenceId) -> Option<OccurrenceId> {
+        self.ties
+            .binary_search_by_key(&occurrence, |t| t.occurrence)
+            .ok()
+            .map(|i| self.ties[i].head)
+    }
+
+    /// Whether a written note continues a tie on every visit, so it is never
+    /// struck: in a repeat, a note tied into on one pass only is struck on
+    /// the other.
+    pub fn continues_tie(&self, id: NoteId) -> bool {
+        let Some(n) = self.find_note(id) else {
+            return false;
+        };
+        let mut visits = self
+            .unfolded
+            .iter()
+            .filter(|u| u.measure == n.measure)
+            .peekable();
+        visits.peek().is_some()
+            && visits.all(|u| {
+                self.tied_from(OccurrenceId {
+                    note: id,
+                    pass: u.pass,
+                })
+                .is_some()
+            })
+    }
+
+    /// Notes the player plays: pitched and not accompaniment.
+    pub fn played_notes(&self) -> impl Iterator<Item = &WrittenNote> {
+        self.notes
+            .iter()
+            .filter(|n| n.pitch.is_some() && !n.accompaniment)
+    }
+
+    /// The tempo in force at `offset` into unfolded measure `unfolded`: the
+    /// last marking before it in playing order.
+    pub fn tempo_at(&self, unfolded: usize, offset: Q) -> Option<f64> {
+        let mut bpm = None;
+        for u in self.unfolded.iter().take(unfolded + 1) {
+            for t in self.tempos.iter().filter(|t| t.measure == u.measure) {
+                if u.index < unfolded || t.offset <= offset {
+                    bpm = Some(t.bpm);
+                }
+            }
+        }
+        // A marking only later in the piece still sets its opening tempo.
+        bpm.or(self.tempo_bpm)
+    }
+
+    /// Tempo markings inside unfolded measures `start..=end` after the start
+    /// of `start`, as (quarters from the start of `start`, bpm), in playing
+    /// order.
+    pub fn tempo_changes(&self, start: usize, end: usize) -> Vec<(Q, f64)> {
+        let origin = self.unfolded_start[start];
+        let mut out = Vec::new();
+        for u in start..=end.min(self.unfolded.len().saturating_sub(1)) {
+            let um = self.unfolded[u];
+            let mut marks: Vec<&TempoMark> = self
+                .tempos
+                .iter()
+                .filter(|t| t.measure == um.measure)
+                .collect();
+            marks.sort_by_key(|t| t.offset);
+            for t in marks {
+                let at = self.unfolded_start[u] - origin + t.offset;
+                if at > Q::from_integer(0) {
+                    out.push((at, t.bpm));
+                }
+            }
+        }
+        out
     }
 }
 

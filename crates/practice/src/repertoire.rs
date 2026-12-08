@@ -419,6 +419,8 @@ fn add_segments(st: &Store, p: &Piece) -> Result<(Score, Vec<SegmentRow>, Vec<Ad
                 target_bpm: p.tempo,
                 hands: score::Hands::Both,
                 tempo_percent: 100,
+                parser_version: score.parser_version,
+                unfolded_bars: Some(&seg.bars_key(&score)),
             },
             &now(),
         )?;

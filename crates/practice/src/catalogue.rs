@@ -109,8 +109,8 @@ pub fn facts(piece: &Piece, score: &Score) -> Facts {
 fn derived_tags(score: &Score) -> HashSet<&'static str> {
     let mut out = HashSet::new();
     let mut onsets = HashSet::new();
-    for n in &score.notes {
-        if n.pitch.is_none() || n.tied_from.is_some() {
+    for n in score.played_notes() {
+        if score.continues_tie(n.id) {
             continue;
         }
         let hand = matches!(n.hand, Hand::Right);

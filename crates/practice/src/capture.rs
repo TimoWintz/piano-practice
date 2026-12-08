@@ -99,8 +99,12 @@ pub enum CaptureEvent {
         i: u32,
         of: u32,
     },
-    /// The count-in is over: the segment starts on this beat.
-    Play,
+    /// The count-in is over: the segment starts now. `beat` is the beat of
+    /// the bar it starts on (1 is accented), with a metronome click; `None`
+    /// when it starts between beats, as after a pickup of an eighth note.
+    Play {
+        beat: Option<u32>,
+    },
     /// A metronome click during the take.
     Tick {
         n: u32,
@@ -247,11 +251,23 @@ fn count_in(
     }
     let notes = args.click.notes();
     let send = |b: &[u8]| out.lock().unwrap().as_mut().is_some_and(|o| o(b));
+    // The count-in keeps to the first bar; the metronome then follows each
+    // bar's own time signature and the segment's tempo markings. The
+    // segment may start between two clicks, after a short pickup.
+    let play_at = t0 + cue.lead_in;
+    let on_beat = cue.click(0).at.is_zero();
     for i in 0u32.. {
-        if !wait_until(t0 + beat * i, stop, done) {
+        // Count-in clicks, then the start, then the metronome's clicks; the
+        // click on the start, if there is one, goes with it.
+        let tick = |k: u32| cue.click((k + on_beat as u32) as usize);
+        let at = match i.cmp(&count) {
+            std::cmp::Ordering::Less => t0 + beat * i,
+            std::cmp::Ordering::Equal => play_at,
+            std::cmp::Ordering::Greater => play_at + tick(i - count - 1).at,
+        };
+        if !wait_until(at, stop, done) {
             break;
         }
-        let n = i % per_bar + 1;
         // The take may have ended since the wait: the click is said and
         // sounded only if it has not, so it never follows `End`.
         let sounding = {
@@ -259,18 +275,30 @@ fn count_in(
             if stop.load(Ordering::SeqCst) || done.load(Ordering::SeqCst) {
                 break;
             }
-            if i == count {
-                sink(CaptureEvent::Play);
-                // Without the metronome the count-in ends here, unheard.
-                if !args.metronome {
-                    break;
+            let n = match i.cmp(&count) {
+                std::cmp::Ordering::Less => {
+                    let n = i % per_bar + 1;
+                    sink(CaptureEvent::Count { n, i, of: count });
+                    Some(n)
                 }
-            } else if i < count {
-                sink(CaptureEvent::Count { n, i, of: count });
-            } else {
-                sink(CaptureEvent::Tick { n });
-            }
-            notes.and_then(|(ch, accent, other)| {
+                std::cmp::Ordering::Equal => {
+                    let n = on_beat.then(|| cue.click(0).n);
+                    sink(CaptureEvent::Play {
+                        beat: n.filter(|_| args.metronome),
+                    });
+                    // Without the metronome the count-in ends here, unheard.
+                    if !args.metronome {
+                        break;
+                    }
+                    n
+                }
+                std::cmp::Ordering::Greater => {
+                    let n = tick(i - count - 1).n;
+                    sink(CaptureEvent::Tick { n });
+                    Some(n)
+                }
+            };
+            n.zip(notes).and_then(|(n, (ch, accent, other))| {
                 let note = if n == 1 { accent } else { other };
                 let vel = if n == 1 { 100 } else { 70 };
                 let at = Instant::now().saturating_duration_since(start).as_micros() as u64;
@@ -362,8 +390,7 @@ fn guide(
     sink: &Sink,
 ) -> Vec<(u64, u8, u8)> {
     let t0 = Instant::now() + Duration::from_millis(400);
-    let play_at =
-        (cue.count_in_clicks > 0 || args.metronome).then(|| t0 + cue.beat * cue.count_in_clicks);
+    let play_at = (cue.count_in_clicks > 0 || args.metronome).then(|| t0 + cue.lead_in);
     if let Some(t) = play_at {
         follower.lock().unwrap().start_at(t);
     }
@@ -638,7 +665,7 @@ mod tests {
         tx.send((t0, vec![0x90, 60, 80])).unwrap();
         tx.send((t0 + Duration::from_millis(100), vec![0x80, 60, 0]))
             .unwrap();
-        wait_for(CaptureEvent::Play);
+        wait_for(CaptureEvent::Play { beat: None });
         stop.store(true, Ordering::SeqCst);
         let raw = t.join().unwrap().unwrap();
         assert_eq!(raw.device.as_deref(), Some("keys"));
@@ -816,12 +843,56 @@ mod tests {
     }
 
     #[test]
+    fn after_an_eighth_note_pickup_the_take_starts_between_clicks() {
+        // 4/4 with an eighth-note pickup: count 1 2 3 4 1 2 3 4, start on
+        // the "and" of 4, then click bar 1 from its first beat.
+        let xml = r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="0" implicit="yes"><attributes><divisions>2</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+<note><pitch><step>B</step><octave>3</octave></pitch><duration>1</duration></note></measure>
+<measure number="1"><note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration></note></measure>
+</part></score-partwise>"#;
+        let cue = crate::cue::cue(&crate::testutil::loaded(xml, "0-1"), 600.0, 1);
+        assert_eq!(cue.count_in_clicks, 8);
+        assert_eq!(cue.lead_in, Duration::from_millis(750));
+        let (_tx, rx) = mpsc::channel();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink: Sink = {
+            let events = events.clone();
+            Arc::new(move |e| events.lock().unwrap().push(e))
+        };
+        let args = CaptureSettings {
+            click: ClickSound::Off,
+            metronome: true,
+            ..CaptureSettings::default()
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        record_virtual(&cue, &args, "keys", false, rx, stop, sink).unwrap();
+        let said: Vec<String> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                CaptureEvent::Count { n, .. } => Some(format!("c{n}")),
+                CaptureEvent::Play { beat } => Some(format!("play{beat:?}")),
+                CaptureEvent::Tick { n } => Some(format!("t{n}")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            said[..13],
+            ["c1", "c2", "c3", "c4", "c1", "c2", "c3", "c4", "playNone", "t1", "t2", "t3", "t4"]
+        );
+    }
+
+    #[test]
     fn events_serialise_with_a_tag() {
         let v = serde_json::to_value(CaptureEvent::Count { n: 2, i: 1, of: 3 }).unwrap();
         assert_eq!(
             v,
             serde_json::json!({"event": "count", "n": 2, "i": 1, "of": 3})
         );
+        let v = serde_json::to_value(CaptureEvent::Play { beat: Some(1) }).unwrap();
+        assert_eq!(v, serde_json::json!({"event": "play", "beat": 1}));
         let s: CaptureSettings = serde_json::from_str(r#"{"click": "drums"}"#).unwrap();
         assert_eq!((s.click, s.silence), (ClickSound::Drums, 4.0));
     }

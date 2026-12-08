@@ -241,15 +241,15 @@ export class ScoreView {
     this.el.scrollTo({ top: Math.max(0, top), behavior });
   }
 
-  /** Grey the notes a one-hand segment does not ask for, with the stems,
-   * beams and chords that hold only those notes. */
+  /** Grey the notes the player does not play: an accompaniment part's,
+   * and the other hand's in a one-hand segment, with the stems, beams and
+   * chords that hold only those notes. */
   private dimOtherHand() {
     const view = this.view!;
     const hands = view.hands ?? "both";
-    if (hands === "both") return;
-    for (const n of view.notes) {
-      if (n.hand !== hands) this.noteEl(n.id)?.classList.add("other-hand");
-    }
+    const dim = view.notes.filter((n) => n.accompaniment || (hands !== "both" && n.hand !== hands));
+    if (!dim.length) return;
+    for (const n of dim) this.noteEl(n.id)?.classList.add("other-hand");
     for (const g of this.el.querySelectorAll<SVGGElement>("g.chord, g.beam, g.tuplet")) {
       const notes = [...g.querySelectorAll("g.note")];
       if (notes.length && notes.every((n) => n.classList.contains("other-hand"))) g.classList.add("other-hand");

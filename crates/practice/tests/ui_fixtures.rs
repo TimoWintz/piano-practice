@@ -30,6 +30,8 @@ fn define(st: &Store, score: &str, bars: &str, name: &str, bpm: f64) -> i64 {
             target_bpm: bpm,
             hands: score::Hands::Both,
             tempo_percent: 100,
+            parser_version: s.parser_version,
+            unfolded_bars: Some(&seg.bars_key(&s)),
         },
         "fixture",
     )

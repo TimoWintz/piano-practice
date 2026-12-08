@@ -15,7 +15,11 @@ export interface NoteEntry {
   beat: number;
   pitch: number;
   hand: Hand;
+  /** Continues a tie on every visit: drawn, never struck. */
   tied: boolean;
+  /** In a part the player does not play, such as a duet's secondo
+   * (absent in older fixtures). */
+  accompaniment?: boolean;
 }
 
 export interface BarInfo {
@@ -47,6 +51,9 @@ export interface Cue {
   beat: number;
   beats_per_bar: number;
   count_in_clicks: number;
+  /** Seconds from the first count-in click to the segment's start (absent
+   * in older fixtures). */
+  lead_in?: number;
   /** Lowest and highest pitch of the segment (absent in older fixtures). */
   range?: [number, number] | null;
   /** The segment's bars in playing order, repeats unfolded. */
@@ -62,6 +69,9 @@ export interface CueBar {
   measure: number;
   bar: string;
   pass: number;
+  /** The bar's own time signature (absent in older fixtures). */
+  beats?: number;
+  beat_type?: number;
   /** Seconds after the segment's first beat, at the target tempo. */
   start: number;
 }
@@ -207,7 +217,9 @@ export type CaptureEvent =
   | { event: "no_click_output"; reason: string }
   | { event: "ready" }
   | { event: "count"; n: number; i: number; of: number }
-  | { event: "play" }
+  /** `beat`: the beat the segment starts on, with a metronome click; null
+   * between beats or without the metronome (absent in older builds). */
+  | { event: "play"; beat?: number | null }
   | { event: "tick"; n: number }
   | { event: "bar"; index: number; measure: number; pass: number }
   | { event: "end" }

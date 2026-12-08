@@ -1,6 +1,7 @@
 {
   "notes": [
     {
+      "accompaniment": false,
       "bar": "1",
       "beat": 1.0,
       "hand": "right",
@@ -12,6 +13,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "1",
       "beat": 2.0,
       "hand": "right",
@@ -23,6 +25,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "1",
       "beat": 3.0,
       "hand": "right",
@@ -34,6 +37,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "1",
       "beat": 1.0,
       "hand": "left",
@@ -45,6 +49,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "2",
       "beat": 1.0,
       "hand": "right",
@@ -56,6 +61,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "2",
       "beat": 2.0,
       "hand": "right",
@@ -67,6 +73,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "2",
       "beat": 3.0,
       "hand": "right",
@@ -78,6 +85,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "2",
       "beat": 1.0,
       "hand": "left",
@@ -89,6 +97,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "3",
       "beat": 1.0,
       "hand": "right",
@@ -100,6 +109,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "3",
       "beat": 2.0,
       "hand": "right",
@@ -111,6 +121,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "3",
       "beat": 3.0,
       "hand": "right",
@@ -122,6 +133,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "3",
       "beat": 1.0,
       "hand": "left",
@@ -133,6 +145,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "3",
       "beat": 3.0,
       "hand": "left",
@@ -144,6 +157,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "4",
       "beat": 1.0,
       "hand": "right",
@@ -155,6 +169,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "4",
       "beat": 1.0,
       "hand": "left",
@@ -166,6 +181,7 @@
       "tied": false
     },
     {
+      "accompaniment": false,
       "bar": "5",
       "beat": 1.0,
       "hand": "right",
@@ -177,6 +193,7 @@
       "tied": true
     },
     {
+      "accompaniment": false,
       "bar": "5",
       "beat": 1.0,
       "hand": "left",
