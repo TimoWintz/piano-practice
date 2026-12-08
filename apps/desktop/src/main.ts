@@ -2007,7 +2007,8 @@ function onKey(e: KeyboardEvent) {
 }
 
 async function main() {
-  score = new ScoreView($("score"));
+  // During a take the score has the window's width, less its margins.
+  score = new ScoreView($("score"), () => $("app").clientWidth - ($("stage").clientWidth - $("score").clientWidth));
   score.onSpot = onSpot;
   score.onMark = onMark;
   // A tap on the dimmed window around the sheet closes it.

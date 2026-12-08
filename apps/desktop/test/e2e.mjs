@@ -69,14 +69,18 @@ check(
 
 // Record: count-in, then the take ends by itself.
 const scoreWidth = await page.locator("#score").evaluate((e) => e.clientWidth);
-const staffHeight = () => page.locator("#score g.measure").nth(4).evaluate((m) => m.querySelector("g.staff").getBoundingClientRect().height);
+const staffHeight = () => page.locator('#score g.measure[data-n="5"]').evaluate((m) => m.querySelector("g.staff").getBoundingClientRect().height);
 const normalStaff = await staffHeight();
+// The score as engraved before the take, to see it is kept, not engraved again.
+await page.locator("#score .pages").evaluate((p) => (p.dataset.before = "take"));
 await page.evaluate(() => (window.mockReviews = { delayMs: 0, failNext: false, calls: [] }));
 await page.keyboard.press("Space");
 await page.waitForSelector(".count .beat.now");
 check(!(await page.locator("#topbar").isVisible()), "during a take the top bar is hidden");
 check((await page.locator("#score").evaluate((e) => e.clientWidth)) > scoreWidth + 300, "and the score takes the window's width");
 check((await staffHeight()) > normalStaff * 1.4, "engraved larger");
+const barsShown = () => page.locator("#score g.measure").evaluateAll((ms) => ms.map((m) => m.getAttribute("data-n")).join(","));
+check((await barsShown()) === "5,6,7,8", "with the segment's bars only");
 await shot("2-count-in");
 // The bar being played is marked on the score and named in the panel.
 const nowBar = () => page.locator("#score .now-bar").evaluate((r) => r.closest("g.measure").getAttribute("data-n"));
@@ -89,6 +93,8 @@ check((await nowBar()) === "6" && (await page.locator("#score .now-bar").count()
 await page.waitForSelector(".verdict", { timeout: 15000 });
 check(!(await page.locator("#score .now-bar").count()), "the mark is gone once the take ends");
 check(await page.locator("#topbar").isVisible(), "and the top bar is back");
+check((await staffHeight()) < normalStaff * 1.05 && (await page.locator("#score g.measure").count()) > 8, "with the whole score at its usual size");
+check((await page.locator('#score .pages[data-before="take"]').count()) === 1, "as engraved before the take, not engraved again");
 await page.waitForSelector("text=Anything wrong? Correct the grade or a finding below.");
 check((await page.evaluate(() => window.mockReviews.calls.length)) === 0, "a report left alone saves no review");
 check(!(await page.locator("#score.picking").count()), "the score takes no slips until asked");
