@@ -72,7 +72,7 @@ export function findingText(f: Finding): string {
     case "extra_note":
       return `extra ${pitchName(f.played)}`;
     case "hesitation":
-      return `hesitation: ${Math.round(f.excess_ms)} ms (${f.excess_quarters.toFixed(1)} beats) longer than written`;
+      return `hesitation: ${Math.round(f.excess_ms)} ms (${quarters(f.excess_quarters)}) longer than written`;
     case "stop":
       return f.gap_ms !== null ? `stopped for ${(f.gap_ms / 1000).toFixed(1)} s, then went on` : "stopped here; the rest was not played";
     case "restart":
@@ -88,6 +88,13 @@ export function findingHand(f: Finding): string {
 export function findingTarget(f: Finding, i: number): { noteId?: number; markerKey?: string } {
   if (f.kind === "wrong_note" || f.kind === "missed_note") return { noteId: f.occurrence.note };
   return { markerKey: `f${i}` };
+}
+
+/** `1.0 quarter note`, `0.6 quarter notes`: the evaluator measures time in
+ * quarters whatever the meter, so a "beat" would be wrong in 6/8 or 2/2. */
+export function quarters(x: number): string {
+  const t = x.toFixed(1);
+  return `${t} quarter note${t === "1.0" ? "" : "s"}`;
 }
 
 export function pct(x: number): string {
@@ -123,7 +130,7 @@ export function tempoLines(e: Evaluation): string[] {
   }
   if (m.timing_rms_quarters !== null) {
     const limit = e.thresholds?.easy_max_timing_rms_quarters;
-    let s = `Onsets ${pct(m.timing_rms_quarters)} of a beat off a steady pulse on average`;
+    let s = `Onsets ${pct(m.timing_rms_quarters)} of a quarter note off a steady pulse on average`;
     if (limit !== undefined) s += m.timing_rms_quarters <= limit ? `, within the ${pct(limit)} Easy allows` : `; Easy needs ${pct(limit)} or less`;
     out.push(s);
   }
@@ -139,7 +146,7 @@ export function detailLines(e: Evaluation): string[] {
 export interface OffsetPoint {
   /** Quarters from the start of the segment. */
   q: number;
-  /** Beats ahead (negative) or behind (positive) the local pulse. */
+  /** Quarter notes ahead (negative) or behind (positive) the local pulse. */
   off: number;
   group: number;
   position: Position;
@@ -155,7 +162,7 @@ export interface TempoView {
   bars: { q: number; label: string }[];
   span: [number, number];
   targetBpm: number;
-  /** The average offset Easy allows, in beats. */
+  /** The average offset Easy allows, in quarter notes. */
   band: number | null;
   rms: number | null;
   worst: OffsetPoint | null;

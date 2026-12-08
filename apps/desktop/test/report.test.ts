@@ -49,16 +49,16 @@ describe("the tempo of a take", () => {
     expect(tempoView(e)).toBeNull();
   });
 
-  it("names an onset right on the pulse without a share of a beat", () => {
+  it("names an onset right on the pulse without a share of a quarter note", () => {
     const p = tempoView(copy(evals[1]))!.offsets[0];
     expect(offText({ ...p, off: 0 })).toBe("bar 1 beat 1: on the pulse");
-    expect(offText({ ...p, off: -0.12 })).toBe("bar 1 beat 1: 12% of a beat early");
+    expect(offText({ ...p, off: -0.12 })).toBe("bar 1 beat 1: 12% of a quarter note early");
   });
 
   it("says how even the timing was against what Easy allows", () => {
     const e = copy(evals[0]);
-    expect(tempoLines(e)[1]).toBe("Onsets 0.8% of a beat off a steady pulse on average, within the 6% Easy allows");
+    expect(tempoLines(e)[1]).toBe("Onsets 0.8% of a quarter note off a steady pulse on average, within the 6% Easy allows");
     e.metrics.timing_rms_quarters = 0.082;
-    expect(tempoLines(e)[1]).toBe("Onsets 8.2% of a beat off a steady pulse on average; Easy needs 6% or less");
+    expect(tempoLines(e)[1]).toBe("Onsets 8.2% of a quarter note off a steady pulse on average; Easy needs 6% or less");
   });
 });

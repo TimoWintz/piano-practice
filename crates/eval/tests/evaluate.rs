@@ -1,7 +1,34 @@
 use eval::{evaluate, Finding, Outcome, Rating, Thresholds};
 use midi_io::{RawTake, TimedMessage};
-use score::{load_file, ExpectedNote, Hand, Segment};
+use score::{load_file, ExpectedNote, Hand, NoteId, OccurrenceId, Position, Segment, Q};
 use std::path::PathBuf;
+
+/// A right-hand line of quarter notes in 4/4, one pitch per onset.
+fn quarters(pitches: &[u8]) -> Vec<ExpectedNote> {
+    pitches
+        .iter()
+        .enumerate()
+        .map(|(i, &pitch)| ExpectedNote {
+            occurrence: OccurrenceId {
+                note: NoteId(i as u32),
+                pass: 1,
+            },
+            pitch,
+            hand: Hand::Right,
+            onset: Q::from_integer(i as i64),
+            duration: Q::from_integer(1),
+            staccato: false,
+            measure: i / 4,
+            position: Position {
+                bar: (i / 4 + 1).to_string(),
+                beat: (i % 4 + 1) as f64,
+                pass: 1,
+                repeated: false,
+                unfolded_measure: i / 4,
+            },
+        })
+        .collect()
+}
 
 fn five_finger() -> Vec<ExpectedNote> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -195,7 +222,7 @@ fn the_local_tempo_and_offsets_are_what_evenness_is_measured_from() {
 #[test]
 fn uneven_timing_says_by_how_much_it_missed_easy() {
     let notes = five_finger();
-    // Every other beat 65 ms late: about 8% of a beat off the local pulse
+    // Every other beat 65 ms late: about 8% of a quarter note off the local pulse
     // at 110 bpm, too little for a hesitation.
     let take = render(&notes, 110.0, |n| {
         if (score::q_to_f64(n.onset).round() as i64) % 2 == 1 {
@@ -211,7 +238,7 @@ fn uneven_timing_says_by_how_much_it_missed_easy() {
     assert_eq!(*rating, Rating::Good, "{reasons:?}");
     let why = reasons.join("; ");
     assert!(
-        why.contains("of a beat on average (Easy allows 6%)"),
+        why.contains("of a quarter note on average (Easy allows 6%)"),
         "{why}"
     );
 }
@@ -260,4 +287,176 @@ fn the_local_tempo_starts_afresh_after_a_hesitation_and_a_restart() {
         (starts[0].position.bar.as_str(), starts[0].position.pass),
         ("1", 2)
     );
+}
+
+#[test]
+fn hesitations_close_together_do_not_hide_each_other() {
+    // Stumbling through bar 2: a 300 ms catch (half a quarter at 100 bpm)
+    // before four of its five onsets. Each of those pauses has others among
+    // its neighbours; measured against them it would look like the tempo.
+    let notes = quarters(&[
+        60, 62, 64, 65, 67, 65, 64, 62, 60, 62, 64, 65, 67, 69, 71, 72,
+    ]);
+    let catches = [5.0, 6.0, 8.0, 9.0];
+    let take = render(&notes, 100.0, |n| {
+        let q = score::q_to_f64(n.onset);
+        300.0 * catches.iter().filter(|&&c| c <= q).count() as f64
+    });
+    let e = evaluate(&notes, &take, 100.0, &Thresholds::default());
+    let found: Vec<(String, f64, f64)> = e
+        .findings
+        .iter()
+        .filter_map(|f| match f {
+            Finding::Hesitation {
+                position,
+                excess_quarters,
+                ..
+            } => Some((position.bar.clone(), position.beat, *excess_quarters)),
+            _ => None,
+        })
+        .collect();
+    let at: Vec<(&str, f64)> = found
+        .iter()
+        .map(|(b, beat, _)| (b.as_str(), *beat))
+        .collect();
+    assert_eq!(
+        at,
+        [("2", 2.0), ("2", 3.0), ("3", 1.0), ("3", 2.0)],
+        "{:?}",
+        e.findings
+    );
+    for (bar, beat, excess) in &found {
+        assert!(
+            (excess - 0.5).abs() < 0.01,
+            "bar {bar} beat {beat}: {excess} quarters"
+        );
+    }
+}
+
+/// Notes as (ms, pitch), each held 400 ms.
+fn take_of(notes: &[(f64, u8)]) -> RawTake {
+    let mut msgs = Vec::new();
+    for &(on, pitch) in notes {
+        msgs.push(TimedMessage {
+            t_us: (on * 1000.0) as u64,
+            bytes: vec![0x90, pitch, 64],
+        });
+        msgs.push(TimedMessage {
+            t_us: ((on + 400.0) * 1000.0) as u64,
+            bytes: vec![0x80, pitch, 0],
+        });
+    }
+    msgs.sort_by_key(|m| (m.t_us, m.bytes[0] == 0x90));
+    let end_us = msgs.last().unwrap().t_us + 500_000;
+    RawTake {
+        device: None,
+        messages: msgs,
+        end_us,
+        capture_failure: None,
+    }
+}
+
+#[test]
+fn a_restart_is_found_with_a_slip_in_its_first_notes() {
+    let line = [
+        60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62, 60, 62,
+    ];
+    let notes = quarters(&line);
+    // Six notes, a second's pause, then from the top again at 100 bpm.
+    let attempt = |first: &[(usize, u8)], stray: Option<u8>| {
+        let mut played: Vec<(f64, u8)> = (0..6)
+            .map(|i| (500.0 + 600.0 * i as f64, line[i]))
+            .collect();
+        let again = 500.0 + 600.0 * 6.0 + 1000.0;
+        if let Some(p) = stray {
+            played.push((again - 300.0, p));
+        }
+        for (i, &p) in line.iter().enumerate() {
+            let p = first.iter().find(|x| x.0 == i).map_or(p, |x| x.1);
+            played.push((again + 600.0 * i as f64, p));
+        }
+        take_of(&played)
+    };
+    let cases = [
+        ("clean", attempt(&[], None)),
+        ("first note of the replay wrong", attempt(&[(0, 61)], None)),
+        ("third note of the replay wrong", attempt(&[(2, 63)], None)),
+        ("a stray note before the replay", attempt(&[], Some(48))),
+    ];
+    for (what, take) in cases {
+        let e = evaluate(&notes, &take, 100.0, &Thresholds::default());
+        let kinds: Vec<&str> = e.findings.iter().map(|f| f.kind()).collect();
+        let restarts: Vec<_> = e
+            .findings
+            .iter()
+            .filter(|f| matches!(f, Finding::Restart { .. }))
+            .collect();
+        assert_eq!(restarts.len(), 1, "{what}: {kinds:?}");
+        assert_eq!(
+            (
+                restarts[0].position().bar.as_str(),
+                restarts[0].position().beat
+            ),
+            ("1", 1.0),
+            "{what}"
+        );
+        assert!(
+            !kinds
+                .iter()
+                .any(|k| ["extra_note", "stop", "hesitation"].contains(k)),
+            "{what}: {kinds:?}"
+        );
+        assert_eq!(e.outcome.rating(), Some(Rating::Again), "{what}");
+    }
+}
+
+#[test]
+fn a_restart_with_a_slip_at_the_end_of_the_take_is_found() {
+    let line = [
+        60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62, 59, 55,
+    ];
+    let notes = quarters(&line);
+    // All of it, a pause, then from the top again with the third note wrong,
+    // and the take ends six notes in: no aligned note follows the replay.
+    let mut played: Vec<(f64, u8)> = (0..16)
+        .map(|i| (500.0 + 600.0 * i as f64, line[i]))
+        .collect();
+    let again = 500.0 + 600.0 * 16.0 + 1000.0;
+    for (i, &p) in line[..6].iter().enumerate() {
+        played.push((again + 600.0 * i as f64, if i == 2 { 63 } else { p }));
+    }
+    let e = evaluate(&notes, &take_of(&played), 100.0, &Thresholds::default());
+    let kinds: Vec<&str> = e.findings.iter().map(|f| f.kind()).collect();
+    let restart = e
+        .findings
+        .iter()
+        .find_map(|f| match f {
+            Finding::Restart { position, t_ms, .. } => Some((position.clone(), *t_ms)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no restart: {kinds:?}"));
+    assert_eq!((restart.0.bar.as_str(), restart.0.beat), ("1", 1.0));
+    assert_eq!(restart.1, again);
+    assert!(!kinds.contains(&"extra_note"), "{kinds:?}");
+    assert_eq!(e.outcome.rating(), Some(Rating::Again));
+}
+
+#[test]
+fn a_few_stray_notes_after_the_end_are_not_a_restart() {
+    let line = [
+        60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62, 59, 55,
+    ];
+    let notes = quarters(&line);
+    // All of it, then four notes that nearly repeat bar 2 from its second
+    // beat: not on a downbeat, so not a restart.
+    let mut played: Vec<(f64, u8)> = (0..16)
+        .map(|i| (500.0 + 600.0 * i as f64, line[i]))
+        .collect();
+    let after = 500.0 + 600.0 * 16.0 + 1000.0;
+    for (i, p) in [69, 71, 73, 71].into_iter().enumerate() {
+        played.push((after + 600.0 * i as f64, p));
+    }
+    let e = evaluate(&notes, &take_of(&played), 100.0, &Thresholds::default());
+    let kinds: Vec<&str> = e.findings.iter().map(|f| f.kind()).collect();
+    assert_eq!(kinds, ["extra_note"; 4], "{:?}", e.findings);
 }

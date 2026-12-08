@@ -311,7 +311,7 @@ export interface GroupTiming {
   onset_q: number;
   t_ms: number | null;
   residual_ms: number | null;
-  /** Offset from the local pulse in beats; absent in older evaluations. */
+  /** Offset from the local pulse in quarter notes; absent in older evaluations. */
   residual_quarters?: number | null;
   /** Local tempo fitted on the neighbouring onsets; absent in older evaluations. */
   local_bpm?: number | null;

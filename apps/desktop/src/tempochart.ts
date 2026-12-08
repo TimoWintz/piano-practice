@@ -26,7 +26,7 @@ const HIT = 9;
 
 export function offText(p: OffsetPoint): string {
   if (p.off === 0) return `${fmtPosition(p.position)}: on the pulse`;
-  return `${fmtPosition(p.position)}: ${pct(Math.abs(p.off))} of a beat ${p.off > 0 ? "late" : "early"}`;
+  return `${fmtPosition(p.position)}: ${pct(Math.abs(p.off))} of a quarter note ${p.off > 0 ? "late" : "early"}`;
 }
 
 /** Both charts in one SVG; tapping an onset calls `onPick` with it. */
