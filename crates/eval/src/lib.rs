@@ -480,8 +480,11 @@ pub fn evaluate_with(
     };
     let mut kinds = vec![GapKind::Even; gaps.len()];
     let mut q_ms_at = vec![global_q_ms; gaps.len()];
-    // Each round can only flag gaps a previous one left out of a reference;
-    // the cap is a guard, not expected to bind.
+    // Leaving flagged gaps out usually lowers a reference and so only adds
+    // flags. Across a tempo change it can also raise one (a pause in a fast
+    // passage can be shorter than the slow passage's notes) and clear a flag,
+    // so the rounds are capped. On exit `kinds` is always the classification
+    // under `q_ms_at`.
     for _ in 0..8 {
         let flagged = |j: usize| kinds[j] != GapKind::Even;
         // With every neighbour flagged or none at all, the player's own tempo
@@ -941,6 +944,10 @@ fn fit_line(pts: &[(f64, f64)]) -> Option<(f64, f64)> {
     Some((my - b * mx, b))
 }
 
+/// Longest run of extras whose replay is searched for across the whole
+/// segment when no aligned note follows it.
+const RESTART_FREE_END_MAX_NOTES: usize = 64;
+
 /// Edit distance from `a` to the best-matching prefix of `b`, and how much
 /// of `b` that prefix takes. `b` should be at most a few notes longer than
 /// `a`. Each element of `rows` gets the same for the first `i` notes of `a`
@@ -979,11 +986,16 @@ fn prefix_edits(a: &[u8], b: &[u8], rows: &mut Vec<(usize, usize)>) {
 /// The aligner keeps one attempt at each passage, so a restart leaves a run
 /// of extras between two aligned notes: the end of the abandoned attempt,
 /// which carries on from the aligned note before the run, then the start of
-/// the replay, which leads into the aligned note after it. Either part can be
-/// empty, and each can hold slips: up to one note in four of the run may be
-/// wrong, left out or added. Where the run's neighbours give no such split,
-/// a run whose first notes repeat written material exactly anywhere in the
-/// segment still counts.
+/// the replay, which leads into the aligned note after it. At the end of the
+/// take, with no aligned note after the run, the replay can end anywhere,
+/// but then it must be at least `restart_min_notes` long and start on a
+/// downbeat, so a few stray notes after the last one are not taken for a
+/// restart. Either part can be empty, and each can hold
+/// slips: up to one note in four of the run may be wrong, left out or added.
+/// Where several splits fit equally well, as when bars repeat, the one after
+/// the longest pause is taken: that is where the player went back. Where the
+/// run's neighbours give no such split, a run whose first notes repeat
+/// written material exactly anywhere in the segment still counts.
 fn detect_restarts(
     expected: &[ExpectedNote],
     groups: &[Group],
@@ -1027,14 +1039,14 @@ fn detect_restarts(
             i = j;
             continue;
         }
-        // Chord clusters in time, low to high; `starts` holds where each
-        // cluster begins in `seq`, and its onset.
+        // Chord clusters in time, low to high; `splits` holds where each
+        // cluster begins in `seq`, and its first played note.
         let mut seq: Vec<u8> = Vec::new();
-        let mut starts: Vec<(usize, u64)> = Vec::new();
+        let mut splits: Vec<(usize, usize)> = Vec::new();
         let mut k = i;
         while k < j {
             let start = played[extras[k].played].on_us;
-            starts.push((seq.len(), start));
+            splits.push((seq.len(), extras[k].played));
             let mut l = k;
             let mut cluster = Vec::new();
             while l < j
@@ -1056,40 +1068,69 @@ fn detect_restarts(
 
         // The abandoned attempt, then the replay: split the run between two
         // clusters (or at either end) and match each side.
+        splits.push((seq.len(), last_p + 1));
+        // How long the player paused before the note at `q`.
+        let pause = |q: usize| match (q.checked_sub(1).map(|r| &played[r]), played.get(q)) {
+            (Some(a), Some(b)) => b.on_us - a.on_us,
+            _ => 0,
+        };
+        // Where the replay can end: at the aligned note after the run, or
+        // anywhere if none follows (latest first, nearest the run).
+        let ends: Vec<usize> = match after {
+            Some(g) => vec![group_at[g]],
+            None if seq.len() <= RESTART_FREE_END_MAX_NOTES => {
+                group_at.iter().rev().copied().collect()
+            }
+            None => vec![],
+        };
         let mut found: Option<(usize, u64)> = None;
-        if let Some(after) = after {
+        if !ends.is_empty() {
             let a0 = before.map_or(0, |g| group_at[g + 1]);
-            let e = group_at[after];
             let a_target = &pitches[a0..(a0 + seq.len() + tol).min(pitches.len())];
             prefix_edits(&seq, a_target, &mut rows_a);
             let rev_seq: Vec<u8> = seq.iter().rev().copied().collect();
-            let rev_target: Vec<u8> = pitches[e.saturating_sub(seq.len() + tol)..e]
-                .iter()
-                .rev()
-                .copied()
-                .collect();
-            prefix_edits(&rev_seq, &rev_target, &mut rows_b);
-            let splits = starts
-                .iter()
-                .copied()
-                .chain(std::iter::once((seq.len(), next_on.unwrap_or(run_start))));
-            // (edits, group the replay starts from, when it starts)
-            let mut best: Option<(usize, usize, u64)> = None;
-            for (s, at) in splits {
-                let (ca, ta) = rows_a[s];
-                let (cb, tb) = rows_b[seq.len() - s];
-                // Where the abandoned attempt would have gone on.
-                let carried_on = group_of(a0 + ta);
-                let to = if s == seq.len() {
-                    after
-                } else {
-                    group_of(e - tb).min(after)
-                };
-                if ca + cb <= tol && to < carried_on && best.is_none_or(|b| ca + cb < b.0) {
-                    best = Some((ca + cb, to, at));
+            // (edits, pause before the replay, group it starts from, when)
+            let mut best: Option<(usize, u64, usize, u64)> = None;
+            for e in ends {
+                let rev_target: Vec<u8> = pitches[e.saturating_sub(seq.len() + tol)..e]
+                    .iter()
+                    .rev()
+                    .copied()
+                    .collect();
+                prefix_edits(&rev_seq, &rev_target, &mut rows_b);
+                for &(s, q) in &splits {
+                    let (ca, ta) = rows_a[s];
+                    let (cb, tb) = rows_b[seq.len() - s];
+                    // Where the abandoned attempt would have gone on.
+                    let carried_on = group_of(a0 + ta);
+                    let to = match (s == seq.len(), after) {
+                        (true, Some(after)) => after,
+                        // Nothing replayed and nothing after: no restart.
+                        (true, None) => continue,
+                        (false, Some(after)) => group_of(e - tb).min(after),
+                        (false, None) => {
+                            let g = group_of(e - tb);
+                            let downbeat = g == 0
+                                || groups
+                                    .get(g)
+                                    .is_some_and(|grp| expected[grp.notes[0]].position.beat == 1.0);
+                            if seq.len() - s < need || !downbeat {
+                                continue;
+                            }
+                            g
+                        }
+                    };
+                    let (cost, paused) = (ca + cb, pause(q));
+                    if cost <= tol
+                        && to < carried_on
+                        && best.is_none_or(|b| cost < b.0 || (cost == b.0 && paused > b.1))
+                    {
+                        let at = played.get(q).map_or(run_start, |n| n.on_us);
+                        best = Some((cost, paused, to, at));
+                    }
                 }
             }
-            found = best.map(|b| (b.1, b.2));
+            found = best.map(|b| (b.2, b.3));
         }
         if found.is_none() {
             // Repeated material matches in several places (one per pass).
@@ -1245,5 +1286,101 @@ fn rate(take: &RawTake, m: &Metrics, th: &Thresholds) -> Outcome {
     Outcome::Graded {
         rating: Rating::Hard,
         reasons,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use score::{NoteId, Q};
+
+    #[test]
+    fn equally_good_restart_splits_go_to_the_one_after_the_pause() {
+        // C E four times over, then G A, B C, one quarter note each.
+        let line = [60u8, 64, 60, 64, 60, 64, 60, 64, 67, 69, 71, 72];
+        let expected: Vec<ExpectedNote> = line
+            .iter()
+            .enumerate()
+            .map(|(i, &pitch)| ExpectedNote {
+                occurrence: OccurrenceId {
+                    note: NoteId(i as u32),
+                    pass: 1,
+                },
+                pitch,
+                hand: Hand::Right,
+                onset: Q::from_integer(i as i64),
+                duration: Q::from_integer(1),
+                staccato: false,
+                measure: i / 4,
+                position: Position {
+                    bar: (i / 4 + 1).to_string(),
+                    beat: (i % 4 + 1) as f64,
+                    pass: 1,
+                    repeated: false,
+                    unfolded_measure: i / 4,
+                },
+            })
+            .collect();
+        let groups = groups(&expected);
+        // The first eight notes, a second's pause, then back to the fifth
+        // and on to the end.
+        let mut on_ms: Vec<f64> = (0..8).map(|i| 500.0 + 600.0 * i as f64).collect();
+        let again = 500.0 + 600.0 * 8.0 + 1000.0;
+        on_ms.extend((0..8).map(|k| again + 600.0 * k as f64));
+        let pitches: Vec<u8> = line[..8].iter().chain(&line[4..]).copied().collect();
+        let played: Vec<PlayedNote> = on_ms
+            .iter()
+            .zip(&pitches)
+            .map(|(&t, &pitch)| PlayedNote {
+                pitch,
+                velocity: 64,
+                channel: 0,
+                on_us: (t * 1000.0) as u64,
+                off_us: None,
+            })
+            .collect();
+        // Written notes 0..4 take the first four played, 4..12 the replay;
+        // the abandoned attempt's last four notes are extra. Split there,
+        // the run fits three ways with no edits: all of it the abandoned
+        // attempt, all of it the replay, or half and half.
+        let assigned: Vec<usize> = (0..4).chain(8..16).collect();
+        let aligned: Vec<AlignedNote> = expected
+            .iter()
+            .zip(&assigned)
+            .enumerate()
+            .map(|(e, (n, &p))| AlignedNote {
+                occurrence: n.occurrence,
+                group: e,
+                hand: n.hand,
+                written: n.pitch,
+                status: NoteStatus::Correct,
+                played: Some(p),
+                played_pitch: Some(played[p].pitch),
+                t_ms: Some(on_ms[p]),
+            })
+            .collect();
+        let mut extras: Vec<AlignedExtra> = (4..8)
+            .map(|p| AlignedExtra {
+                played: p,
+                pitch: played[p].pitch,
+                t_ms: on_ms[p],
+                near_group: 4,
+                in_restart: false,
+            })
+            .collect();
+        let times: Vec<Option<f64>> = assigned.iter().map(|&p| Some(on_ms[p])).collect();
+        let restarts = detect_restarts(
+            &expected,
+            &groups,
+            &played,
+            &aligned,
+            &mut extras,
+            &times,
+            &Thresholds::default(),
+        );
+        assert_eq!(restarts.len(), 1);
+        // Back to the fifth note (bar 2), when the replay began.
+        assert_eq!((restarts[0].0, restarts[0].1), (4, again));
+        assert!(extras.iter().all(|x| x.in_restart));
     }
 }

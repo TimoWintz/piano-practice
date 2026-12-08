@@ -354,6 +354,8 @@ struct Costs<'a> {
     played: &'a [PlayedNote],
     /// Per group, where the tempo map expects it and its local quarter (ms).
     timing: Vec<Option<(f64, f64)>>,
+    /// Written notes in groups `g..`, per `g` (one more entry than groups).
+    notes_left: Vec<usize>,
 }
 
 impl<'a> Costs<'a> {
@@ -371,11 +373,28 @@ impl<'a> Costs<'a> {
                     .map(|pred| (pred, map.q_ms(grp.onset_q)))
             })
             .collect();
+        let mut notes_left = vec![0usize; groups.len() + 1];
+        for g in (0..groups.len()).rev() {
+            notes_left[g] = notes_left[g + 1] + groups[g].notes.len();
+        }
         Costs {
             expected,
             groups,
             played,
             timing,
+            notes_left,
+        }
+    }
+
+    /// A lower bound on the cost of finishing from cell `(g, p)`: each played
+    /// note left over is at least an extra (1), each written note at least a
+    /// miss (0.75, at the tail).
+    fn rest(&self, g: usize, p: usize) -> f64 {
+        let d = (self.played.len() - p) as f64 - self.notes_left[g] as f64;
+        if d > 0.0 {
+            d * C_EXTRA
+        } else {
+            -d * C_MISS_TAIL
         }
     }
 
@@ -425,39 +444,30 @@ const PRUNE_EPS: f64 = 1e-6;
 /// The best path through the DP, if its cost is at most `bound`.
 ///
 /// Every cell `(g, p)` (`g` groups done, `p` played notes used) whose cost so
-/// far plus a lower bound on the rest exceeds `bound` is not expanded. The
-/// lower bound counts the written and played notes left: each played note
-/// left over is at least an extra (1), each written note at least a miss
-/// (0.75, at the tail). It never overestimates and drops by no more than the
-/// cost of any step, so a cell on a path costing at most `bound` is never
-/// pruned, and a pruned cell cannot tie with one on the best path. The best
-/// path and how ties between equal paths are broken are those of the full
-/// table.
+/// far plus [`Costs::rest`] exceeds `bound` is not expanded. That lower
+/// bound never overestimates and drops by no more than the cost of any step,
+/// so a cell on a path costing at most `bound` is never pruned, and a pruned
+/// cell cannot tie with one on the best path. The best path and how ties
+/// between equal paths are broken are those of the full table.
+///
+/// `tables` holds the cost and back-pointer tables, reused between calls.
 fn solve(
     costs: &Costs,
     chord_spread_ms: f64,
     bound: f64,
     s: &mut Scratch,
+    tables: &mut (Vec<f64>, Vec<Step>),
 ) -> Option<(f64, Vec<Step>)> {
     let (groups, played) = (costs.groups, costs.played);
     let n = groups.len();
     let m = played.len();
     let w = m + 1;
-    // Written notes in groups g.. .
-    let mut notes_left = vec![0usize; n + 1];
-    for g in (0..n).rev() {
-        notes_left[g] = notes_left[g + 1] + groups[g].notes.len();
-    }
-    let rest = |g: usize, p: usize| {
-        let d = (m - p) as f64 - notes_left[g] as f64;
-        if d > 0.0 {
-            d * C_EXTRA
-        } else {
-            -d * C_MISS_TAIL
-        }
-    };
-    let mut cost = vec![f64::INFINITY; (n + 1) * w];
-    let mut back = vec![Step::Start; (n + 1) * w];
+    let rest = |g: usize, p: usize| costs.rest(g, p);
+    let (cost, back) = tables;
+    cost.clear();
+    cost.resize((n + 1) * w, f64::INFINITY);
+    back.clear();
+    back.resize((n + 1) * w, Step::Start);
     cost[0] = 0.0;
     let spread_us = (chord_spread_ms * 1000.0) as u64;
     for g in 0..=n {
@@ -517,8 +527,9 @@ fn solve(
 }
 
 /// Align with the given tempo map (or by pitch alone). `known` is a path to
-/// beat: its cost bounds the search. Without one, the bound starts low and
-/// doubles until a path fits under it.
+/// beat: its cost bounds the search. Without one, the bound starts low (but
+/// never below what the note counts alone cost) and doubles until a path
+/// fits under it.
 fn align(
     expected: &[ExpectedNote],
     groups: &[Group],
@@ -531,10 +542,11 @@ fn align(
     let mut s = Scratch::default();
     let mut bound = match known {
         Some(path) => costs.path(path, &mut s),
-        None => 4.0 + 0.02 * (expected.len() + played.len()) as f64,
+        None => (4.0 + 0.02 * (expected.len() + played.len()) as f64).max(costs.rest(0, 0)),
     };
+    let mut tables = (Vec::new(), Vec::new());
     let steps = loop {
-        if let Some((_, steps)) = solve(&costs, chord_spread_ms, bound, &mut s) {
+        if let Some((_, steps)) = solve(&costs, chord_spread_ms, bound, &mut s, &mut tables) {
             break steps;
         }
         bound = if bound < 1e6 {
@@ -686,7 +698,14 @@ mod tests {
             let groups = groups(&expected);
             let first = Costs::new(&expected, &groups, &played, None);
             let mut s = Scratch::default();
-            let full = solve(&first, 120.0, f64::INFINITY, &mut s).unwrap();
+            let full = solve(
+                &first,
+                120.0,
+                f64::INFINITY,
+                &mut s,
+                &mut (Vec::new(), Vec::new()),
+            )
+            .unwrap();
             let (path, _) = align(&expected, &groups, &played, 120.0, None, None);
             assert_eq!(path, full.1, "pitch pass, round {round}");
 
@@ -695,7 +714,14 @@ mod tests {
                 .collect();
             let map = TempoMap::smoothed(anchors, 600.0, TEMPO_WINDOW_Q);
             let second = Costs::new(&expected, &groups, &played, Some(&map));
-            let full = solve(&second, 120.0, f64::INFINITY, &mut s).unwrap();
+            let full = solve(
+                &second,
+                120.0,
+                f64::INFINITY,
+                &mut s,
+                &mut (Vec::new(), Vec::new()),
+            )
+            .unwrap();
             let (pruned, _) = align(&expected, &groups, &played, 120.0, Some(&map), Some(&path));
             assert_eq!(pruned, full.1, "timed pass, round {round}");
         }

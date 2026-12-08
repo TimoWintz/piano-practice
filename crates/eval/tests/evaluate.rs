@@ -409,3 +409,54 @@ fn a_restart_is_found_with_a_slip_in_its_first_notes() {
         assert_eq!(e.outcome.rating(), Some(Rating::Again), "{what}");
     }
 }
+
+#[test]
+fn a_restart_with_a_slip_at_the_end_of_the_take_is_found() {
+    let line = [
+        60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62, 59, 55,
+    ];
+    let notes = quarters(&line);
+    // All of it, a pause, then from the top again with the third note wrong,
+    // and the take ends six notes in: no aligned note follows the replay.
+    let mut played: Vec<(f64, u8)> = (0..16)
+        .map(|i| (500.0 + 600.0 * i as f64, line[i]))
+        .collect();
+    let again = 500.0 + 600.0 * 16.0 + 1000.0;
+    for (i, &p) in line[..6].iter().enumerate() {
+        played.push((again + 600.0 * i as f64, if i == 2 { 63 } else { p }));
+    }
+    let e = evaluate(&notes, &take_of(&played), 100.0, &Thresholds::default());
+    let kinds: Vec<&str> = e.findings.iter().map(|f| f.kind()).collect();
+    let restart = e
+        .findings
+        .iter()
+        .find_map(|f| match f {
+            Finding::Restart { position, t_ms, .. } => Some((position.clone(), *t_ms)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no restart: {kinds:?}"));
+    assert_eq!((restart.0.bar.as_str(), restart.0.beat), ("1", 1.0));
+    assert_eq!(restart.1, again);
+    assert!(!kinds.contains(&"extra_note"), "{kinds:?}");
+    assert_eq!(e.outcome.rating(), Some(Rating::Again));
+}
+
+#[test]
+fn a_few_stray_notes_after_the_end_are_not_a_restart() {
+    let line = [
+        60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62, 59, 55,
+    ];
+    let notes = quarters(&line);
+    // All of it, then four notes that nearly repeat bar 2 from its second
+    // beat: not on a downbeat, so not a restart.
+    let mut played: Vec<(f64, u8)> = (0..16)
+        .map(|i| (500.0 + 600.0 * i as f64, line[i]))
+        .collect();
+    let after = 500.0 + 600.0 * 16.0 + 1000.0;
+    for (i, p) in [69, 71, 73, 71].into_iter().enumerate() {
+        played.push((after + 600.0 * i as f64, p));
+    }
+    let e = evaluate(&notes, &take_of(&played), 100.0, &Thresholds::default());
+    let kinds: Vec<&str> = e.findings.iter().map(|f| f.kind()).collect();
+    assert_eq!(kinds, ["extra_note"; 4], "{:?}", e.findings);
+}
