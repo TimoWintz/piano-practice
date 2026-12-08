@@ -24,7 +24,11 @@ piano segment list
 ```
 
 The scores and `library.json` are compiled into the `piano` binary, so these
-commands work from any directory.
+commands work from any directory. The build script of `crates/practice`
+reads every score once, when the crate is built: it works out each score's
+revision and facts (bars, time signatures, the tags read from the score)
+and compresses its MusicXML. Listing the library then reads no score; a
+score is decompressed and read only when a piece is shown or added.
 
 | id | Tune | Composer | Hand position | Target tempo (quarters) |
 | --- | --- | --- | --- | --- |

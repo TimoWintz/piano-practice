@@ -581,6 +581,33 @@ impl Store {
         Self::init(Connection::open_in_memory()?)
     }
 
+    /// A second connection to a log already opened with [`Store::open`],
+    /// for reading only: no tables are made, nothing is migrated, and
+    /// SQLite refuses any write through it.
+    pub fn open_reader(path: &Path) -> Result<Store> {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .with_context(|| format!("opening {}", path.display()))?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        let version: Option<String> = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'schema_version'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .with_context(|| format!("reading {}", path.display()))?;
+        if version.as_deref() != Some(SCHEMA_VERSION.to_string().as_str()) {
+            bail!(
+                "{} is not at schema version {SCHEMA_VERSION}; open it with Store::open first",
+                path.display()
+            );
+        }
+        Ok(Store { conn })
+    }
+
     fn init(mut conn: Connection) -> Result<Store> {
         // The CLI and the desktop app may use one log at the same time.
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
@@ -2170,6 +2197,24 @@ mod migration {
                 last_grade: Some("good".into()),
             })
         );
+    }
+
+    #[test]
+    fn a_reader_reads_what_the_writer_saved_and_cannot_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log.sqlite3");
+        // A log no writer has opened is refused.
+        std::fs::write(&path, b"").unwrap();
+        assert!(Store::open_reader(&path).is_err());
+        std::fs::remove_file(&path).unwrap();
+
+        let w = Store::open(&path).unwrap();
+        let r = Store::open_reader(&path).unwrap();
+        w.put_score("rev1", "Piece 1", None, "<x/>", "now").unwrap();
+        assert_eq!(r.score_xml("rev1").unwrap(), "<x/>");
+        assert!(r.put_score("rev2", "Piece 2", None, "<y/>", "now").is_err());
+        assert!(r.set_profile_name("Ann").is_err());
+        assert_eq!(w.profile_name().unwrap(), None);
     }
 }
 

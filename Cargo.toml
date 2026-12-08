@@ -40,6 +40,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 num-rational = { version = "0.4", features = ["serde"] }
 num-traits = "0.2"
 sha2 = "0.10"
+miniz_oxide = "0.8"
 rusqlite = { version = "0.32", features = ["bundled"] }
 clap = { version = "4", features = ["derive"] }
 crossterm = "0.29"
