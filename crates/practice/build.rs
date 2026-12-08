@@ -47,6 +47,9 @@ fn main() {
             .as_str()
             .unwrap_or_else(|| panic!("{}: a piece has no id", library.display()));
         let path = scores.join(format!("{id}.musicxml"));
+        // Cargo also scans the directory above, but each score is named so
+        // that rebuilding one is sure to bring its facts up to date.
+        println!("cargo:rerun-if-changed={}", path.display());
         if !path.is_file() {
             panic!(
                 "{id} is in repertoire/library.json but {} is missing; \

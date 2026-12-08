@@ -48,7 +48,8 @@ pub struct Log {
 impl Log {
     fn open(path: PathBuf, profile: Option<(PathBuf, Profile)>) -> anyhow::Result<Log> {
         let writer = open_store(&path)?;
-        let reader = Store::open(&path)?;
+        // After the writer, which makes and migrates the tables.
+        let reader = Store::open_reader(&path)?;
         Ok(Log {
             writer: Mutex::new(writer),
             reader: Mutex::new(reader),
@@ -457,11 +458,13 @@ fn start(app: AppHandle, state: &AppState, req: TakeRequest) -> Res<()> {
     std::thread::spawn(move || {
         let result = record_and_save(&app, &log, &req, l, &cue, target, stop, keys);
         let state = app.state::<AppState>();
-        if let Ok(mut r) = state.running.lock() {
-            *r = None;
-        }
+        // The keys first: once `running` is cleared, another take may
+        // start and set its own.
         if let Ok(mut k) = state.keys.lock() {
             *k = None;
+        }
+        if let Ok(mut r) = state.running.lock() {
+            *r = None;
         }
         match result {
             Ok(saved) => {

@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const CLIENT: &str = "piano-practice";
+/// The client that watches for the input being unplugged during a take.
+const WATCH_CLIENT: &str = "piano-practice-watch";
 
 pub fn list_inputs() -> Result<Vec<String>> {
     let input = MidiInput::new(CLIENT)?;
@@ -232,7 +234,9 @@ pub fn open_output(selector: Option<&str>, like: Option<&str>) -> Result<Option<
 /// Tells whether the input being recorded is still there. It keeps one
 /// client, made when the take starts, and only lists its ports when asked:
 /// opening and closing an OS MIDI client twice a second during a take can
-/// make some drivers stall or add jitter.
+/// make some drivers stall or add jitter. ALSA and WinMM list the ports
+/// afresh each time. CoreMIDI may refresh its list only on a run loop, so a
+/// program without one (the CLI) may not see an unplug, as before.
 struct PortWatch {
     input: Option<MidiInput>,
     name: String,
@@ -241,7 +245,7 @@ struct PortWatch {
 impl PortWatch {
     fn new(name: &str) -> PortWatch {
         PortWatch {
-            input: MidiInput::new(CLIENT).ok(),
+            input: MidiInput::new(WATCH_CLIENT).ok(),
             name: name.to_string(),
         }
     }
