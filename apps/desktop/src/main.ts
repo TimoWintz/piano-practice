@@ -1462,6 +1462,8 @@ async function startTake() {
       click: s.click,
       metronome: s.metronome,
       silence: 4,
+      seconds: null,
+      stop_at_end: true,
     });
   } catch (e) {
     setPhase({ kind: "ready" });
@@ -1692,7 +1694,8 @@ function reviewState(r: TakeResult): ReviewState | null {
   return {
     rating: v && v.rating !== o.rating ? v.rating : null,
     disputed: v?.disputed ?? [],
-    missed: v?.missed ?? [],
+    // The backend takes only these kinds (practice::labels::KINDS).
+    missed: (v?.missed ?? []) as Slip[],
     gradeOpen: false,
     picking: false,
     slipKind: "pitch",

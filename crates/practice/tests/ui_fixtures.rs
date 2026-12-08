@@ -3,8 +3,8 @@
 //! Rewrite them with
 //! `cargo test -p practice --test ui_fixtures -- --ignored`.
 
+use practice::app::{take_result, Saved};
 use practice::pipeline::{save_take, TakeSettings};
-use practice::report::{render, ReportContext};
 use practice::view::{piece_view, segment_view};
 use practice::{pipeline, repertoire};
 use serde_json::json;
@@ -86,40 +86,11 @@ fn write_ui_fixtures() {
             },
         )
         .unwrap();
-        let l = pipeline::load_segment(&st, segment).unwrap();
-        let report = render(
-            &ReportContext {
-                title: l.score.title.clone(),
-                segment: l.label(),
-                take: Some(saved.headline()),
-            },
-            &saved.evaluation,
-        );
-        let grade = saved
-            .evaluation
-            .outcome
-            .rating()
-            .map(|r| r.to_string().to_lowercase());
+        // As the window gets them.
         takes.push(json!({
             "segment": segment,
-            "saved": {
-                "take_id": saved.take_id,
-                "graded": grade.is_some(),
-                "cold_review": saved.cold_review,
-                "cold_note": saved.cold_note,
-            },
-            "result": {
-                "take": {
-                    "id": saved.take_id, "segment_id": segment, "recorded_at": "2026-11-30T09:00:00+01:00",
-                    "practice_day": "2026-11-30", "mode": if cold { "cold" } else { "practice" },
-                    "guidance": "none", "target_bpm": saved.target_bpm, "grade": grade.unwrap_or("ungraded".into()),
-                    "cold_review": saved.cold_review, "labelled": false,
-                },
-                "headline": saved.headline(),
-                "evaluation": saved.evaluation,
-                "report": report,
-                "label": null,
-            },
+            "saved": Saved::from(&saved),
+            "result": take_result(&st, saved.take_id).unwrap(),
         }));
     }
     practice::variants::ensure_variants(&st).unwrap();

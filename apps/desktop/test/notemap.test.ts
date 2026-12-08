@@ -59,7 +59,7 @@ describe("note map", () => {
 
 describe("mapNotes", () => {
   const entry = (id: number, measure: number, pitch: number, onset_q: number): NoteEntry => ({
-    id, measure, bar: String(measure + 1), staff: 1, onset_q, beat: onset_q + 1, pitch, hand: "right", tied: false,
+    id, measure, bar: String(measure + 1), staff: 1, onset_q, beat: onset_q + 1, pitch, hand: "right", tied: false, accompaniment: false,
   });
   it("pairs repeated pitches in time order and leaves extras unmatched", () => {
     const table = [entry(0, 0, 60, 1), entry(1, 0, 60, 0), entry(2, 1, 62, 0)];

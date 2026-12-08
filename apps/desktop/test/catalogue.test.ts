@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NO_FILTER, arrange, fold, isFiltered, levelsOf, loadFilter, surname, tagCounts, type LibraryFilter } from "../src/catalogue";
-import type { LibraryPiece } from "../src/types";
+import type { LibraryPiece, SegmentSummary } from "../src/types";
 
 const piece = (id: string | null, title: string, extra: Partial<LibraryPiece> = {}): LibraryPiece => ({
   id,
@@ -18,7 +18,10 @@ const piece = (id: string | null, title: string, extra: Partial<LibraryPiece> = 
   ...extra,
 });
 
-const seg = (last_take: number | null) => ({ id: 1, name: "", spec: "1-4", target_bpm: 60, takes: last_take ? 1 : 0, last_take, last: null });
+const seg = (last_take: number | null): SegmentSummary => ({
+  id: 1, item_type: "segment", parent_id: null, name: "", spec: "1-4", target_bpm: 60, hands: "both", tempo_percent: 100,
+  unfolded_start: 0, unfolded_end: 3, takes: last_take ? 1 : 0, last_take, last: null,
+});
 
 const lib: LibraryPiece[] = [
   piece("hot-cross-buns", "Hot Cross Buns", { composer: "Traditional (English)", level: 1, tags: ["folk-song", "five-finger"], bars: 8, tempo: 80 }),

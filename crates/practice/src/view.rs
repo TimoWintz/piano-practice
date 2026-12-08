@@ -10,9 +10,10 @@ use anyhow::{anyhow, Result};
 use score::{q_to_f64, Hand, Hands, Score, Segment};
 use serde::Serialize;
 use store::Store;
+use ts_rs::TS;
 
 /// One written note head with a pitch, keyed the way an engraver sees it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
 pub struct NoteEntry {
     /// The evaluator's `NoteId`.
     pub id: u32,
@@ -35,7 +36,7 @@ pub struct NoteEntry {
     pub accompaniment: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
 pub struct BarInfo {
     pub label: String,
     pub beats: u32,
@@ -45,7 +46,7 @@ pub struct BarInfo {
 }
 
 /// A written bar of the segment and the passes over it the segment plays.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TS)]
 pub struct SegmentBar {
     pub bar: String,
     /// Written measure index.
@@ -53,7 +54,7 @@ pub struct SegmentBar {
     pub passes: Vec<u32>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TS)]
 pub struct SegmentView {
     pub segment_id: i64,
     pub name: String,
@@ -212,7 +213,7 @@ pub fn segment_view(st: &Store, id: i64) -> Result<SegmentView> {
 }
 
 /// A segment a repertoire piece would bring.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TS)]
 pub struct PreviewSegment {
     /// `5-8`, or `all`
     pub spec: String,
@@ -227,7 +228,7 @@ pub struct PreviewSegment {
 /// A repertoire piece as it would be added, read from the library and
 /// its built score without touching the log: what the window shows before
 /// the player adds it.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TS)]
 pub struct PieceView {
     pub piece_id: String,
     pub title: String,

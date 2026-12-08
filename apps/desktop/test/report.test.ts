@@ -43,8 +43,8 @@ describe("the tempo of a take", () => {
   it("shows nothing for an evaluation stored before the local tempo was kept", () => {
     const e = copy(evals[0]);
     for (const g of e.alignment.groups) {
-      delete g.residual_quarters;
-      delete g.local_bpm;
+      g.residual_quarters = null;
+      g.local_bpm = null;
     }
     expect(tempoView(e)).toBeNull();
   });

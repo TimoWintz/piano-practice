@@ -79,8 +79,16 @@ export function mockBackend(): Backend {
               .filter((s) => s.title === title)
               .map((s) => {
                 const mine = open.recorded.filter((t) => t.segment === s.segment_id);
+                // The fixtures' views do not say which segment a variant
+                // was made from: the one with the same bars, both hands
+                // at full tempo.
+                const base = segments.find(
+                  (b) => b.title === s.title && b.unfolded_start === s.unfolded_start && b.unfolded_end === s.unfolded_end && b.hands === "both" && b.tempo_percent === 100,
+                );
                 return {
                   id: s.segment_id,
+                  item_type: "segment",
+                  parent_id: base && base !== s ? base.segment_id : null,
                   name: s.name,
                   spec: s.spec,
                   target_bpm: s.target_bpm,

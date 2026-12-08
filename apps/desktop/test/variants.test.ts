@@ -15,7 +15,7 @@ const seg = (id: number, start: number, hands: "both" | "right" | "left", pct: n
   last_take: null,
   last: null,
   ...extra,
-});
+}) as SegmentSummary;
 
 describe("hand and tempo variants", () => {
   it("names variants, leaving the base unnamed", () => {
@@ -55,7 +55,7 @@ describe("hand and tempo variants", () => {
   });
 
   it("reads summaries from before variants as one base each", () => {
-    const old = { id: 9, name: "x", spec: "1-4", target_bpm: 90, takes: 2, last: "easy" };
+    const old = { id: 9, name: "x", spec: "1-4", target_bpm: 90, takes: 2, last: "easy" } as SegmentSummary;
     const [g] = groupSegments([old]);
     expect(g.base).toBe(old);
     expect(groupProgress(g)).toEqual({ takes: 2, last: "easy" });
