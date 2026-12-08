@@ -10,6 +10,13 @@ export type NoteEntry = {
  */
 id: number, 
 /**
+ * Index of its `<note>` element among all of the MusicXML's `<note>`
+ * elements: the window tags each element with it before engraving, so
+ * the note is found exactly, chords, grace notes and cross-staff notes
+ * around it notwithstanding.
+ */
+element: number, 
+/**
  * Written measure index: the engraving's measures in document order.
  */
 measure: number, 

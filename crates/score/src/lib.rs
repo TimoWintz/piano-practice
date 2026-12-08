@@ -197,6 +197,11 @@ pub struct Measure {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WrittenNote {
     pub id: NoteId,
+    /// Index of its `<note>` element among all of the document's `<note>`
+    /// elements, whatever the parser version: how a drawing of the same
+    /// MusicXML finds it.
+    #[serde(default)]
+    pub element: u32,
     /// Written measure index.
     pub measure: usize,
     /// Offset from the start of the measure.

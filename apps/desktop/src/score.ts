@@ -6,8 +6,7 @@
 
 import createVerovioModule from "verovio/wasm";
 import { VerovioToolkit } from "verovio/esm";
-import { engravedNotes, mapNotes, verovioQuery, type NoteMap } from "./notemap";
-import { withAccidentals } from "./accidentals";
+import { engravable, mapNotes, type NoteMap } from "./notemap";
 import type { Engraving, Marker, NoteEntry, NoteMark } from "./types";
 import type { ScoreSpot } from "./label";
 
@@ -141,7 +140,7 @@ export class ScoreView {
     });
     const fresh = view.xml !== this.xml;
     if (fresh) {
-      if (!tk.loadData(withAccidentals(view.xml))) throw new Error("Verovio could not read this score");
+      if (!tk.loadData(engravable(view.xml))) throw new Error("Verovio could not read this score");
       this.xml = view.xml;
     } else {
       tk.redoLayout();
@@ -150,8 +149,7 @@ export class ScoreView {
     for (let p = 1; p <= tk.getPageCount(); p++) svg += tk.renderToSVG(p);
     this.el.innerHTML = svg;
     if (fresh || !this.map) {
-      tk.renderToTimemap();
-      this.map = mapNotes(view.notes, engravedNotes(this.el, verovioQuery(tk)));
+      this.map = mapNotes(view.notes, this.el);
       if (this.map.unmatchedNotes.length || this.map.unmatchedEngraved.length) {
         console.warn("notes not found on the engraving", this.map.unmatchedNotes, this.map.unmatchedEngraved);
       }

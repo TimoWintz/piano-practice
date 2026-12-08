@@ -17,6 +17,11 @@ use ts_rs::TS;
 pub struct NoteEntry {
     /// The evaluator's `NoteId`.
     pub id: u32,
+    /// Index of its `<note>` element among all of the MusicXML's `<note>`
+    /// elements: the window tags each element with it before engraving, so
+    /// the note is found exactly, chords, grace notes and cross-staff notes
+    /// around it notwithstanding.
+    pub element: u32,
     /// Written measure index: the engraving's measures in document order.
     pub measure: usize,
     /// Written bar label (`measure@n` in the engraving).
@@ -116,6 +121,7 @@ pub fn note_table(score: &Score) -> Vec<NoteEntry> {
             let m = &score.measures[n.measure];
             Some(NoteEntry {
                 id: n.id.0,
+                element: n.element,
                 measure: n.measure,
                 bar: m.number.clone(),
                 staff: offset[n.part] + n.staff,
@@ -370,7 +376,11 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let out = root.join("apps/desktop/test/notetables");
         let mut files = Vec::new();
-        for dir in ["repertoire/scores", "corpus/scores"] {
+        for dir in [
+            "repertoire/scores",
+            "corpus/scores",
+            "apps/desktop/test/scores",
+        ] {
             let mut paths: Vec<_> = std::fs::read_dir(root.join(dir))
                 .unwrap()
                 .map(|e| e.unwrap().path())
