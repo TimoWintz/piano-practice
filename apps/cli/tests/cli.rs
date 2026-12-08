@@ -193,9 +193,14 @@ fn segments_can_be_renamed_retimed_and_archived() {
     );
     let (ok, list) = piano(&db, &["segment", "list", "--all"]);
     assert!(
-        ok && list.contains("Opening") && list.contains("(archived)"),
+        ok && list.contains("Opening")
+            && list.contains("(archived)")
+            && !list.contains("No segments yet"),
         "{list}"
     );
+    // A variant cannot come back on its own.
+    let (ok, out) = piano(&db, &["segment", "restore", variant]);
+    assert!(!ok && out.contains("restore that segment first"), "{out}");
     // The take is still there, and replays as it was.
     let (ok, out) = piano(&db, &["replay", "1"]);
     assert!(ok && out.contains("identical"), "{out}");

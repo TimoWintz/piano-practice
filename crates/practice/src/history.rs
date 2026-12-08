@@ -26,9 +26,20 @@ use store::{SegmentRow, Store, TakeExposure};
 /// Written bars (measure indices), each in one hand.
 pub type Material = BTreeSet<(usize, Hand)>;
 
+/// Every written bar of a score in each hand that has notes there.
+pub fn playable(score: &Score) -> Material {
+    score
+        .notes
+        .iter()
+        .filter(|n| n.pitch.is_some())
+        .map(|n| (n.measure, n.hand))
+        .collect()
+}
+
 /// The material a take reached: the written bars of its passages, in the
-/// hands its segment asks for.
-pub fn exposure(passages: &[Passage], hands: Hands) -> Material {
+/// hands its segment asks for, where that hand has notes (`playable`). A
+/// hand resting through a bar has not played it.
+pub fn exposure(passages: &[Passage], hands: Hands, playable: &Material) -> Material {
     let hands: Vec<Hand> = [Hand::Right, Hand::Left]
         .into_iter()
         .filter(|&h| hands.includes(h))
@@ -37,6 +48,7 @@ pub fn exposure(passages: &[Passage], hands: Hands) -> Material {
         .iter()
         .flat_map(|p| p.written_measures.iter())
         .flat_map(|&m| hands.iter().map(move |&h| (m, h)))
+        .filter(|bar| playable.contains(bar))
         .collect()
 }
 
@@ -89,15 +101,16 @@ fn played_at(t: &TakeExposure) -> (Option<DateTime<Utc>>, i64) {
 /// one, and the material it reached.
 type Decision = (bool, Option<&'static str>, Material);
 
-/// The cold-review decision for each take of one score on one day.
-fn decide_day(day: &[&TakeExposure]) -> Result<HashMap<i64, Decision>> {
+/// The cold-review decision for each take of one score on one day, given
+/// the score's [`playable`] bars.
+fn decide_day(day: &[&TakeExposure], playable: &Material) -> Result<HashMap<i64, Decision>> {
     let mut order: Vec<&TakeExposure> = day.to_vec();
     order.sort_by_key(|t| played_at(t));
     let mut seen = Material::new();
     let mut out = HashMap::new();
     for t in order {
         let passages: Vec<Passage> = serde_json::from_str(&t.passages)?;
-        let mine = exposure(&passages, t.hands);
+        let mine = exposure(&passages, t.hands, playable);
         let first_contact = mine.is_disjoint(&seen);
         let cold = t.mode == "cold";
         let guided = t.guidance != "none";
@@ -116,23 +129,26 @@ fn decide_day(day: &[&TakeExposure]) -> Result<HashMap<i64, Decision>> {
     Ok(out)
 }
 
-/// Credit for the items of `items` other than the one played: each item
-/// that is not a variant and whose material the take reached. A variant's
-/// take credits its segment.
-pub fn credit(
-    score: &Score,
-    items: &[SegmentRow],
-    played: i64,
-    mine: &Material,
-) -> Vec<IndirectCredit> {
+/// The material of each item on a score that can receive credit: every
+/// item that is not a variant. Worked out once per score.
+pub fn item_materials(score: &Score, items: &[SegmentRow]) -> Vec<(i64, Material)> {
     items
         .iter()
-        .filter(|i| i.is_base() && i.id != played && i.score_revision == score.revision)
-        .filter_map(|i| {
-            let theirs = material(score, i);
+        .filter(|i| i.is_base() && i.score_revision == score.revision)
+        .map(|i| (i.id, material(score, i)))
+        .collect()
+}
+
+/// Credit for the items of `materials` other than the one played, for each
+/// whose material the take reached. A variant's take credits its segment.
+pub fn credit(materials: &[(i64, Material)], played: i64, mine: &Material) -> Vec<IndirectCredit> {
+    materials
+        .iter()
+        .filter(|(id, theirs)| *id != played && !theirs.is_empty())
+        .filter_map(|(id, theirs)| {
             let shared = theirs.intersection(mine).count();
             (shared > 0).then(|| IndirectCredit {
-                item_id: i.id,
+                item_id: *id,
                 share: (shared as f64 / theirs.len() as f64 * 1000.0).round() / 1000.0,
             })
         })
@@ -143,7 +159,7 @@ pub fn credit(
 /// (which must include it).
 pub fn assess(st: &Store, score: &Score, day: &[TakeExposure], which: i64) -> Result<Assessment> {
     let refs: Vec<&TakeExposure> = day.iter().collect();
-    let decided = decide_day(&refs)?;
+    let decided = decide_day(&refs, &playable(score))?;
     let (cold_review, cold_note, mine) = decided
         .get(&which)
         .cloned()
@@ -153,11 +169,11 @@ pub fn assess(st: &Store, score: &Score, day: &[TakeExposure], which: i64) -> Re
         .find(|t| t.take_id == which)
         .map(|t| t.segment_id)
         .unwrap_or_default();
-    let items = st.segments()?;
+    let materials = item_materials(score, &st.segments()?);
     Ok(Assessment {
         cold_review,
         cold_note,
-        indirect_credit: credit(score, &items, played, &mine),
+        indirect_credit: credit(&materials, played, &mine),
     })
 }
 
@@ -186,14 +202,17 @@ pub fn rebuild(st: &Store) -> Result<Vec<HistoryEntry>> {
             .or_default()
             .push(t);
     }
-    let mut scores: HashMap<&str, Score> = HashMap::new();
+    // Each score's playable bars and its items' material, worked out once.
+    type PerScore = (Material, Vec<(i64, Material)>);
+    let mut scores: HashMap<&str, PerScore> = HashMap::new();
     let mut out = Vec::with_capacity(all.len());
     for ((rev, _), day) in days {
-        let decided = decide_day(&day)?;
         if !scores.contains_key(rev) {
-            scores.insert(rev, stored_score(st, rev)?);
+            let score = stored_score(st, rev)?;
+            scores.insert(rev, (playable(&score), item_materials(&score, &items)));
         }
-        let score = &scores[rev];
+        let (bars, materials) = &scores[rev];
+        let decided = decide_day(&day, bars)?;
         for t in day {
             let (cold_review, _, mine) = &decided[&t.take_id];
             out.push((
@@ -205,7 +224,7 @@ pub fn rebuild(st: &Store) -> Result<Vec<HistoryEntry>> {
                     practice_day: t.practice_day.clone(),
                     rating: t.rating.clone(),
                     cold_review: *cold_review,
-                    indirect_credit: credit(score, &items, t.segment_id, mine),
+                    indirect_credit: credit(materials, t.segment_id, mine),
                 },
             ));
         }
@@ -252,12 +271,37 @@ mod tests {
         }
     }
 
-    fn cold(day: &[TakeExposure]) -> Vec<(i64, bool)> {
+    /// Both hands have notes in every bar.
+    fn everywhere() -> Material {
+        (0..20)
+            .flat_map(|m| [(m, Hand::Right), (m, Hand::Left)])
+            .collect()
+    }
+
+    fn cold_with(day: &[TakeExposure], playable: &Material) -> Vec<(i64, bool)> {
         let refs: Vec<_> = day.iter().collect();
-        let d = decide_day(&refs).unwrap();
+        let d = decide_day(&refs, playable).unwrap();
         let mut out: Vec<_> = d.iter().map(|(&id, v)| (id, v.0)).collect();
         out.sort();
         out
+    }
+
+    fn cold(day: &[TakeExposure]) -> Vec<(i64, bool)> {
+        cold_with(day, &everywhere())
+    }
+
+    #[test]
+    fn a_hand_resting_through_a_bar_has_not_played_it() {
+        // The left hand rests in bar 5.
+        let mut bars = everywhere();
+        bars.remove(&(5, Hand::Left));
+        let day = [
+            take(1, "2026-12-07T10:00:00Z", "practice", Hands::Both, &[4, 5]),
+            take(2, "2026-12-07T10:05:00Z", "cold", Hands::Left, &[5, 6]),
+        ];
+        assert_eq!(cold_with(&day, &bars), [(1, false), (2, true)]);
+        // Had it notes there, bar 5 would be warm.
+        assert_eq!(cold(&day), [(1, false), (2, false)]);
     }
 
     #[test]
@@ -309,7 +353,7 @@ mod tests {
         ];
         assert_eq!(cold(&day), [(1, false), (2, false), (3, false), (4, true)]);
         let refs: Vec<_> = day.iter().collect();
-        let d = decide_day(&refs).unwrap();
+        let d = decide_day(&refs, &everywhere()).unwrap();
         assert_eq!(d[&1].1, Some("played with a metronome"));
         assert_eq!(d[&2].1, Some("the take is ungraded"));
         assert_eq!(d[&3].1, Some("these bars were already played today"));
@@ -319,10 +363,10 @@ mod tests {
     fn exposure_is_by_bar_and_hand() {
         let p: Vec<Passage> = serde_json::from_str(&passage(&[2, 3])).unwrap();
         assert_eq!(
-            exposure(&p, Hands::Left),
+            exposure(&p, Hands::Left, &everywhere()),
             [(2, Hand::Left), (3, Hand::Left)].into_iter().collect()
         );
-        assert_eq!(exposure(&p, Hands::Both).len(), 4);
+        assert_eq!(exposure(&p, Hands::Both, &everywhere()).len(), 4);
     }
 }
 

@@ -170,7 +170,7 @@ pub fn segment_add(
 pub fn segment_list(st: &Store, all: bool) -> Result<()> {
     let segs = st.segments()?;
     let archived = segs.iter().filter(|s| s.archived).count();
-    if segs.len() == archived {
+    if segs.is_empty() || (!all && segs.len() == archived) {
         println!("No segments yet. Define one with `piano segment add <score> <bars>`.");
     }
     for s in segs.iter().filter(|s| all || !s.archived) {

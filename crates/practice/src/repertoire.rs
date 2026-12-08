@@ -441,12 +441,20 @@ pub fn update_settings(st: &Store, p: &Piece) -> Result<usize> {
     let Some(rev) = added_revision(st, p)? else {
         return Ok(0);
     };
-    let score = parse_musicxml(&st.score_xml(&rev)?)?;
-    let rows: Vec<SegmentRow> = st
-        .segments()?
-        .into_iter()
+    update_settings_on(st, p, &rev, &st.segments()?)
+}
+
+/// [`update_settings`] for a piece added under `rev`, with every segment in
+/// the log already read.
+fn update_settings_on(st: &Store, p: &Piece, rev: &str, all: &[SegmentRow]) -> Result<usize> {
+    let rows: Vec<&SegmentRow> = all
+        .iter()
         .filter(|r| r.score_revision == rev && r.is_base() && r.item_type == ItemType::Segment)
         .collect();
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let score = parse_musicxml(&st.score_xml(rev)?)?;
     let mut changed = 0;
     for def in &p.segments {
         let Ok(seg) = Segment::resolve(&score, &def.bars) else {
@@ -479,11 +487,17 @@ pub fn update_settings(st: &Store, p: &Piece) -> Result<usize> {
     Ok(changed)
 }
 
-/// [`update_settings`] for every repertoire piece in the library.
+/// [`update_settings`] for every repertoire piece in the library. The
+/// desktop app runs it on every start, so the log is read once.
 pub fn update_all_settings(st: &Store) -> Result<usize> {
+    let added: std::collections::HashSet<String> =
+        st.pieces()?.into_iter().map(|p| p.score_revision).collect();
+    let all = st.segments()?;
     let mut changed = 0;
     for p in library()? {
-        changed += update_settings(st, &p)?;
+        if let Some(rev) = revisions_of(&p)?.into_iter().find(|r| added.contains(r)) {
+            changed += update_settings_on(st, &p, &rev, &all)?;
+        }
     }
     Ok(changed)
 }

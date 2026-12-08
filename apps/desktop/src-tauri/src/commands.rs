@@ -237,11 +237,10 @@ pub fn library(state: State<AppState>) -> Res<Library> {
         .collect();
     let stats = st.segment_take_stats().map_err(anyhow_err)?;
     let score_titles = st.score_titles().map_err(anyhow_err)?;
-    let in_library: std::collections::HashSet<String> = st
-        .pieces()
-        .map_err(anyhow_err)?
-        .into_iter()
-        .map(|p| p.score_revision)
+    let library_pieces = st.pieces().map_err(anyhow_err)?;
+    let in_library: std::collections::HashSet<&str> = library_pieces
+        .iter()
+        .map(|p| p.score_revision.as_str())
         .collect();
     let mut pieces = Vec::new();
     for (
@@ -256,7 +255,7 @@ pub fn library(state: State<AppState>) -> Res<Library> {
         let added = repertoire::revisions_of(p)
             .map_err(anyhow_err)?
             .into_iter()
-            .find(|rev| in_library.contains(rev));
+            .find(|rev| in_library.contains(rev.as_str()));
         let rev = added.as_ref().unwrap_or(current);
         let rows: Vec<_> = all
             .iter()
@@ -278,15 +277,15 @@ pub fn library(state: State<AppState>) -> Res<Library> {
             segments: summaries(&stats, rows),
         });
     }
-    // Scores imported with the CLI, in the order their segments were made.
+    // Pieces imported with the CLI, in the order they were added, even with
+    // no segments yet or all of them archived.
     let mut others: Vec<String> = Vec::new();
-    for s in &all {
-        if !others.contains(&s.score_revision)
-            && repertoire::find(&s.score_revision)
-                .map_err(anyhow_err)?
-                .is_none()
+    for p in &library_pieces {
+        if repertoire::find(&p.score_revision)
+            .map_err(anyhow_err)?
+            .is_none()
         {
-            others.push(s.score_revision.clone());
+            others.push(p.score_revision.clone());
         }
     }
     for rev in others {

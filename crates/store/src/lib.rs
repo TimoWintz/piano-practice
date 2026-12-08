@@ -206,7 +206,8 @@ SELECT s.id, 'segment',
        s.created_at
 FROM segments s
 WHERE s.id NOT IN (SELECT id FROM items)
-ORDER BY s.id;
+-- Segments before their variants, so that each parent is there first.
+ORDER BY CASE WHEN s.hands = 'both' AND s.tempo_percent = 100 THEN 0 ELSE 1 END, s.id;
 INSERT INTO pieces (score_revision, added_at)
 SELECT revision, imported_at FROM scores
 WHERE revision NOT IN (SELECT score_revision FROM pieces)
@@ -847,6 +848,11 @@ impl Store {
                 parent.unwrap_or_default()
             ),
             _ => {}
+        }
+        if let (Setting::Archived(false), Some(p)) = (setting, parent) {
+            if self.segment(p)?.archived {
+                bail!("item {item_id} is a variant of archived segment {p}: restore that segment first");
+            }
         }
         self.conn.execute(
             "INSERT INTO item_settings (item_id, created_at, field, value, source) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -1801,6 +1807,9 @@ mod migration {
                 (2, 2, Hands::Both, 100, 90.0, "B"),
                 (3, 0, Hands::Right, 60, 54.0, "A, right hand at 60%"),
                 (4, 2, Hands::Left, 100, 90.0, "B, left hand"),
+                // A variant numbered before its segment.
+                (5, 4, Hands::Right, 80, 72.0, "C, right hand at 80%"),
+                (6, 4, Hands::Both, 100, 90.0, "C"),
             ] {
                 conn.execute(
                     "INSERT INTO segments VALUES (?1, ?2, 'abc', ?3, 'x', ?4, ?4 + 1, ?5, 'then', ?6, ?7)",
@@ -1821,7 +1830,7 @@ mod migration {
         let rows = s.segments().unwrap();
         assert_eq!(
             rows.iter().map(|r| r.parent_id).collect::<Vec<_>>(),
-            [None, None, Some(1), Some(2)]
+            [None, None, Some(1), Some(2), Some(6), None]
         );
         assert_eq!(
             rows.iter()
@@ -1831,7 +1840,9 @@ mod migration {
                 ("A", 90.0),
                 ("B", 90.0),
                 ("A, right hand at 60%", 54.0),
-                ("B, left hand", 90.0)
+                ("B, left hand", 90.0),
+                ("C, right hand at 80%", 72.0),
+                ("C", 90.0)
             ]
         );
         assert_eq!(
@@ -2225,6 +2236,23 @@ mod items {
         )
         .unwrap();
         assert!(!s.segment(lh.id).unwrap().archived);
+        // A variant cannot come back while its segment is archived.
+        s.set_item(seg.id, &Setting::Archived(true), SettingSource::Player, "x")
+            .unwrap();
+        let err = s
+            .set_item(lh.id, &Setting::Archived(false), SettingSource::Player, "x")
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("restore that segment first"),
+            "{err}"
+        );
+        s.set_item(
+            seg.id,
+            &Setting::Archived(false),
+            SettingSource::Player,
+            "y",
+        )
+        .unwrap();
         // A variant can be put away alone.
         s.set_item(lh.id, &Setting::Archived(true), SettingSource::Player, "z")
             .unwrap();
