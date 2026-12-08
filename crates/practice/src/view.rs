@@ -179,7 +179,7 @@ fn shown_xml(st: &Store, revision: &str, stored: &Score, piece: Option<&Piece>) 
     if let Some(p) = piece {
         let (current, xml) = repertoire::score_of(p)?;
         if current.revision != revision && same_notes(stored, &current) {
-            return Ok(xml.to_string());
+            return Ok(xml);
         }
     }
     st.score_xml(revision)
@@ -277,7 +277,7 @@ pub fn piece_view(piece_id: &str) -> Result<PieceView> {
         tags: f.tags,
         tempo: piece.tempo,
         time: f.time,
-        xml: xml.to_string(),
+        xml,
         notes: note_table(&score),
         score_bars: score_bars(&score),
         segments,

@@ -12,6 +12,7 @@ pub mod pipeline;
 pub mod profiles;
 pub mod repertoire;
 pub mod report;
+pub mod score_facts;
 pub mod variants;
 pub mod view;
 

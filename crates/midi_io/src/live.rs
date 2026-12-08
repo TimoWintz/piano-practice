@@ -113,6 +113,7 @@ pub fn capture(opts: &CaptureOptions) -> Result<RawTake> {
     if let Some(tx) = &opts.started {
         let _ = tx.send((start, port_name.clone()));
     }
+    let watch = PortWatch::new(&port_name);
     let mut failure = None;
     let mut last_port_check = Instant::now();
     loop {
@@ -135,7 +136,7 @@ pub fn capture(opts: &CaptureOptions) -> Result<RawTake> {
         }
         if now.duration_since(last_port_check) >= Duration::from_millis(500) {
             last_port_check = now;
-            if !port_present(&port_name) {
+            if !watch.present() {
                 failure = Some(CaptureFailure {
                     at_us: now.duration_since(start).as_micros() as u64,
                     reason: format!("MIDI input {port_name:?} disconnected"),
@@ -228,14 +229,32 @@ pub fn open_output(selector: Option<&str>, like: Option<&str>) -> Result<Option<
     Ok(Some(Output { conn, name }))
 }
 
-fn port_present(name: &str) -> bool {
-    match MidiInput::new(CLIENT) {
-        Ok(input) => input
-            .ports()
-            .iter()
-            .any(|p| input.port_name(p).is_ok_and(|n| n == name)),
-        // If we cannot even query, do not invent a disconnect.
-        Err(_) => true,
+/// Tells whether the input being recorded is still there. It keeps one
+/// client, made when the take starts, and only lists its ports when asked:
+/// opening and closing an OS MIDI client twice a second during a take can
+/// make some drivers stall or add jitter.
+struct PortWatch {
+    input: Option<MidiInput>,
+    name: String,
+}
+
+impl PortWatch {
+    fn new(name: &str) -> PortWatch {
+        PortWatch {
+            input: MidiInput::new(CLIENT).ok(),
+            name: name.to_string(),
+        }
+    }
+
+    fn present(&self) -> bool {
+        match &self.input {
+            Some(input) => input
+                .ports()
+                .iter()
+                .any(|p| input.port_name(p).is_ok_and(|n| n == self.name)),
+            // If we cannot even query, do not invent a disconnect.
+            None => true,
+        }
     }
 }
 

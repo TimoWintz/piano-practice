@@ -20,6 +20,13 @@ score.workspace = true
 midi_io = { workspace = true, default-features = false }
 eval.workspace = true
 store.workspace = true
+miniz_oxide.workspace = true
+
+[build-dependencies]
+# The build script reads every repertoire score once (see build.rs).
+score.workspace = true
+serde_json.workspace = true
+miniz_oxide.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -6,11 +6,11 @@
 //! repeats, a pickup). Both come from [`TAGS`], so a tag means the same in
 //! every piece.
 
-use crate::repertoire::{library, score_of, Piece};
+use crate::repertoire::{self, library, Piece};
+use crate::score_facts::{score_facts, ScoreFacts};
 use anyhow::{bail, Result};
-use score::{Hand, Score};
+use score::Score;
 use serde::Serialize;
-use std::collections::HashSet;
 
 /// A tag a piece can carry.
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -85,51 +85,23 @@ pub struct Facts {
     pub tags: Vec<String>,
 }
 
+/// What a piece's score says about it, read from the score.
 pub fn facts(piece: &Piece, score: &Score) -> Facts {
-    let mut times: Vec<String> = Vec::new();
-    for m in &score.measures {
-        let t = format!("{}/{}", m.time.beats, m.time.beat_type);
-        if times.last() != Some(&t) && !times.contains(&t) {
-            times.push(t);
-        }
-    }
-    let derived = derived_tags(score);
+    with_tags(piece, score_facts(score))
+}
+
+/// The piece's own tags with those read from its score, in [`TAGS`] order.
+fn with_tags(piece: &Piece, f: ScoreFacts) -> Facts {
     let tags = TAGS
         .iter()
-        .filter(|t| piece.tags.iter().any(|p| p == t.name) || derived.contains(t.name))
+        .filter(|t| piece.tags.iter().any(|p| p == t.name) || f.derived.contains(&t.name))
         .map(|t| t.name.to_string())
         .collect();
     Facts {
-        bars: score.measures.len(),
-        time: times.join(", "),
+        bars: f.bars,
+        time: f.time,
         tags,
     }
-}
-
-fn derived_tags(score: &Score) -> HashSet<&'static str> {
-    let mut out = HashSet::new();
-    let mut onsets = HashSet::new();
-    for n in score.played_notes() {
-        if score.continues_tie(n.id) {
-            continue;
-        }
-        let hand = matches!(n.hand, Hand::Right);
-        if !onsets.insert((hand, n.measure, n.offset)) {
-            out.insert("chords");
-        }
-        if n.staccato {
-            out.insert("staccato");
-        }
-    }
-    if score.unfolded.len() > score.measures.len() {
-        out.insert("repeats");
-    }
-    if let Some(first) = score.measures.first() {
-        if first.implicit && first.duration < first.time.measure_len() {
-            out.insert("pickup");
-        }
-    }
-    out
 }
 
 /// A piece with its facts.
@@ -143,19 +115,21 @@ pub struct Entry {
     pub revision: String,
 }
 
-/// The whole library with the facts of every piece, in library order.
+/// The whole library with the facts of every piece, in library order. The
+/// facts were read from the scores when the crate was built, so no score
+/// is read here.
 pub fn catalogue() -> Result<Vec<Entry>> {
     library()?
         .into_iter()
         .enumerate()
         .map(|(order, piece)| {
-            let (score, _) = score_of(&piece)?;
-            let facts = facts(&piece, &score);
+            let facts = with_tags(&piece, repertoire::score_facts_of(&piece)?);
+            let revision = repertoire::revision_of(&piece)?;
             Ok(Entry {
                 piece,
                 facts,
                 order,
-                revision: score.revision,
+                revision,
             })
         })
         .collect()
@@ -315,6 +289,12 @@ mod tests {
             .into_iter()
             .map(|e| e.piece.id)
             .collect()
+    }
+
+    #[test]
+    fn the_tags_read_from_scores_are_the_derived_tags() {
+        let derived: Vec<&str> = TAGS.iter().filter(|t| t.derived).map(|t| t.name).collect();
+        assert_eq!(derived, crate::score_facts::DERIVED);
     }
 
     #[test]

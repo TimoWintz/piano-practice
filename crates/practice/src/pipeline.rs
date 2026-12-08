@@ -251,8 +251,43 @@ pub fn save_take(
     s: &TakeSettings,
 ) -> Result<SavedTake> {
     let l = load_segment(st, segment_id)?;
+    let e = evaluate_for_saving(l, raw, s)?;
+    record_evaluated(st, e, s)
+}
+
+/// A take evaluated and not saved yet: [`save_take`] in two steps, so that a
+/// program sharing its log between threads need not hold the log while the
+/// take is evaluated.
+pub struct EvaluatedTake {
+    loaded: Loaded,
+    raw: RawTake,
+    target: f64,
+    evaluation: Evaluation,
+}
+
+/// The first step of [`save_take`]: evaluate a take of a loaded segment,
+/// without the log.
+pub fn evaluate_for_saving(l: Loaded, raw: RawTake, s: &TakeSettings) -> Result<EvaluatedTake> {
     let target = valid_tempo(s.tempo.unwrap_or(l.row.target_bpm))?;
-    let e = evaluate_take(&l, &raw, target, &s.thresholds);
+    let evaluation = evaluate_take(&l, &raw, target, &s.thresholds);
+    Ok(EvaluatedTake {
+        loaded: l,
+        raw,
+        target,
+        evaluation,
+    })
+}
+
+/// The second step of [`save_take`]: decide whether the evaluated take is a
+/// cold review, and append it with its evaluation to the log.
+pub fn record_evaluated(st: &mut Store, t: EvaluatedTake, s: &TakeSettings) -> Result<SavedTake> {
+    let EvaluatedTake {
+        loaded: l,
+        raw,
+        target,
+        evaluation: e,
+    } = t;
+    let segment_id = l.row.id;
     let day = practice_day();
     let recorded_at = now();
     let mode = if s.cold { "cold" } else { "practice" };
