@@ -6,6 +6,7 @@ pub mod capture;
 pub mod catalogue;
 pub mod cue;
 pub mod follower;
+pub mod history;
 pub mod labels;
 pub mod pipeline;
 pub mod profiles;
@@ -13,6 +14,19 @@ pub mod repertoire;
 pub mod report;
 pub mod variants;
 pub mod view;
+
+use anyhow::Result;
+use std::path::Path;
+
+/// Open a player's log for the app: give segments defined before variants
+/// existed their variants, and bring the repertoire's segments up to date
+/// with the library.
+pub fn open_log(path: &Path) -> Result<store::Store> {
+    let st = store::Store::open(path)?;
+    variants::ensure_variants(&st)?;
+    repertoire::update_all_settings(&st)?;
+    Ok(st)
+}
 
 #[cfg(test)]
 pub(crate) mod testutil {
@@ -28,6 +42,8 @@ pub(crate) mod testutil {
         let (row, _) = st
             .put_segment(
                 &store::NewSegment {
+                    item_type: store::ItemType::Segment,
+                    parent_id: None,
                     score_revision: &score.revision,
                     name: "x",
                     spec: bars,

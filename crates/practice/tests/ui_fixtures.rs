@@ -20,6 +20,8 @@ fn define(st: &Store, score: &str, bars: &str, name: &str, bpm: f64) -> i64 {
     let seg = score::Segment::resolve(&s, bars).unwrap();
     st.put_segment(
         &store::NewSegment {
+            item_type: store::ItemType::Segment,
+            parent_id: None,
             score_revision: &s.revision,
             name,
             spec: bars,

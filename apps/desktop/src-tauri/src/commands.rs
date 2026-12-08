@@ -3,8 +3,8 @@
 //! A take runs on its own thread: the count-in and capture events go to the
 //! window as `take:event`, then the take is evaluated and saved, and the
 //! window gets `take:saved` (or `take:error`). The window shows the report
-//! straight away; leaving it alone counts as agreeing with the evaluator, and
-//! the player can correct the grade or the findings (`review_take`).
+//! straight away, and the player can correct the grade or the findings
+//! (`review_take`).
 
 use practice::capture::CaptureSettings;
 use practice::catalogue::{self, Entry};
@@ -74,10 +74,9 @@ impl Log {
 }
 
 fn open_store(path: &Path) -> anyhow::Result<Store> {
-    let st = Store::open(path)?;
-    // Logs made before hand and tempo variants existed get them now.
-    practice::variants::ensure_variants(&st)?;
-    Ok(st)
+    // Logs made before hand and tempo variants existed get them now, and
+    // repertoire segments take the library's names and tempos.
+    practice::open_log(path)
 }
 
 impl std::ops::Deref for Log {
@@ -148,6 +147,10 @@ fn anyhow_err(e: anyhow::Error) -> String {
 #[derive(Serialize)]
 pub struct SegmentSummary {
     id: i64,
+    /// `segment`, or another kind of item.
+    item_type: store::ItemType,
+    /// For a hand or tempo variant, the segment it was made from.
+    parent_id: Option<i64>,
     name: String,
     spec: String,
     target_bpm: f64,
@@ -155,8 +158,7 @@ pub struct SegmentSummary {
     hands: score::Hands,
     /// Tempo as a share of the base segment's, in percent.
     tempo_percent: u32,
-    /// The segment's place in the unfolded score: variants of one segment
-    /// share it.
+    /// The segment's place in the unfolded score.
     unfolded_start: usize,
     unfolded_end: usize,
     takes: usize,
@@ -205,6 +207,8 @@ fn summaries(
             let st = stats.get(&r.id);
             SegmentSummary {
                 id: r.id,
+                item_type: r.item_type,
+                parent_id: r.parent_id,
                 name: r.name,
                 spec: r.spec,
                 target_bpm: r.target_bpm,
@@ -223,9 +227,21 @@ fn summaries(
 #[tauri::command]
 pub fn library(state: State<AppState>) -> Res<Library> {
     let st = state.log.lock().map_err(err)?;
-    let all = st.segments().map_err(anyhow_err)?;
+    // Archived segments, and the variants of an archived segment, are kept
+    // in the log but no longer offered.
+    let all: Vec<_> = st
+        .segments()
+        .map_err(anyhow_err)?
+        .into_iter()
+        .filter(|s| !s.archived)
+        .collect();
     let stats = st.segment_take_stats().map_err(anyhow_err)?;
     let score_titles = st.score_titles().map_err(anyhow_err)?;
+    let library_pieces = st.pieces().map_err(anyhow_err)?;
+    let in_library: std::collections::HashSet<&str> = library_pieces
+        .iter()
+        .map(|p| p.score_revision.as_str())
+        .collect();
     let mut pieces = Vec::new();
     for (
         Entry {
@@ -239,7 +255,7 @@ pub fn library(state: State<AppState>) -> Res<Library> {
         let added = repertoire::revisions_of(p)
             .map_err(anyhow_err)?
             .into_iter()
-            .find(|rev| score_titles.contains_key(rev));
+            .find(|rev| in_library.contains(rev.as_str()));
         let rev = added.as_ref().unwrap_or(current);
         let rows: Vec<_> = all
             .iter()
@@ -261,15 +277,15 @@ pub fn library(state: State<AppState>) -> Res<Library> {
             segments: summaries(&stats, rows),
         });
     }
-    // Scores imported with the CLI, in the order their segments were made.
+    // Pieces imported with the CLI, in the order they were added, even with
+    // no segments yet or all of them archived.
     let mut others: Vec<String> = Vec::new();
-    for s in &all {
-        if !others.contains(&s.score_revision)
-            && repertoire::find(&s.score_revision)
-                .map_err(anyhow_err)?
-                .is_none()
+    for p in &library_pieces {
+        if repertoire::find(&p.score_revision)
+            .map_err(anyhow_err)?
+            .is_none()
         {
-            others.push(s.score_revision.clone());
+            others.push(p.score_revision.clone());
         }
     }
     for rev in others {
@@ -693,9 +709,9 @@ fn review_of(
     })
 }
 
-/// Save the player's review of a take's report, as a new snapshot. With no
-/// corrections (no rating, nothing disputed or missed) it records that the
-/// player saw the report and agrees with it.
+/// Save the player's corrections of a take's report, as a new snapshot.
+/// The window calls it only when the player corrects something (or undoes
+/// a correction); a report left alone saves nothing.
 #[tauri::command]
 pub fn review_take(
     state: State<AppState>,

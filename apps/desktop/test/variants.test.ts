@@ -32,6 +32,19 @@ describe("hand and tempo variants", () => {
     expect(variantAt(groups[0], "left", 60)).toBeUndefined();
   });
 
+  it("groups by the segment a variant was made from, not by its bars", () => {
+    // A chain over the same bars as a segment is an item of its own.
+    const groups = groupSegments([
+      seg(1, 0, "both", 100, { parent_id: null }),
+      seg(2, 0, "both", 100, { parent_id: null, item_type: "chain" }),
+      seg(3, 0, "right", 60, { parent_id: 1 }),
+    ]);
+    expect(groups.map((g) => [g.base.id, g.variants.map((v) => v.id)])).toEqual([
+      [1, [1, 3]],
+      [2, [2]],
+    ]);
+  });
+
   it("counts takes across variants and shows the grade of the last one played", () => {
     const [g] = groupSegments([
       seg(1, 0, "both", 100, { takes: 1, last_take: 4, last: "hard" }),
