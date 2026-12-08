@@ -8,6 +8,7 @@ import type {
   PieceView,
   Ports,
   Profiles,
+  Query,
   Saved,
   SegmentView,
   Slip,
@@ -26,6 +27,8 @@ export interface TakeHandlers {
 
 export interface Backend {
   library(): Promise<Library>;
+  /** The pieces to list, as indices into the library's, in order. */
+  arrangeLibrary(query: Query): Promise<number[]>;
   addPiece(id: string): Promise<void>;
   /** A repertoire piece's score and segments, before it is added. */
   previewPiece(id: string): Promise<PieceView>;
@@ -54,6 +57,7 @@ async function tauriBackend(): Promise<Backend> {
   const { listen } = await import("@tauri-apps/api/event");
   return {
     library: () => invoke("library"),
+    arrangeLibrary: (query) => invoke("arrange_library", { query }),
     addPiece: (id) => invoke("add_piece", { id }),
     previewPiece: (id) => invoke("preview_piece", { id }),
     segment: (id) => invoke("get_segment", { id }),

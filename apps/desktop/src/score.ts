@@ -8,7 +8,7 @@ import createVerovioModule from "verovio/wasm";
 import { VerovioToolkit } from "verovio/esm";
 import { engravedNotes, mapNotes, verovioQuery, type NoteMap } from "./notemap";
 import { withAccidentals } from "./accidentals";
-import type { Engraving, NoteEntry } from "./types";
+import type { Engraving, Marker, NoteEntry, NoteMark } from "./types";
 import type { ScoreSpot } from "./label";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -19,25 +19,9 @@ function getToolkit(): Promise<VerovioToolkit> {
   return toolkit;
 }
 
-export type NoteMarkStatus = "wrong" | "missed" | "unplayed";
-
-/** A written note coloured by a take's result. */
-export interface NoteMark {
-  noteId: number;
-  status: NoteMarkStatus;
-  title: string;
-}
-
-/** A finding that has no written note: drawn above the bar at its beat. */
-export interface Marker {
-  key: string;
-  kind: "extra" | "hesitation" | "stop" | "restart";
-  /** Index of the written measure. */
-  measure: number;
-  beat: number;
-  text: string;
-  title: string;
-}
+/** A take's mark or marker on the score: a written note, or a finding
+ * drawn above its bar. */
+export type ScoreTarget = { note: number } | { finding: number };
 
 export class ScoreView {
   private view: Engraving | null = null;
@@ -53,7 +37,7 @@ export class ScoreView {
   /** Called with the bar (and beat, for a note) the player clicked. */
   onSpot: ((spot: ScoreSpot) => void) | null = null;
   /** Called, outside labelling, with a take's mark the player tapped. */
-  onMark: ((target: { noteId?: number; markerKey?: string }) => void) | null = null;
+  onMark: ((target: ScoreTarget) => void) | null = null;
   /** How far from a note a tap still hits it: wider for a finger. */
   private reach = 14;
   /** Engraved large, for reading while playing. */
@@ -281,7 +265,7 @@ export class ScoreView {
       n.classList.remove("n-wrong", "n-missed", "n-unplayed");
     });
     for (const mark of this.marks) {
-      const n = this.noteEl(mark.noteId);
+      const n = this.noteEl(mark.note);
       if (!n) continue;
       n.classList.add(`n-${mark.status}`);
       const t = document.createElementNS(SVG_NS, "title");
@@ -298,7 +282,7 @@ export class ScoreView {
       const x = this.xForBeat(mk.measure, mk.beat, box);
       const g = document.createElementNS(SVG_NS, "g");
       g.setAttribute("class", `mk marker marker-${mk.kind}`);
-      g.dataset.key = mk.key;
+      g.dataset.finding = String(mk.finding);
       const line = document.createElementNS(SVG_NS, "line");
       line.setAttribute("x1", String(x));
       line.setAttribute("x2", String(x));
@@ -353,11 +337,8 @@ export class ScoreView {
   }
 
   /** Bring a note or marker into view and make it blink. */
-  flash(target: { noteId?: number; markerKey?: string }) {
-    const el =
-      target.noteId !== undefined
-        ? this.noteEl(target.noteId)
-        : this.el.querySelector<SVGGElement>(`.marker[data-key="${CSS.escape(target.markerKey ?? "")}"]`);
+  flash(target: ScoreTarget) {
+    const el = "note" in target ? this.noteEl(target.note) : this.el.querySelector<SVGGElement>(`.marker[data-finding="${target.finding}"]`);
     if (!el) return;
     el.scrollIntoView({ block: "center", behavior: "smooth" });
     el.classList.remove("flash");
@@ -408,11 +389,11 @@ export class ScoreView {
       nearest(this.el.querySelectorAll(".marker"), x, y, this.reach);
     if (!hit) return;
     if (hit.classList.contains("marker")) {
-      this.onMark({ markerKey: (hit as SVGGElement).dataset.key });
+      this.onMark({ finding: Number((hit as SVGGElement).dataset.finding) });
       return;
     }
-    const noteId = this.map?.toNote.get(hit.id);
-    if (noteId !== undefined) this.onMark({ noteId });
+    const note = this.map?.toNote.get(hit.id);
+    if (note !== undefined) this.onMark({ note });
   }
 }
 

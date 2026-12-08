@@ -11,7 +11,7 @@ use practice::app::{
     self, Library, Ports, Profiles, Review, Saved, TakeRequest, TakeResult, TakeSummary,
 };
 use practice::capture::CaptureSettings;
-use practice::catalogue::{self, Entry};
+use practice::catalogue::{self, Entry, Query};
 use practice::labels::Annotated;
 use practice::pipeline::{self, load_segment};
 use practice::profiles::{self, Profile};
@@ -144,6 +144,13 @@ pub fn library(state: State<AppState>) -> Res<Library> {
     let st = state.log.lock().map_err(err)?;
     let name = st.name().map_err(anyhow_err)?;
     app::library(&st, &state.pieces, st.path.display().to_string(), name).map_err(anyhow_err)
+}
+
+/// The pieces to list, as indices into `library`'s, in order. A tag the
+/// library no longer has (one saved in the window) finds nothing.
+#[tauri::command]
+pub fn arrange_library(state: State<AppState>, query: Query) -> Res<Vec<usize>> {
+    Ok(query.arrange(&library(state)?.pieces))
 }
 
 #[tauri::command]

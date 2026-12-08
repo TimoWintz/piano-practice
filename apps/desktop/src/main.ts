@@ -10,17 +10,15 @@
 import "@fontsource-variable/nunito";
 import "./style.css";
 import { backend, type Backend } from "./api";
-import { ScoreView } from "./score";
+import { ScoreView, type ScoreTarget } from "./score";
 import { RATINGS, SLIP_KINDS, addSlip, describeSlip, hasRepeats, slipAt, type ScoreSpot } from "./label";
 import { VirtualPiano, baseFor, codesAt, keyLabels, keyOffset, pitchName, SPAN } from "./keys";
 import { PianoView } from "./pianoview";
 import { Synth, parseNote } from "./synth";
-import { detailLines, findingHand, findingTarget, findingText, fmtPosition, resultsOnScore, summaryLine, tempoLines, tempoView } from "./report";
-import { offText, tempoChart } from "./tempochart";
+import { tempoChart } from "./tempochart";
 import type {
   CaptureEvent,
   ClickSound,
-  Evaluation,
   Hands,
   Library,
   LibraryPiece,
@@ -29,15 +27,17 @@ import type {
   Profiles,
   Rating,
   Review,
+  ReportView,
   Saved,
+  SegmentGroup,
   SegmentView,
   Slip,
   SlipKind,
   TakeResult,
   TakeSummary,
 } from "./types";
-import { NO_FILTER, SORTS, arrange, isFiltered, levelsOf, loadFilter, tagCounts, tagLabel, type LibraryFilter } from "./catalogue";
-import { HAND_ROWS, TEMPO_COLUMNS, groupProgress, groupSegments, handName, handsOf, percentOf, variantAt, type SegmentGroup } from "./variants";
+import { NO_FILTER, SORTS, isFiltered, loadFilter, tagLabel, toQuery, type LibraryFilter } from "./catalogue";
+import { HAND_ROWS, TEMPO_COLUMNS, handName, variantAt } from "./variants";
 
 // ---------------------------------------------------------------- helpers
 
@@ -156,6 +156,9 @@ const state = {
   library: null as Library | null,
   /** What the library shows, and in what order; kept between runs. */
   filter: loadFilter(storageGet("libraryView")),
+  /** The library's pieces that match the filter, in its order: indices into
+   * library.pieces, as the backend arranged them. */
+  shown: [] as number[],
   /** The library's level, tag and order controls are shown. */
   filtersOpen: false,
   screen: "library" as Screen,
@@ -242,7 +245,26 @@ function setFilter(change: Partial<LibraryFilter>) {
   state.filter = { ...state.filter, ...change };
   storageSet("libraryView", state.filter);
   syncTools();
-  renderPieces();
+  void arrangePieces();
+}
+
+/** Counts arrangements, so an older answer cannot replace a newer one. */
+let arrangeGen = 0;
+
+/** Ask the backend which pieces match the filter, and in what order, then
+ * redraw the list. */
+async function arrangePieces() {
+  const lib = state.library;
+  if (!lib) return;
+  const gen = ++arrangeGen;
+  try {
+    const shown = await state.api.arrangeLibrary(toQuery(state.filter));
+    if (gen !== arrangeGen || lib !== state.library) return;
+    state.shown = shown;
+    renderPieces();
+  } catch (e) {
+    fail(e);
+  }
 }
 
 /** The pieces screen. The search, level, tag and order controls are made
@@ -305,7 +327,7 @@ function libraryTools(lib: Library): HTMLElement {
     h("span", { id: "library-filters-count", class: "badge" }),
   );
   const levels = h("div", { class: "chips", role: "group", "aria-label": "Levels" });
-  for (const level of levelsOf(lib.pieces)) {
+  for (const level of lib.levels) {
     levels.append(
       h(
         "button",
@@ -337,7 +359,7 @@ function libraryTools(lib: Library): HTMLElement {
         "div",
         { class: "filter-group" },
         h("div", { class: "tools-label muted small" }, "Tag"),
-        h("div", { id: "library-tags", class: "chips", role: "group", "aria-label": "Tag" }, ...tagCounts(lib.pieces).map(({ tag, count }) => tagToggle(tag, count))),
+        h("div", { id: "library-tags", class: "chips", role: "group", "aria-label": "Tag" }, ...lib.tags.map(({ tag, count }) => tagToggle(tag, count))),
       ),
       h(
         "div",
@@ -406,28 +428,13 @@ function syncTools() {
   }
 }
 
-/** Takes on all of a piece's segments, and the grade of the latest. */
-function pieceProgress(p: LibraryPiece): { takes: number; last: string | null } {
-  let takes = 0;
-  let last: string | null = null;
-  let latest = -1;
-  for (const s of p.segments) {
-    takes += s.takes;
-    if (s.last_take != null && s.last_take > latest) {
-      latest = s.last_take;
-      last = s.last;
-    }
-  }
-  return { takes, last };
-}
-
 function renderPieces() {
   const lib = state.library;
   const el = document.getElementById("library-list");
   if (!lib || !el) return;
   el.innerHTML = "";
   const f = state.filter;
-  const shown = arrange(lib.pieces, f);
+  const shown = state.shown.map((i) => lib.pieces[i]).filter((p) => p !== undefined);
   const count = document.getElementById("library-count");
   if (count) {
     count.innerHTML = "";
@@ -444,8 +451,8 @@ function renderPieces() {
   for (const p of shown) {
     const open = ph.kind === "preview" ? p.id === ph.piece.piece_id : p === current;
     const facts = [p.composer, p.level ? `level ${p.level}` : null, p.bars ? `${p.bars} bars` : null, p.time].filter(Boolean).join(" · ");
-    const progress = pieceProgress(p);
-    const groups = groupSegments(p.segments).length;
+    const progress = p;
+    const groups = p.groups.length;
     const status = p.added && !groups
       ? h("span", { class: "piece-status small" }, "No segments yet: add some with piano segment add")
       : p.added
@@ -506,27 +513,31 @@ function lastSegments(): Record<string, number> {
 
 /** Open an added piece at the segment last opened in it, or its first. */
 async function openPiece(p: LibraryPiece) {
-  if (state.phase.kind !== "preview" && state.view && p.segments.some((s) => s.id === state.view!.segment_id)) {
+  if (state.phase.kind !== "preview" && state.view && hasSegment(p, state.view.segment_id)) {
     setScreen("practice");
     return;
   }
-  const groups = groupSegments(p.segments);
-  if (!groups.length) return;
+  if (!p.groups.length) return;
   const remembered = lastSegments()[pieceKey(p)];
-  await selectSegment(p.segments.some((s) => s.id === remembered) ? remembered : groups[0].base.id);
+  await selectSegment(hasSegment(p, remembered) ? remembered : p.groups[0].id);
+}
+
+/** Whether one of the piece's segments or variants has this id. */
+function hasSegment(p: LibraryPiece, id: number | undefined): boolean {
+  return id !== undefined && p.groups.some((g) => g.variants.some((v) => v.id === id));
 }
 
 /** The library's piece the open segment belongs to. */
 function currentPiece(): LibraryPiece | undefined {
   const id = state.view?.segment_id;
-  return id === undefined ? undefined : state.library?.pieces.find((p) => p.segments.some((s) => s.id === id));
+  return id === undefined ? undefined : state.library?.pieces.find((p) => hasSegment(p, id));
 }
 
 /** The open segment's bars, with all their hand and tempo variants. */
 function currentGroup(): SegmentGroup | undefined {
   const id = state.view?.segment_id;
   const p = currentPiece();
-  return p && groupSegments(p.segments).find((g) => g.variants.some((v) => v.id === id));
+  return p?.groups.find((g) => g.variants.some((v) => v.id === id));
 }
 
 /** Counts segment/preview/report/profile navigations so an older async load
@@ -581,8 +592,7 @@ async function addPiece(id: string) {
   if (state.phase !== p || !from) return;
   const added = state.library?.pieces.find((x) => x.id === id);
   const spec = from.segment === null ? null : from.piece.segments[from.segment].spec;
-  const base = added?.segments.filter((s) => (s.hands ?? "both") === "both" && (s.tempo_percent ?? 100) === 100);
-  const next = base?.find((s) => s.spec === spec) ?? base?.[0];
+  const next = added?.groups.find((g) => g.spec === spec) ?? added?.groups[0];
   if (next) await selectSegment(next.id);
   else {
     setPhase({ kind: "empty" });
@@ -592,7 +602,9 @@ async function addPiece(id: string) {
 
 async function refreshLibrary() {
   state.library = await state.api.library();
+  state.shown = [];
   renderLibrary();
+  await arrangePieces();
   if (state.screen === "practice") renderTopbar();
 }
 
@@ -661,8 +673,8 @@ function renderTopbar() {
     const v = state.view;
     if (!v) return;
     title = v.title;
-    const hands = handsOf(v);
-    const pct = percentOf(v);
+    const hands = v.hands;
+    const pct = v.tempo_percent;
     line = [
       v.spec === "all" ? "Whole piece" : capitalize(v.description),
       hands === "both" ? (pct < 100 ? "Both hands" : "") : handName(hands),
@@ -673,17 +685,17 @@ function renderTopbar() {
     const piece = currentPiece();
     const open = currentGroup();
     tabs = piece
-      ? groupSegments(piece.segments).map((g) =>
+      ? piece.groups.map((g) =>
           h(
             "button",
             {
               class: "tab",
-              "aria-pressed": String(g.key === open?.key),
+              "aria-pressed": String(g.id === open?.id),
               // The same hands and tempo in other bars, where there are such.
-              onclick: () => g.key !== open?.key && void selectSegment((variantAt(g, hands, pct) ?? g.base).id),
+              onclick: () => g.id !== open?.id && void selectSegment(variantAt(g, hands, pct)?.id ?? g.id),
             },
-            barsLabel(g.base.spec),
-            gradeDot(groupProgress(g).last),
+            barsLabel(g.spec),
+            gradeDot(g.last),
           ),
         )
       : [];
@@ -764,14 +776,14 @@ function variantPicker(): Node[] {
   const g = currentGroup();
   const v = state.view;
   if (!g || !v || g.variants.length < 2) return [];
-  const hands = handsOf(v);
-  const pct = percentOf(v);
+  const hands = v.hands;
+  const pct = v.tempo_percent;
   const short: Record<Hands, string> = { both: "Both", right: "Right", left: "Left" };
   const handsRow = h(
     "div",
     { class: "segmented", role: "radiogroup", "aria-label": "Hands" },
     ...HAND_ROWS.map((x) => {
-      const target = variantAt(g, x, pct) ?? g.variants.find((o) => handsOf(o) === x);
+      const target = variantAt(g, x, pct) ?? g.variants.find((o) => o.hands === x);
       return h(
         "button",
         {
@@ -1546,8 +1558,7 @@ async function showReport(takeId: number, saved: Saved | null) {
       if (!(await selectSegment(result.take.segment_id))) return;
       gen = navGen;
     }
-    const { marks, markers } = resultsOnScore(state.view!, result.evaluation);
-    score.setResults(marks, markers);
+    score.setResults(result.view.marks, result.view.markers);
     setPhase({ kind: "report", result, saved, review: reviewState(result) });
     await refreshTakes();
     if (gen !== navGen) return;
@@ -1565,6 +1576,7 @@ async function showReport(takeId: number, saved: Saved | null) {
 function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
   const r = p.result;
   const e = r.evaluation;
+  const view = r.view;
   const out: Node[] = [];
   const grade = e.outcome.status === "graded" ? e.outcome.rating : "ungraded";
   out.push(
@@ -1574,7 +1586,7 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
       h("div", { class: "verdict-grade" }, GRADE_LABEL[grade]),
       h("div", { class: "verdict-why" }, e.outcome.status === "graded" ? e.outcome.reasons.join("; ") : e.outcome.reason),
     ),
-    h("p", { class: "summary" }, summaryLine(e)),
+    h("p", { class: "summary" }, view.summary),
   );
   if (r.label) {
     const agree = r.label.rating === grade;
@@ -1596,8 +1608,8 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
       h("button", { class: "ghost", onclick: () => (score.setResults([], []), setPhase({ kind: "ready" })) }, "Done"),
     ),
   );
-  const pitch = e.findings.map((f, i) => [f, i] as const).filter(([f]) => ["wrong_note", "missed_note", "extra_note"].includes(f.kind));
-  const flow = e.findings.map((f, i) => [f, i] as const).filter(([f]) => ["hesitation", "stop", "restart"].includes(f.kind));
+  const pitch = view.findings.filter((f) => f.section === "notes");
+  const flow = view.findings.filter((f) => f.section === "flow");
   if (rv && (pitch.length || flow.length)) out.push(h("p", { class: "muted small" }, "Tap ✗ beside anything that was not a mistake."));
   for (const [title, list] of [
     ["Notes", pitch],
@@ -1609,17 +1621,18 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
       h(
         "ul",
         { class: "findings" },
-        ...list.map(([f, i]) => {
+        ...list.map((f) => {
+          const i = f.index;
           const disputed = rv?.disputed.includes(i) ?? false;
-          const where = `${f.kind === "extra_note" ? "near " : ""}${fmtPosition(f.position)}`;
+          const where = f.place;
           return h(
             "li",
             { class: disputed ? "disputed" : "" },
             h(
               "button",
-              { class: `finding finding-${f.kind}`, "data-finding": String(i), onclick: () => score.flash(findingTarget(f, i)) },
-              h("span", { class: "where" }, where, findingHand(f) ? ` · ${findingHand(f)}` : ""),
-              h("span", {}, findingText(f)),
+              { class: `finding finding-${f.kind}`, "data-finding": String(i), onclick: () => score.flash(f.note !== null ? { note: f.note } : { finding: i }) },
+              h("span", { class: "where" }, where, f.hand ? ` · ${f.hand}` : ""),
+              h("span", {}, f.text),
             ),
             rv
               ? h(
@@ -1627,7 +1640,7 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
                   {
                     class: "ghost dispute",
                     "aria-pressed": String(disputed),
-                    "aria-label": `${findingText(f)}, ${where}: not a mistake`,
+                    "aria-label": `${f.text}, ${where}: not a mistake`,
                     title: disputed ? "It was a mistake after all" : "Not a mistake",
                     onclick: () => {
                       rv.disputed = disputed ? rv.disputed.filter((j) => j !== i) : [...rv.disputed, i].sort((x, y) => x - y);
@@ -1643,7 +1656,7 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
     );
   }
   if (rv) out.push(...missedReview(p, rv));
-  out.push(...tempoSection(e));
+  if (e.outcome.status === "graded") out.push(...tempoSection(view));
   const cold =
     r.take.mode === "cold"
       ? r.take.cold_review
@@ -1659,7 +1672,7 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
       h("summary", {}, "Timing and details"),
       h("p", { class: "muted small" }, `Take ${r.take.id} · ${r.take.practice_day} · ${r.take.mode === "cold" ? "cold attempt" : "practice"}`),
       cold ? h("p", { class: "small" }, cold) : null,
-      h("ul", { class: "plain" }, ...detailLines(e).map((t) => h("li", {}, t))),
+      h("ul", { class: "plain" }, ...view.details.map((t) => h("li", {}, t))),
       h("pre", {}, r.report),
     ),
   );
@@ -1667,21 +1680,16 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
 }
 
 /** The tempo along the take and how even it was, with the most uneven onset. */
-function tempoSection(e: Evaluation): Node[] {
-  if (e.outcome.status !== "graded") return [];
-  const v = tempoView(e);
-  const flash = (noteId: number | null) => noteId !== null && score.flash({ noteId });
-  const worst = v?.worst;
+function tempoSection(view: ReportView): Node[] {
+  const v = view.chart;
+  const flash = (note: number | null) => note !== null && score.flash({ note });
+  const worst = v?.offsets[v.worst];
   const out: (Node | null)[] = [
     h("h3", {}, "Tempo"),
-    v ? h("div", { class: "tempo" }, tempoChart(v, (pt) => flash(pt.noteId))) : null,
-    h("ul", { class: "plain small" }, ...tempoLines(e).map((t) => h("li", {}, t))),
-    worst && worst.noteId !== null
-      ? h(
-          "button",
-          { class: "ghost uneven", onclick: () => flash(worst.noteId), title: "Show it on the score" },
-          `Most uneven: ${offText(worst)}`,
-        )
+    v ? h("div", { class: "tempo" }, tempoChart(v, (pt) => flash(pt.note))) : null,
+    h("ul", { class: "plain small" }, ...view.tempo.map((t) => h("li", {}, t))),
+    worst && worst.note !== null
+      ? h("button", { class: "ghost uneven", onclick: () => flash(worst.note), title: "Show it on the score" }, `Most uneven: ${worst.text}`)
       : null,
   ];
   return out.filter((n): n is Node => n !== null);
@@ -1889,14 +1897,13 @@ function onSpot(spot: ScoreSpot) {
 
 /** A coloured note or marker tapped on the score: show its finding in the
  * report, since the score's own tooltips need a mouse. */
-function onMark(target: { noteId?: number; markerKey?: string }) {
+function onMark(target: ScoreTarget) {
   const p = state.phase;
   if (p.kind !== "report") return;
   // In repeated bars a written note can have a finding on each pass: light them all.
-  const els = p.result.evaluation.findings.flatMap((f, i) => {
-    const t = findingTarget(f, i);
-    const hit = target.noteId !== undefined ? t.noteId === target.noteId : t.markerKey === target.markerKey;
-    const el = hit ? document.querySelector<HTMLElement>(`#panel .finding[data-finding="${i}"]`) : null;
+  const els = p.result.view.findings.flatMap((f) => {
+    const hit = "note" in target ? f.note === target.note : f.index === target.finding;
+    const el = hit ? document.querySelector<HTMLElement>(`#panel .finding[data-finding="${f.index}"]`) : null;
     return el ? [el] : [];
   });
   if (!els.length) return;

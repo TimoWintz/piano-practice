@@ -25,6 +25,7 @@ fn generate(dir: &Path) {
         practice::app::TakeResult,
         practice::app::TakeSummary,
         practice::capture::CaptureEvent,
+        practice::catalogue::Query,
         practice::labels::Annotated,
         practice::view::PieceView,
         practice::view::SegmentView,
