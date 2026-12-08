@@ -104,14 +104,14 @@ ALTER = {None: 0, "is": 1, "isis": 2, "es": -1, "s": -1, "eses": -2, "ses": -2}
 # Commands that take no argument, or whose effect we ignore.
 ZERO_ARG = {
     "stemUp", "stemDown", "stemNeutral", "voiceOne", "voiceTwo", "voiceThree",
-    "voiceFour", "oneVoice", "break", "pageBreak", "noBreak", "autoBeamOff",
-    "autoBeamOn", "slurUp", "slurDown", "slurNeutral", "tieUp", "tieDown",
+    "voiceFour", "oneVoice", "break", "pageBreak", "noBreak",
+    "slurUp", "slurDown", "slurNeutral", "tieUp", "tieDown",
     "tieNeutral", "dynamicUp", "dynamicDown", "dynamicNeutral", "default",
     "numericTimeSignature", "cadenzaOn", "cadenzaOff", "arpeggio",
     "sustainOn", "sustainOff", "laissezVibrer", "breathe", "startTrillSpan",
     "stopTrillSpan", "phrasingSlurUp", "phrasingSlurDown", "textLengthOn",
     "textLengthOff", "hideNotes", "unHideNotes", "shiftOn", "shiftOff",
-    "noBeam", "textSpannerDown", "textSpannerUp", "textSpannerNeutral",
+    "textSpannerDown", "textSpannerUp", "textSpannerNeutral",
     "startTextSpan", "stopTextSpan", "phrasingSlurNeutral", "tieDotted",
     "tieSolid", "slurDotted", "slurSolid", "stemBoth",
 }
@@ -131,7 +131,8 @@ class Reader:
         self.toks = tokens
         self.pos = 0
         self.vars = variables
-        self.notes = []  # dict(t, dur, pitch, tie, fingering, staccato)
+        self.notes = []  # dict(t, dur, pitch, tie, fingering, staccato, no_beam)
+        self.manual_beams = []  # (start_t, end_t, staff) from explicit [ ... ]
         self.repeats = []  # (start, body_len, [alt lens], count)
         self.times = []  # (t, n, d)
         self.key = None  # (tonic pitch class name, mode)
@@ -144,6 +145,8 @@ class Reader:
         self.rel = None  # current relative reference (position, alter) or None
         self.scale = F(1)
         self.grace = 0
+        self.auto_beam = True
+        self._beam_start = None  # (t, staff) of an open [ in the current voice
 
     # token helpers
     def peek(self, k=0):
@@ -180,8 +183,12 @@ class Reader:
         self.expect("<<")
         longest = F(0)
         staff = self.staff  # each voice starts on the staff it is entered from
+        auto_beam = self.auto_beam
+        beam_start = self._beam_start
         while self.peek()[0] != "simend":
             self.staff = staff
+            self.auto_beam = auto_beam
+            self._beam_start = None
             if self.peek()[0] == "voicesep":
                 self.take()
                 continue
@@ -196,6 +203,8 @@ class Reader:
                 longest = max(longest, length)
         self.take()
         self.staff = staff
+        self.auto_beam = auto_beam
+        self._beam_start = beam_start
         return longest
 
     def element(self, t):
@@ -219,6 +228,10 @@ class Reader:
             self.take()
             if val == "~":
                 self.tie_last()
+            elif val == "[":
+                self.start_beam(self.last_chord())
+            elif val == "]":
+                self.end_beam(self.last_chord())
             return F(0)
         if val in ("-", "^", "_"):
             self.post_event(self.notes[-1:] if self.notes else [])
@@ -357,6 +370,17 @@ class Reader:
             self.take()
             self.take()
             return F(0)
+        if name == "autoBeamOff":
+            self.auto_beam = False
+            return F(0)
+        if name == "autoBeamOn":
+            self.auto_beam = True
+            return F(0)
+        if name == "noBeam":
+            if not self.grace:
+                for n in self.last_chord():
+                    n["no_beam"] = True
+            return F(0)
         if name in ZERO_ARG or name in DYNAMICS or name in ORNAMENTS or name in ARTICULATIONS:
             if name in ORNAMENTS:
                 self.ornaments_dropped += 1
@@ -457,7 +481,7 @@ class Reader:
         return self.last_dur * self.scale, True
 
     def post_event(self, targets):
-        """Fingering, articulation, slur and text after a note or chord."""
+        """Fingering, articulation, slur, beam and text after a note or chord."""
         while True:
             kind, val = self.peek()
             if val in ("-", "^", "_"):
@@ -473,6 +497,10 @@ class Reader:
                         n["staccato"] = True
                 elif v2 in (">", "^", "_", "-", "+", "!", "[", "]", "(", ")"):
                     self.take()
+                    if v2 == "[":
+                        self.start_beam(targets)
+                    elif v2 == "]":
+                        self.end_beam(targets)
                 elif k2 == "string":
                     self.take()
                 elif v2 == "\\markup":
@@ -490,10 +518,19 @@ class Reader:
                     raise SyntaxError(f"unexpected {v2!r} after {val}")
             elif val in ("(", ")", "[", "]") or val in ("\\(", "\\)", "\\<", "\\>", "\\!"):
                 self.take()
+                if val == "[":
+                    self.start_beam(targets)
+                elif val == "]":
+                    self.end_beam(targets)
             elif val == "~":
                 self.take()
                 for n in targets:
                     n["tie"] = True
+            elif kind == "command" and val == "\\noBeam":
+                self.take()
+                if not self.grace:
+                    for n in targets:
+                        n["no_beam"] = True
             elif kind == "command" and (
                 val[1:] in ORNAMENTS or val[1:] in ARTICULATIONS or val[1:] in DYNAMICS
             ):
@@ -506,6 +543,22 @@ class Reader:
             else:
                 return
 
+    def start_beam(self, targets):
+        if self.grace or not targets:
+            return
+        self._beam_start = (targets[0]["t"], targets[0]["staff"])
+        for n in targets:
+            n["no_beam"] = False
+
+    def end_beam(self, targets):
+        if self.grace or not targets or self._beam_start is None:
+            return
+        start_t, start_staff = self._beam_start
+        self._beam_start = None
+        end_t, end_staff = targets[0]["t"], targets[0]["staff"]
+        if start_staff == end_staff and end_t > start_t:
+            self.manual_beams.append((start_t, end_t, start_staff))
+
     def note(self, t):
         p = self.pitch()
         dur, _ = self.duration()
@@ -513,7 +566,8 @@ class Reader:
             self.take()
             self.post_event([])
             return dur
-        n = dict(t=t, dur=dur, pitch=self.midi(p), spelled=self.spelled(p), tie=False, staff=self.staff)
+        no_beam = not self.auto_beam and self._beam_start is None
+        n = dict(t=t, dur=dur, pitch=self.midi(p), spelled=self.spelled(p), tie=False, staff=self.staff, no_beam=no_beam)
         self.notes.append(n)
         self.post_event([n])
         return dur
@@ -522,11 +576,12 @@ class Reader:
         self.expect("<")
         members = []
         first = None
+        no_beam = not self.auto_beam and self._beam_start is None
         while self.peek()[1] != ">":
             p = self.pitch()
             if first is None:
                 first = p
-            n = dict(t=t, dur=None, pitch=self.midi(p), spelled=self.spelled(p), tie=False, staff=self.staff)
+            n = dict(t=t, dur=None, pitch=self.midi(p), spelled=self.spelled(p), tie=False, staff=self.staff, no_beam=no_beam)
             members.append(n)
             self.post_event([n])
         self.take()
@@ -539,12 +594,15 @@ class Reader:
         self.post_event(members)
         return dur
 
+    def last_chord(self):
+        if not self.notes:
+            return []
+        t = self.notes[-1]["t"]
+        return [n for n in self.notes if n["t"] == t]
+
     def tie_last(self):
-        if self.notes:
-            t = self.notes[-1]["t"]
-            for n in self.notes:
-                if n["t"] == t:
-                    n["tie"] = True
+        for n in self.last_chord():
+            n["tie"] = True
 
 
 def read_variables(text):
@@ -792,9 +850,167 @@ def barlines(length, times, partials):
     return lines
 
 
+BEAM_LEVELS = {"eighth": 1, "16th": 2, "32nd": 3, "64th": 4}
+
+
+def beat_unit(beats, beat_type):
+    """Beat length (whole notes) for beam grouping and secondary-beam breaks."""
+    if beat_type == 8 and beats % 3 == 0 and beats >= 3:
+        return F(3, 8)
+    return F(1, beat_type)
+
+
+def split_by_unit(indices, events, unit):
+    """Split a run of event indices along multiples of `unit` in bar time."""
+    groups = []
+    cur = []
+    cur_slot = None
+    for idx in indices:
+        pos = events[idx]["pos"]
+        end = events[idx]["end"]
+        slot = int(pos // unit)
+        if end > (slot + 1) * unit:
+            # Event straddles a beat boundary: isolate it so it breaks the beam.
+            if cur:
+                groups.append(cur)
+                cur = []
+                cur_slot = None
+            groups.append([idx])
+            continue
+        if cur_slot != slot:
+            if cur:
+                groups.append(cur)
+            cur = [idx]
+            cur_slot = slot
+        else:
+            cur.append(idx)
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def auto_beam_run(run, events, beats, beat_type):
+    """Split one contiguous run of auto-beamable notes into beam groups.
+
+    Follows standard piano / LilyPond grouping:
+    - 4/4 and 2/4: pure undotted eighths group by half-bar (1/2); runs
+      containing shorter or dotted notes split by quarter-note beat (1/4).
+    - 3/4: six pure undotted eighths filling the bar group together; otherwise
+      split by quarter-note beat (1/4).
+    - 6/8 (and other compound meters 3k/8): group by dotted-quarter beat (3/8).
+    """
+    def all_pure_eighths(idxs):
+        return all(
+            events[i]["typ"] == "eighth" and events[i]["dots"] == 0 and events[i]["tuplet"] == 1
+            for i in idxs
+        )
+
+    if (beats, beat_type) in ((4, 4), (2, 4)):
+        out = []
+        for chunk in split_by_unit(run, events, F(1, 2)):
+            if all_pure_eighths(chunk):
+                out.append(chunk)
+            else:
+                out.extend(split_by_unit(chunk, events, F(1, 4)))
+        return out
+    if (beats, beat_type) == (3, 4):
+        if events[run[0]]["pos"] == 0 and events[run[-1]]["end"] == F(3, 4) and all_pure_eighths(run):
+            return [run]
+        return split_by_unit(run, events, F(1, 4))
+    return split_by_unit(run, events, beat_unit(beats, beat_type))
+
+
+def compute_beams(events, beats, beat_type, manual_beams):
+    """Return a dict mapping event index -> list of (level, kind) MusicXML beams."""
+    by_p0 = {e["p0"]: i for i, e in enumerate(events)}
+    groups = []
+    claimed = set()
+
+    # 1. Explicit [ ... ] beams from the LilyPond source.
+    for start_t, end_t in sorted(set(manual_beams)):
+        if start_t not in by_p0 or end_t not in by_p0:
+            continue
+        i0, i1 = by_p0[start_t], by_p0[end_t]
+        if i0 >= i1 or any(j in claimed for j in range(i0, i1 + 1)):
+            continue
+        if events[i0]["level"] < 1 or events[i1]["level"] < 1:
+            continue
+        if not all(events[j]["level"] >= 1 or events[j]["is_rest"] for j in range(i0, i1 + 1)):
+            continue
+        span = list(range(i0, i1 + 1))
+        groups.append(span)
+        claimed.update(span)
+
+    # 2. Auto-beam remaining contiguous runs of beamable notes.
+    run = []
+    for i, e in enumerate(events):
+        if i not in claimed and e["level"] >= 1 and not e["no_beam"]:
+            run.append(i)
+        else:
+            if run:
+                groups.extend(auto_beam_run(run, events, beats, beat_type))
+                run = []
+    if run:
+        groups.extend(auto_beam_run(run, events, beats, beat_type))
+
+    # 3. Assign primary and secondary beam tags (including hooks) per group.
+    sub_unit = beat_unit(beats, beat_type)
+    beams = {}
+    for group in groups:
+        note_idxs = [i for i in group if not events[i]["is_rest"]]
+        if len(note_idxs) < 2:
+            continue
+        m = len(note_idxs)
+        rest_after = [
+            any(events[j]["is_rest"] for j in range(note_idxs[p] + 1, note_idxs[p + 1]))
+            for p in range(m - 1)
+        ]
+
+        def can_connect(p, level):
+            a, b = events[note_idxs[p]], events[note_idxs[p + 1]]
+            if a["level"] < level or b["level"] < level or rest_after[p]:
+                return False
+            return int(a["pos"] // sub_unit) == int(b["pos"] // sub_unit)
+
+        for p, idx in enumerate(note_idxs):
+            lvl = events[idx]["level"]
+            tags = [(1, "begin" if p == 0 else "end" if p == m - 1 else "continue")]
+            for k in range(2, lvl + 1):
+                left = p > 0 and can_connect(p - 1, k)
+                right = p < m - 1 and can_connect(p, k)
+                if left and right:
+                    val = "continue"
+                elif right:
+                    val = "begin"
+                elif left:
+                    val = "end"
+                elif p == 0:
+                    val = "forward hook"
+                elif p == m - 1:
+                    val = "backward hook"
+                else:
+                    parent = F(1, 2 ** (k + 1))
+                    pos, end = events[idx]["pos"], events[idx]["end"]
+                    if pos % parent == 0 and end % parent != 0:
+                        val = "forward hook"
+                    elif end % parent == 0 and pos % parent != 0:
+                        val = "backward hook"
+                    elif events[note_idxs[p - 1]]["level"] > events[note_idxs[p + 1]]["level"]:
+                        val = "backward hook"
+                    elif events[note_idxs[p + 1]]["level"] > events[note_idxs[p - 1]]["level"]:
+                        val = "forward hook"
+                    else:
+                        val = "backward hook"
+                tags.append((k, val))
+            beams[idx] = tags
+    return beams
+
+
 def build_musicxml(piece, staves, repeats, length, meta):
     """staves: [(hand label, notes, clef)], times in whole notes."""
     times = meta["times"]
+    partials = dict(meta["partials"])
+    staff_manual_beams = meta.get("manual_beams") or [[] for _ in staves]
     # Measure boundaries in written time: the bar lines, and repeat signs
     # that fall inside a bar, which split it in two.
     grid = barlines(length, times, meta["partials"])
@@ -852,8 +1068,19 @@ def build_musicxml(piece, staves, repeats, length, meta):
         assert v.denominator == 1, (q, divisions)
         return int(v)
 
-    def staff_measure(notes, staff, m):
+    def measure_offset(a, beats, beat_type):
+        full = F(beats, beat_type)
+        if a in partials:
+            return full - partials[a]
+        if a in on_grid:
+            return F(0)
+        prev = max(g for g in grid if g <= a)
+        prev_off = full - partials[prev] if prev in partials else F(0)
+        return prev_off + (a - prev)
+
+    def staff_measure(notes, staff, m, beats, beat_type, manual_beams):
         a, b = bounds[m], bounds[m + 1]
+        bar_off = measure_offset(a, beats, beat_type)
         cuts = {a, b}
         for n in notes:
             e = n["t"] + n["dur"]
@@ -861,7 +1088,7 @@ def build_musicxml(piece, staves, repeats, length, meta):
                 cuts.add(max(n["t"], a))
                 cuts.add(min(e, b))
         cuts = sorted(cuts)
-        xml = []
+        events = []
         for s0, s1 in zip(cuts, cuts[1:]):
             sounding = sorted(
                 (n for n in notes if n["t"] < s1 and n["t"] + n["dur"] > s0),
@@ -870,22 +1097,39 @@ def build_musicxml(piece, staves, repeats, length, meta):
             q = (s1 - s0) * 4
             pieces = note_values(q)
             offset = F(0)
-            for k, (typ, dots, val, tuplet) in enumerate(pieces):
+            for typ, dots, val, tuplet in pieces:
                 p0 = s0 + offset / 4
                 p1 = p0 + val / 4
                 offset += val
-                if not sounding:
-                    xml.append(note_xml(None, val, typ, dots, tuplet, staff, False, False, None, False, dur_div))
-                    continue
-                for ci, n in enumerate(sounding):
-                    starts = n["t"] == p0
-                    tie_stop = n["t"] < p0
-                    tie_start = n["t"] + n["dur"] > p1
-                    xml.append(note_xml(
-                        n.get("spelled") or spell(n["pitch"], fifths), val, typ, dots, tuplet, staff,
-                        tie_start, tie_stop, n.get("fingering") if starts else None,
-                        n.get("staccato") and starts, dur_div, chord=ci > 0,
-                    ))
+                starting = [n for n in sounding if n["t"] == p0]
+                no_beam = bool(starting) and all(n.get("no_beam") for n in starting)
+                events.append(dict(
+                    p0=p0, p1=p1, pos=bar_off + (p0 - a), end=bar_off + (p1 - a),
+                    typ=typ, dots=dots, val=val, tuplet=tuplet, sounding=sounding,
+                    is_rest=not sounding,
+                    level=BEAM_LEVELS.get(typ, 0) if sounding else 0,
+                    no_beam=no_beam,
+                ))
+        beams = compute_beams(events, beats, beat_type, manual_beams)
+        xml = []
+        for idx, ev in enumerate(events):
+            p0, p1 = ev["p0"], ev["p1"]
+            typ, dots, val, tuplet = ev["typ"], ev["dots"], ev["val"], ev["tuplet"]
+            sounding = ev["sounding"]
+            if not sounding:
+                xml.append(note_xml(None, val, typ, dots, tuplet, staff, False, False, None, False, dur_div))
+                continue
+            ev_beams = beams.get(idx)
+            for ci, n in enumerate(sounding):
+                starts = n["t"] == p0
+                tie_stop = n["t"] < p0
+                tie_start = n["t"] + n["dur"] > p1
+                xml.append(note_xml(
+                    n.get("spelled") or spell(n["pitch"], fifths), val, typ, dots, tuplet, staff,
+                    tie_start, tie_stop, n.get("fingering") if starts else None,
+                    n.get("staccato") and starts, dur_div, chord=ci > 0,
+                    beams=ev_beams if ci == 0 else None,
+                ))
         return xml, dur_div((b - a) * 4)
 
     # Bar numbers. A pickup bar is 0. The part of a bar after a repeat sign
@@ -947,7 +1191,7 @@ def build_musicxml(piece, staves, repeats, length, meta):
         elif (beats, beat_type) != time_at(times, bounds[m - 1]):
             out.append(f"      <attributes><time><beats>{beats}</beats><beat-type>{beat_type}</beat-type></time></attributes>")
         for si, (_, notes, _) in enumerate(staves):
-            xml, mlen = staff_measure(notes, si + 1, m)
+            xml, mlen = staff_measure(notes, si + 1, m, beats, beat_type, staff_manual_beams[si])
             if si > 0:
                 out.append(f"      <backup><duration>{mlen}</duration></backup>")
             out.extend("      " + x for x in xml)
@@ -977,7 +1221,7 @@ def esc(s):
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def note_xml(sp, val, typ, dots, tuplet, staff, tie_start, tie_stop, fingering, staccato, dur_div, chord=False):
+def note_xml(sp, val, typ, dots, tuplet, staff, tie_start, tie_stop, fingering, staccato, dur_div, chord=False, beams=None):
     parts = ["<note>"]
     if chord:
         parts.append("<chord/>")
@@ -995,6 +1239,9 @@ def note_xml(sp, val, typ, dots, tuplet, staff, tie_start, tie_stop, fingering, 
     if tuplet != 1:
         parts.append("<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>")
     parts.append(f"<staff>{staff}</staff>")
+    if beams and not chord:
+        for num, kind in beams:
+            parts.append(f'<beam number="{num}">{kind}</beam>')
     nots = []
     if tie_stop:
         nots.append('<tied type="stop"/>')
@@ -1027,10 +1274,14 @@ def build(piece):
     # Notes written on the other staff with \change Staff go to that hand.
     names = piece["staves"]
     moved = [[], []]
-    for i, (_, notes, _) in enumerate(staves):
+    moved_beams = [[], []]
+    for i, ((_, notes, _), r) in enumerate(zip(staves, readers)):
         for n in notes:
             k = names.index(n["staff"]) if n.get("staff") is not None else i
             moved[k].append(n)
+        for start_t, end_t, staff_name in r.manual_beams:
+            k = names.index(staff_name) if staff_name is not None else i
+            moved_beams[k].append((start_t, end_t))
     # Both hands striking the same key at once is one key press: keep the
     # longer note, or the right hand's.
     unisons = []
@@ -1061,7 +1312,7 @@ def build(piece):
     if set(readers[1].times) - set(times):
         raise ValueError(f"{piece['id']}: the staves change time differently")
     partials = sorted(set(r0.partials) | set(readers[1].partials))
-    meta = dict(times=times, key=r0.key, partials=partials)
+    meta = dict(times=times, key=r0.key, partials=partials, manual_beams=moved_beams)
     xml = build_musicxml(piece, staves, reps, lengths[0], meta)
     info = dict(
         graces_dropped=sum(r.graces_dropped for r in readers),

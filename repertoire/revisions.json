@@ -1,35 +1,96 @@
 {
   "about": "Revisions (SHA-256 of the MusicXML text) of each piece's earlier scores, oldest first. Written by build.py when it rewrites a score.",
   "earlier": {
+    "bartok-for-children-1": [
+      "b695cd7448d3824ad7d32a50f6e1459e5fef9edaff25a8f676106d25e85b8df7"
+    ],
     "bartok-for-children-2": [
-      "580ac70056693ff977573e728daffc2c3c0fcbb62e9a0ab680c0452a8650556f"
+      "580ac70056693ff977573e728daffc2c3c0fcbb62e9a0ab680c0452a8650556f",
+      "489334eff6859906edb77e788149c23bfa782c57eebc131a272d70667b0b23b8"
+    ],
+    "bartok-for-children-3": [
+      "e9fc071f71cf1fa047cf9fdf39fd4834d053d7100b8c18728dfbcc1581d27558"
+    ],
+    "bartok-for-children-4": [
+      "a32769f9d992bb8becbbb66eb5fcfa1f4b9595e71f92841f459899ee3b940d3d"
     ],
     "bartok-for-children-5": [
-      "4a9cea626ad74726f8f4cfc8d78ff37fc16a234f8ba37c1a9be039f1ae2f571c"
+      "4a9cea626ad74726f8f4cfc8d78ff37fc16a234f8ba37c1a9be039f1ae2f571c",
+      "4e45ddae94c2f616c7577e342e87087556ce175a8e037bc76b95eccedb0b1c53"
     ],
     "bartok-for-children-6": [
-      "778adf2b1e5e4e5ab953243ed4a69805d343e6bc43e29c04b1800ad0e67a237f"
+      "778adf2b1e5e4e5ab953243ed4a69805d343e6bc43e29c04b1800ad0e67a237f",
+      "40b725c9583b3406ed8499cdc5b45dc6ab5a9024308055b1ff0c1bbb297ede51"
     ],
     "bartok-for-children-7": [
-      "5ce7c8e1985c61102cb68cbf95042b125c18f17e15d70ee07d131907832ac42a"
+      "5ce7c8e1985c61102cb68cbf95042b125c18f17e15d70ee07d131907832ac42a",
+      "ce04c25fba7ec274d4e394e675d94b2bb40145a1f62b5d108e3e1c56cdad4561"
+    ],
+    "frere-jacques": [
+      "2e7b89f45635525dddf20b8278044902f32919760eb6810e7a1ea650be6dcea9"
+    ],
+    "hot-cross-buns": [
+      "a289dbc33773ce21511212c3c24659af74f29b7b8e34e0ed5ccda87b7ec0572e"
+    ],
+    "jingle-bells": [
+      "c713d1b607ffbb299a43925fa85af065e800466ef9edc4c7c6a9f3ec11d7d7e1"
+    ],
+    "ode-to-joy": [
+      "4e60366b8a542da485cface61bea1c31c39bab57faabf4bce29ec381661506ee"
+    ],
+    "oh-susanna": [
+      "8502d13f25cf0b42863d462188551fb7646d5c2cccaad6679df1c7329778cedf"
+    ],
+    "schumann-op68-1": [
+      "e3268514cb5921fda031078d35b5922897066cedd0d672f6937e9a3c244d024d"
+    ],
+    "schumann-op68-10": [
+      "7559e99294142335908c7ce42c6c24d7a9ebec80baa4186ba5c2c6874d2d38d9"
+    ],
+    "schumann-op68-11": [
+      "3f011f39db69480703d4a5fa0a282bc51b4dac05fe876bc38d4533bcc25e4b83"
     ],
     "schumann-op68-12": [
-      "c2a6bc14bb65c3d6fbe156c99bf896c30b228007ecf792a16bfe73f06ea0e855"
+      "c2a6bc14bb65c3d6fbe156c99bf896c30b228007ecf792a16bfe73f06ea0e855",
+      "7df560d1280a611c7c896d9349c920a8a5c55a9973fd7cedb1748f48aba3d9ca"
     ],
     "schumann-op68-13": [
-      "1612423485376d578f55760ce26448c672416a73e43eac30b93b1dcd372aeab8"
+      "1612423485376d578f55760ce26448c672416a73e43eac30b93b1dcd372aeab8",
+      "3934ffd5ae6f8dd203b3e24cc62fd8c231df081fd6bfa22716b8ef2c1e8ff578"
     ],
     "schumann-op68-14": [
-      "968b1df03330bd680ed15e8508e8e0a1a693473856d7758faa315239f3bcb04e"
+      "968b1df03330bd680ed15e8508e8e0a1a693473856d7758faa315239f3bcb04e",
+      "74591bd2ad8d418bf9eb005da9cbd9d42cc33f1c9ab355274c1ede87023fd99a"
+    ],
+    "schumann-op68-16": [
+      "3ff2ae4744caa0666c6ac73f4e6ef58e3ee84667117e0fdf062326b0bd19c1bb"
     ],
     "schumann-op68-18": [
-      "30fee44eb785f574a7ae2818823abeba4cb4213b5f9a467b0c22a7b7587eeb38"
+      "30fee44eb785f574a7ae2818823abeba4cb4213b5f9a467b0c22a7b7587eeb38",
+      "266838a229e84a7a842be8371ad90c71db7c5236fda3cb7e4d0b68ada1650110"
+    ],
+    "schumann-op68-2": [
+      "1cc130ff97a37bd24b1d9a32ea36c320a43eee0a4f8861f02cf55810713d27a8"
+    ],
+    "schumann-op68-3": [
+      "176c136f2dcee63e6af209834c4dca87cc6cef2f1d56d1f2b83bc2ebf898c708"
+    ],
+    "schumann-op68-5": [
+      "8a8cea66d7e22055bb519761713a3dfa3108479f32765870298e81db02743614"
+    ],
+    "schumann-op68-6": [
+      "d5d23e42e82ac6c3c566d9dedd6dba56674426da437c36e40372c603b62efcb8"
     ],
     "schumann-op68-7": [
-      "39e79387f5982fd8c6766976ea8346e3b53395ab8217241f272d44b46e9e7f72"
+      "39e79387f5982fd8c6766976ea8346e3b53395ab8217241f272d44b46e9e7f72",
+      "ed5adfe027d343780a7abbccbfb58e1d773d1dfbe6a5aef7813838ae75c3a287"
+    ],
+    "schumann-op68-8": [
+      "0f99c9d2d96612c0c0763614d8e9dd381eb6d8f32689957e8e7de038feb253be"
     ],
     "schumann-op68-9": [
-      "a796e0af5b7edf6d8e464013e12c76fb5b01d998c53253e134a3f4dbcc715d26"
+      "a796e0af5b7edf6d8e464013e12c76fb5b01d998c53253e134a3f4dbcc715d26",
+      "9169243da1df8b590ece5c2f0aa300eef0b7bc6e4ab08e140394f5d420c68db5"
     ]
   }
 }

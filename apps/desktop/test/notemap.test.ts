@@ -34,12 +34,14 @@ describe("note map", () => {
         pageHeight: 60000,
         adjustPageHeight: true,
       });
-      expect(tk.loadData(withAccidentals(readFileSync(join(root, score), "utf8")))).toBeTruthy();
+      const xml = readFileSync(join(root, score), "utf8");
+      expect(tk.loadData(withAccidentals(xml))).toBeTruthy();
       let svg = "";
       for (let p = 1; p <= tk.getPageCount(); p++) svg += tk.renderToSVG(p);
       tk.renderToTimemap();
       const div = document.createElement("div");
       div.innerHTML = svg;
+      if (xml.includes("<beam ")) expect(div.querySelectorAll("g.beam").length).toBeGreaterThan(0);
       const engraved = engravedNotes(div, verovioQuery(tk));
       const map = mapNotes(notes, engraved);
       expect(map.unmatchedNotes).toEqual([]);
