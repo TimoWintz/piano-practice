@@ -54,10 +54,21 @@ Items form a hierarchy in the event log. A hand or tempo variant points at its s
 | Reading drill | A note, interval or chord shape shown; the learner plays it | Classic spaced repetition on correctness and response time |
 | Sight-reading | New material every time | Not spaced: adaptive level only |
 
+### Two modes
+
+The desktop app has two top-level modes backed by one shared event log:
+
+- **Auto schedule** (default landing screen). The learner picks a time budget and lets the planner choose what to practise next, with repertoire health and weekly minutes shown instead of streaks or overdue counts.
+- **Free play**. The pieces library and segment practice view, where any piece, segment, or hand/tempo variant can be opened and played freely.
+
+Takes recorded in Free play still feed the shared event log: they count as cold reviews when eligible, warm up bars for the day, advance or move the acquisition ladder, and record indirect credit.
+
+Each piece in the library has a practice status — **Active** (learning new segments and reviewing graduated ones), **Maintaining** (reviews only, no new segments), or **Paused** (free-play only). Newly added pieces (and pieces from pre-milestone-2 logs) default to **Paused**, so browsing or trying pieces in Free play never floods Auto schedule.
+
 ### Two regimes
 
-- **Acquisition.** The app sets the tempo to keep the success rate in a target band. Wait mode and full feedback are allowed. An item graduates after clean takes at target tempo on at least two different days.
-- **Retention.** The item has an FSRS memory state. A cold review is a direct, unguided attempt in keep-going mode, with feedback afterwards. The player must be playing that material for the first time that day. Material is a written bar in one hand: after the right hand alone, the left hand of the same bars is still cold. The passes of a repeat play the same written bars, so they count as the same material. For example, after playing bars 5–8 in a whole piece, an isolated take of bars 5–8 counts as practice. Schedule the cold review before any overlapping warm-up. If a segment and its chain are both due, choose one for the cold review. Later takes can still guide the acquisition loop.
+- **Acquisition.** The app sets the tempo and guidance to keep the success rate in a target band. Metronome guidance is on by default for slower and one-hand steps, and off for full-tempo both-hands attempts (always toggleable). Basic wait mode is available during acquisition. An item acquired via the ladder graduates after clean (`Good` or `Easy`), unguided takes at target tempo on at least two different days.
+- **Retention.** The item has an FSRS memory state, rebuilt deterministically from the event log. A cold review is a direct, unguided attempt in keep-going mode, with feedback afterwards. The player must be playing that material for the first time that day. Material is a written bar in one hand: after the right hand alone, the left hand of the same bars is still cold. The passes of a repeat play the same written bars, so they count as the same material. For example, after playing bars 5–8 in a whole piece, an isolated take of bars 5–8 counts as practice. Schedule the cold review before any overlapping warm-up. If a segment and its chain are both due, choose one for the cold review. Later takes can still guide the acquisition loop.
 
 ### Hand and tempo variants
 
@@ -71,12 +82,13 @@ The variants are steps of one ladder, worked through one at a time. The planner 
 
 Hands-separate at 100 % is optional. It is offered only to repair a hand that keeps failing.
 
-- **Moving up.** A take graded Good or Easy moves to the next step. A cold take on the segment itself that is already Good skips the rest of the ladder.
-- **Moving down.** A take graded Again drops back one step. When the findings sit in one hand, the ladder drops to that hand's step.
+- **Starting a new segment.** Auto schedule starts a brand-new segment with a cold probe at both hands 100 %, alongside a quick button to jump straight onto the ladder. If the cold probe is `Good` or `Easy`, the segment enters Retention immediately (initializing FSRS from that cold review). If it is `Hard` or `Again` (or the learner skips straight to the ladder), it enters Acquisition at the ladder step pointed to by the findings (or at the bottom when skipped).
+- **Moving up, staying, moving down.** A take graded `Good` or `Easy` moves up one step. `Hard` stays on the current step. `Again` drops back one step, or to the failing hand's step when findings sit in one hand.
+- **Basic wait mode.** Wait mode (`guidance = 'wait'`) highlights the next expected onset/chord on the score, flashes wrong pitches red without failing the take, advances once all pitches of the onset are played, and logs completion as an ungraded take. It is available as a toggle on any acquisition step and in Free play; Auto schedule suggests or enables it when a 60 % timed take gets `Again`, and completing it moves back to timed 60 %.
 - **Retention.** Only the segment itself, both hands at 100 %, graduates and gets an FSRS memory state. The other variants are acquisition aids, with a history of their own but no schedule.
-- **Lapses.** A lapse on the segment reopens the ladder at the step its findings point to, never at the bottom.
+- **Lapses.** An `Again` on a Retention cold review updates FSRS normally (recording the lapse and shortening the next interval) and immediately offers an in-session repair mini-block starting at the ladder step its findings point to, never at the bottom unless needed. Tomorrow's cold review tests whether the repair stuck.
 
-Milestone 1 has no planner, so every variant can be picked by hand in the library.
+In Free play, every variant can still be picked by hand. Predefined repertoire segment splits stay as-is for Milestone 2, with archiving a segment and adjusting its target tempo as stopgaps; the `all` ("whole piece") item is treated as a `Chain` whose prerequisites are the piece's non-archived phrase segments, unlocked for Auto schedule once all of them graduate (always playable in Free play). Seams and visual custom segment editing wait for Milestone 3.
 
 ### Grading from MIDI
 
@@ -109,20 +121,19 @@ Store the raw metrics alongside each rating so the thresholds can be recalibrate
 
 The planner fills the time the learner has today, and nothing is ever shown as overdue. Retrievability is a continuous function of elapsed time, so a gap of any length is handled the same way.
 
-- **Time budget, not a due list.** The learner says "15 minutes". The planner picks the items with the highest expected benefit per minute, under interleaving constraints and a cap on new material.
+- **Time budget, not a due list.** The learner picks a budget (for example 10, 15, 20 or 30 minutes). Rather than locking a fixed queue up front, the planner picks the next item dynamically from the remaining time by expected benefit per minute, under interleaving constraints and a cap on new material (e.g. 1–2 brand-new segments per day, introduced in score order per Active piece).
 - **Priority from model state, not due date.** Priority combines retrievability, the expected stability gain and the learner's goals, such as a recital date. In Anki's backlog simulations, sorting by due date was one of the worst orders.
-- **Implicit credit.** Log which passages the player actually reached in a seam, chain or tune, including an unscored play-through. Those exposures determine which later attempts can count as cold. The planner can give fractional credit to practised parts and prerequisite skills, as in Math Academy's FIRe model. Store this credit separately from the direct reviews used to update and fit FSRS.
-- **Re-entry after a break.** A 3 to 5 minute diagnostic of cold plays near the edge of competence updates the model. A short consolidation phase follows, then new material. Beginners step back down the skill graph rather than resume where they stopped.
+- **Implicit credit.** Log which passages the player actually reached in a seam, chain or tune, including an end-of-session play-through. Those exposures determine which later attempts can count as cold. In the planner, recent indirect credit (for example, a clean whole-piece `all` chain review) discounts priority for covered component segments without mutating their direct FSRS review history.
+- **Re-entry after a break.** Continuous FSRS retrievability handles gaps naturally in Milestone 2. Later, a 3 to 5 minute diagnostic of cold plays near the edge of competence can update the model after long breaks, followed by a short consolidation phase before new material; beginners step back down the skill graph rather than resume where they stopped.
 - **No streaks.** Progress shows as repertoire health and weekly minutes, so a missed week does not read as failure.
-- **Transparent choices.** Each item shows why it was chosen now. The learner also sees their own retention for interleaved versus blocked passages.
+- **Transparent choices and escape hatches.** Each item shows why it was chosen now. Inside a session, the learner can skip an item for today (`Next item`), step up/down or pick a variant manually during an acquisition block, adjust the segment's target tempo inline, or archive an awkward segment. Later, the learner also sees their own retention for interleaved versus blocked passages.
 - **N-of-1 experiments.** Some schedule choices are randomised within the user: interleaved versus blocked, short versus long spacing. A hierarchical model pools information across items and pieces.
 
 ### Session shape
 
-1. Start with something already stable.
-2. Work on new material at the right difficulty.
-3. Mix in interleaved reviews.
-4. End with an unscored play-through of a piece the learner likes.
+1. **Stable opener.** Start with one high-retrievability Retention item (a valid cold review, scheduled before any overlapping warm-up).
+2. **Dynamic interleaved core.** Mix due Retention reviews and Acquisition / repair mini-blocks until the last few minutes of the budget. Cold reviews take a single pass (plus an in-session repair mini-block if lapsed). Acquisition items run short adaptive mini-blocks (for example up to 3–4 takes, one ladder step advance, or two consecutive `Again`s) before rotating to another segment or piece.
+3. **Optional play-through closer.** End with a play-through of a graduated or favourite piece. It shows the normal report and is saved as a `practice` take (not cold), so its bars are logged as exposed and cannot be re-graded as cold later that day.
 
 ## Content
 
@@ -213,9 +224,9 @@ piano/
 
 ### Event log
 
-Keep the original score revision and the versioned item definition, including its boundaries in the unfolded score. Keep the item's mutable settings (name, target tempo, archived) as their own append-only events, apart from the definition. The latest event for each field wins, and a variant takes its name and tempo from its segment. A piece in the player's library is a record of its own, separate from the stored score. The score is re-read on every load, so how the reader numbers notes and unfolded bars is part of the stored format. Each segment records the score reader version it was defined under and is always read with it. It also records the bars it covers, so a change to how repeats unfold stops with an error on load and never moves a segment silently. Each attempt has an entry in the append-only SQLite log with the following fields.
+Keep the original score revision and the versioned item definition, including its boundaries in the unfolded score. Keep the item's mutable settings (name, target tempo, archived) and each piece's practice status (`active`, `maintaining`, `paused`) as their own append-only events, apart from the definitions. The latest event for each field wins, and a variant takes its name and tempo from its segment. A piece in the player's library is a record of its own, separate from the stored score. The score is re-read on every load, so how the reader numbers notes and unfolded bars is part of the stored format. Each segment records the score reader version it was defined under and is always read with it. It also records the bars it covers, so a change to how repeats unfold stops with an error on load and never moves a segment silently. Each attempt has an entry in the append-only SQLite log with the following fields.
 
-- The score and segment revisions, practice day, mode, guidance and target tempo.
+- The score and segment revisions, practice day, mode (`cold` or `practice`), guidance (`none`, `metronome` or `wait`) and target tempo.
 - Raw MIDI messages in capture order, with timestamps relative to the start of the take, the end time and any reported capture failure.
 - The passages played, whether the attempt qualified as a cold review, and any indirect credit: the share of each other item's material the take played, such as a variant's segment or a chain holding its bars. The cold-review flag and credit stored with an evaluation are the decisions made when it was saved.
 - The evaluator version, grading thresholds, alignment by occurrence, raw metrics and resulting grade or reason the take was ungraded.
@@ -227,10 +238,10 @@ Live capture and CLI replay feed the same evaluator. Replaying a take with its o
 Milestone 1 tests the riskiest assumption first: that grading from MIDI is reliable. Each later milestone builds on daily use by the first user.
 
 1. **Command-line loop.** ✅ Done, validation complete. Load a MusicXML piece, pick a segment, capture or replay a take, and print a report identifying errors by score position. Save the take and its evaluation in SQLite. The replay checks below determined when the evaluator was ready for scheduling.
-2. **Scheduling.** Daily cold attempt, rating, FSRS update; a session planned for a time budget; the tempo ladder with a click sent over MIDI out. Gate: a week of daily practice without fighting the schedule.
-3. **Desktop interface.** Tauri with Verovio, wrong notes coloured on the score, a segment editor where bars are clicked to define segments. The first part, a window for recording and labelling milestone 1 takes with results on the score, came early, since the CLI and a separate score page made validation clumsy.
+2. **Scheduling.** Two top-level modes (**Auto schedule** and **Free play**) over one shared event log; per-piece status (`Active` / `Maintaining` / `Paused`, defaulting to `Paused`); `learner` crate with deterministic FSRS rebuild, probe-first acquisition ladder, basic wait mode, in-session lapse repair, and `all` treated as a `Chain` unlocked by its phrase segments; dynamic time-budgeted `planner` crate with 4-part session arc, adaptive mini-blocks, indirect-credit priority discounting, daily new-material cap, and in-session escape hatches; Desktop Auto-schedule UI (repertoire health, weekly minutes, session flow) plus CLI inspection/status commands (`piano status`, `piano plan`, `piano piece status`). Gate: a week of daily practice without fighting the schedule.
+3. **Desktop interface & segment editing.** Tauri with Verovio, wrong notes coloured on the score (came early in milestone 1), plus a visual segment editor where bars are clicked to define custom segment splits, and seams between segments.
 4. **Learning from the data.** Refit the FSRS parameters on the first user's attempts, start within-user randomisation, analyse in R.
-5. **Later.** Android; the beginner skill graph with generators; reading drills; sight-reading; the polyphonic evaluator for levels 4 and 5.
+5. **Later.** Android; formal re-entry diagnostics; the beginner skill graph with generators; reading drills; sight-reading; the polyphonic evaluator for levels 4 and 5.
 
 ### Milestone 1 acceptance checks
 
