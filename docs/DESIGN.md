@@ -40,6 +40,8 @@ The evidence for interleaving and for keeping success rates high is firmer than 
 
 Every unit of practice is an item with its own memory state. An item stays in acquisition until it is stable, then moves to retention, where the first cold attempt of the day counts as the review.
 
+Items form a hierarchy in the event log. A hand or tempo variant points at its segment, and a seam or chain lists the items it builds on as prerequisites. What defines an item is fixed: its type, its score revision and bars, its hands and tempo share. Its name, target tempo and whether it is archived are settings that the player, or a repertoire update, can change later without touching its takes.
+
 ### Item types
 
 | Item | What it is | Scheduling |
@@ -55,7 +57,7 @@ Every unit of practice is an item with its own memory state. An item stays in ac
 ### Two regimes
 
 - **Acquisition.** The app sets the tempo to keep the success rate in a target band. Wait mode and full feedback are allowed. An item graduates after clean takes at target tempo on at least two different days.
-- **Retention.** The item has an FSRS memory state. A cold review is a direct, unguided attempt in keep-going mode, with feedback afterwards. The player must be playing that material for the first time that day. For example, after playing bars 5–8 in a whole piece, an isolated take of bars 5–8 counts as practice. Schedule the cold review before any overlapping warm-up. If a segment and its chain are both due, choose one for the cold review. Later takes can still guide the acquisition loop.
+- **Retention.** The item has an FSRS memory state. A cold review is a direct, unguided attempt in keep-going mode, with feedback afterwards. The player must be playing that material for the first time that day. Material is a written bar in one hand: after the right hand alone, the left hand of the same bars is still cold. The passes of a repeat play the same written bars, so they count as the same material. For example, after playing bars 5–8 in a whole piece, an isolated take of bars 5–8 counts as practice. Schedule the cold review before any overlapping warm-up. If a segment and its chain are both due, choose one for the cold review. Later takes can still guide the acquisition loop.
 
 ### Hand and tempo variants
 
@@ -211,26 +213,28 @@ piano/
 
 ### Event log
 
-Keep the original score revision and the versioned segment definition, including its boundaries in the unfolded score. The score is re-read on every load, so how the reader numbers notes and unfolded bars is part of the stored format. Each segment records the score reader version it was defined under and is always read with it. It also records the bars it covers, so a change to how repeats unfold stops with an error on load and never moves a segment silently. Each attempt has an entry in the append-only SQLite log with the following fields.
+Keep the original score revision and the versioned item definition, including its boundaries in the unfolded score. Keep the item's mutable settings (name, target tempo, archived) as their own append-only events, apart from the definition. The latest event for each field wins, and a variant takes its name and tempo from its segment. A piece in the player's library is a record of its own, separate from the stored score. The score is re-read on every load, so how the reader numbers notes and unfolded bars is part of the stored format. Each segment records the score reader version it was defined under and is always read with it. It also records the bars it covers, so a change to how repeats unfold stops with an error on load and never moves a segment silently. Each attempt has an entry in the append-only SQLite log with the following fields.
 
 - The score and segment revisions, practice day, mode, guidance and target tempo.
 - Raw MIDI messages in capture order, with timestamps relative to the start of the take, the end time and any reported capture failure.
-- The passages played, whether the attempt qualified as a cold review, and any indirect credit.
+- The passages played, whether the attempt qualified as a cold review, and any indirect credit: the share of each other item's material the take played, such as a variant's segment or a chain holding its bars. The cold-review flag and credit stored with an evaluation are the decisions made when it was saved.
 - The evaluator version, grading thresholds, alignment by occurrence, raw metrics and resulting grade or reason the take was ungraded.
 
-Live capture and CLI replay feed the same evaluator. Replaying a take with its original inputs and evaluator must reproduce the same alignment, metrics and grade. After a scoring change, append a new evaluation linked to the original take. Rebuild FSRS history in practice order, selecting one evaluation for each eligible review.
+Live capture and CLI replay feed the same evaluator. Replaying a take with its original inputs and evaluator must reproduce the same alignment, metrics and grade. After a scoring change, append a new evaluation linked to the original take. Rebuild FSRS history in practice order, by recording time rather than log order, selecting one evaluation for each eligible review. Work out cold reviews and indirect credit again during the rebuild, so that a take imported late from another device counts where it was played.
 
 ## Milestones
 
 Milestone 1 tests the riskiest assumption first: that grading from MIDI is reliable. Each later milestone builds on daily use by the first user.
 
-1. **Command-line loop.** Load a MusicXML piece, pick a segment, capture or replay a take, and print a report identifying errors by score position. Save the take and its evaluation in SQLite. The replay checks below determine when the evaluator is ready for scheduling.
+1. **Command-line loop.** ✅ Done, validation complete. Load a MusicXML piece, pick a segment, capture or replay a take, and print a report identifying errors by score position. Save the take and its evaluation in SQLite. The replay checks below determined when the evaluator was ready for scheduling.
 2. **Scheduling.** Daily cold attempt, rating, FSRS update; a session planned for a time budget; the tempo ladder with a click sent over MIDI out. Gate: a week of daily practice without fighting the schedule.
 3. **Desktop interface.** Tauri with Verovio, wrong notes coloured on the score, a segment editor where bars are clicked to define segments. The first part, a window for recording and labelling milestone 1 takes with results on the score, came early, since the CLI and a separate score page made validation clumsy.
 4. **Learning from the data.** Refit the FSRS parameters on the first user's attempts, start within-user randomisation, analyse in R.
 5. **Later.** Android; the beginner skill graph with generators; reading drills; sight-reading; the polyphonic evaluator for levels 4 and 5.
 
 ### Milestone 1 acceptance checks
+
+Status: met. The desktop app no longer saves a report left alone as agreement; corrections made in a report are still saved.
 
 Replay a small corpus of scores and timestamped takes automatically through the CLI. Include a clean reference and examples of a substituted, missed or extra note, a hesitation and a stop. Annotate the expected events by bar, beat and repeat occurrence. For real takes, the report shows straight after the take. The player corrects only what is wrong: the grade, a finding that was not a mistake, or a slip the evaluator missed. A report left alone counts as agreement. Recalling and placing every slip before the report was too much work, and slips that were forgotten counted against the evaluator. The cost is that judgements are no longer blind: a player who has seen the report may accept it too readily. Labels given blind with the CLI's `--label` still count. Reserve several real takes for a final check and tune on the remaining examples.
 

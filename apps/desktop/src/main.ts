@@ -2,7 +2,7 @@
 // one not added yet). One piece's practice: its segments as tabs above the
 // score, and a panel beside it that walks through one take:
 // ready → count-in → recording → the report, where the player can correct
-// the grade or the findings (and otherwise agrees with them).
+// the grade or the findings.
 // During a take the score fills the window, engraved large, under a strip
 // with the count and Stop. The piano and its sounds are set in a sheet of
 // their own (Settings), out of the way.
@@ -138,8 +138,6 @@ interface ReviewState {
   rating: Rating | null;
   disputed: number[];
   missed: Slip[];
-  /** Null until the take has a review. */
-  heldOut: boolean | null;
   gradeOpen: boolean;
   /** Whether taps on the score add missed slips. */
   picking: boolean;
@@ -1540,9 +1538,6 @@ async function openTake(id: number) {
 async function showReport(takeId: number, saved: Saved | null) {
   let gen = ++navGen;
   try {
-    // A report shown straight after the take counts as agreeing with the
-    // evaluator until the player says otherwise.
-    if (saved?.graded) await state.api.reviewTake(takeId, null, [], []);
     const result = await state.api.takeResult(takeId);
     if (gen !== navGen) return;
     if (state.view && result.take.segment_id !== state.view.segment_id) {
@@ -1586,7 +1581,6 @@ function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
         "p",
         { class: "small" },
         `You said ${GRADE_LABEL[r.label.rating]}${agree ? ", and so does the evaluator." : "."}`,
-        r.label.held_out ? " This take is held out for the final check." : "",
       ),
     );
   }
@@ -1699,7 +1693,6 @@ function reviewState(r: TakeResult): ReviewState | null {
     rating: v && v.rating !== o.rating ? v.rating : null,
     disputed: v?.disputed ?? [],
     missed: v?.missed ?? [],
-    heldOut: v?.held_out ?? null,
     gradeOpen: false,
     picking: false,
     slipKind: "pitch",
@@ -1736,11 +1729,10 @@ async function saveReview(p: Extract<Phase, { kind: "report" }>) {
         rv.again = false;
         const saved: Review = await state.api.reviewTake(p.result.take.id, rv.rating, [...rv.disputed], [...rv.missed]);
         p.result.review = saved;
-        rv.heldOut = saved.held_out;
       } while (rv.again);
     } catch (e) {
       const last = reviewState(p.result);
-      if (last) Object.assign(rv, { rating: last.rating, disputed: last.disputed, missed: last.missed, heldOut: last.heldOut });
+      if (last) Object.assign(rv, { rating: last.rating, disputed: last.disputed, missed: last.missed });
       rv.again = false;
       fail(e);
     } finally {
@@ -1759,11 +1751,9 @@ function gradeReview(p: Extract<Phase, { kind: "report" }>, rv: ReviewState, gra
   const status = rv.saving
     ? "Saving your corrections…"
     : corrected
-    ? `Your corrections are saved${rv.rating ? `: you would give it ${GRADE_LABEL[rv.rating]}` : ""}.`
-    : rv.heldOut === null
-      ? "Anything wrong? Correct the grade or a finding below."
-      : "Counted as agreeing with the evaluator; correct anything that is wrong.";
-  const out: Node[] = [h("p", { class: "muted small review-status" }, status, rv.heldOut ? " This take is held out for the final check." : "")];
+      ? `Your corrections are saved${rv.rating ? `: you would give it ${GRADE_LABEL[rv.rating]}` : ""}.`
+      : "Anything wrong? Correct the grade or a finding below.";
+  const out: Node[] = [h("p", { class: "muted small review-status" }, status)];
   if (!rv.gradeOpen && rv.rating === null) {
     out.push(h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => ((rv.gradeOpen = true), renderPanel()) }, "Not the right grade?")));
     return out;

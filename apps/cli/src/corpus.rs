@@ -113,6 +113,8 @@ fn round_trip(l: &Loaded, c: &Case, e: &Evaluation) -> Result<Vec<&'static str>>
         st.put_score(&l.score.revision, &l.score.title, None, &l.xml, "corpus")?;
         let (seg, _) = st.put_segment(
             &NewSegment {
+                item_type: store::ItemType::Segment,
+                parent_id: None,
                 score_revision: &l.score.revision,
                 name: &c.segment,
                 spec: &c.segment,
@@ -137,7 +139,7 @@ fn round_trip(l: &Loaded, c: &Case, e: &Evaluation) -> Result<Vec<&'static str>>
                 source: "corpus",
             },
             &l.raw,
-            &to_record(e, false, None)?,
+            &to_record(e, false, &[], None)?,
         )?;
         id
     };
@@ -150,7 +152,7 @@ fn round_trip(l: &Loaded, c: &Case, e: &Evaluation) -> Result<Vec<&'static str>>
     let seg = pipeline::load_segment(&st, row.segment_id)?;
     let th: Thresholds = serde_json::from_str(&stored.record.thresholds)?;
     let again = pipeline::evaluate_take(&seg, &raw, row.target_bpm, &th);
-    let diff = differences(&stored.record, &to_record(&again, false, None)?);
+    let diff = differences(&stored.record, &to_record(&again, false, &[], None)?);
     drop(st);
     let _ = std::fs::remove_dir_all(&dir);
     Ok(diff)

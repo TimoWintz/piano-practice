@@ -18,7 +18,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use store::{NewSegment, SegmentRow, Store};
+use store::{ItemType, NewSegment, SegmentRow, Setting, SettingSource, Store};
 
 const LIBRARY: &str = include_str!("../../../repertoire/library.json");
 const REVISIONS: &str = include_str!("../../../repertoire/revisions.json");
@@ -307,14 +307,15 @@ pub fn segment_name(piece: &Piece, def: &SegmentDef) -> String {
 /// current one, or else the latest earlier one there.
 pub fn added_revision(st: &Store, piece: &Piece) -> Result<Option<String>> {
     for rev in revisions_of(piece)? {
-        if st.find_scores(&rev)?.iter().any(|(r, _)| *r == rev) {
+        if st.piece(&rev)?.is_some() {
             return Ok(Some(rev));
         }
     }
     Ok(None)
 }
 
-/// Whether a piece's score, current or earlier, is already in the log.
+/// Whether a piece, under its current score or an earlier one, is in the
+/// player's library.
 pub fn is_added(st: &Store, piece: &Piece) -> Result<bool> {
     Ok(added_revision(st, piece)?.is_some())
 }
@@ -362,6 +363,7 @@ pub fn add_pieces(st: &Store, pieces: &[Piece]) -> Result<Vec<Vec<AddedSegment>>
         let (score, bases, added) = add_segments(st, p)?;
         out.push(added);
         made.push((score, bases));
+        update_settings(st, p)?;
     }
     for (added, (score, bases)) in out.iter_mut().zip(&made) {
         for (a, base) in added.iter_mut().zip(bases) {
@@ -392,6 +394,7 @@ fn add_segments(st: &Store, p: &Piece) -> Result<(Score, Vec<SegmentRow>, Vec<Ad
             current
         }
     };
+    st.put_piece(&score.revision, &now())?;
     let mut out = Vec::new();
     let mut bases = Vec::new();
     for def in &p.segments {
@@ -406,6 +409,8 @@ fn add_segments(st: &Store, p: &Piece) -> Result<(Score, Vec<SegmentRow>, Vec<Ad
         let name = segment_name(p, def);
         let (row, _) = st.put_segment(
             &NewSegment {
+                item_type: ItemType::Segment,
+                parent_id: None,
                 score_revision: &score.revision,
                 name: &name,
                 spec: &def.bars,
@@ -428,6 +433,75 @@ fn add_segments(st: &Store, p: &Piece) -> Result<(Score, Vec<SegmentRow>, Vec<Ad
         bases.push(row);
     }
     Ok((score, bases, out))
+}
+
+/// Bring the segments of an added piece up to date with the library: a
+/// later build may give a segment another name or the piece another tempo.
+/// What the player set themselves is kept. Returns how many settings
+/// changed.
+pub fn update_settings(st: &Store, p: &Piece) -> Result<usize> {
+    let Some(rev) = added_revision(st, p)? else {
+        return Ok(0);
+    };
+    update_settings_on(st, p, &rev, &st.segments()?)
+}
+
+/// [`update_settings`] for a piece added under `rev`, with every segment in
+/// the log already read.
+fn update_settings_on(st: &Store, p: &Piece, rev: &str, all: &[SegmentRow]) -> Result<usize> {
+    let rows: Vec<&SegmentRow> = all
+        .iter()
+        .filter(|r| r.score_revision == rev && r.is_base() && r.item_type == ItemType::Segment)
+        .collect();
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let score = parse_musicxml(&st.score_xml(rev)?)?;
+    let mut changed = 0;
+    for def in &p.segments {
+        let Ok(seg) = Segment::resolve(&score, &def.bars) else {
+            continue;
+        };
+        let Some(row) = rows
+            .iter()
+            .find(|r| (r.unfolded_start, r.unfolded_end) == (seg.start, seg.end))
+        else {
+            continue;
+        };
+        let wanted = [
+            Setting::Name(segment_name(p, def)),
+            Setting::TargetBpm(p.tempo),
+        ];
+        for setting in wanted {
+            let same = match &setting {
+                Setting::Name(n) => *n == row.name,
+                Setting::TargetBpm(t) => *t == row.target_bpm,
+                Setting::Archived(_) => true,
+            };
+            let by_player = st.setting_source(row.id, setting.field())?.as_deref()
+                == Some(SettingSource::Player.as_str());
+            if !same && !by_player {
+                st.set_item(row.id, &setting, SettingSource::Repertoire, &now())?;
+                changed += 1;
+            }
+        }
+    }
+    Ok(changed)
+}
+
+/// [`update_settings`] for every repertoire piece in the library. The
+/// desktop app runs it on every start, so the log is read once.
+pub fn update_all_settings(st: &Store) -> Result<usize> {
+    let added: std::collections::HashSet<String> =
+        st.pieces()?.into_iter().map(|p| p.score_revision).collect();
+    let all = st.segments()?;
+    let mut changed = 0;
+    for p in library()? {
+        if let Some(rev) = revisions_of(&p)?.into_iter().find(|r| added.contains(r)) {
+            changed += update_settings_on(st, &p, &rev, &all)?;
+        }
+    }
+    Ok(changed)
 }
 
 #[cfg(test)]
@@ -525,6 +599,8 @@ mod add_tests {
                 .collect();
             assert_eq!(rh, [100, 80, 60]);
         }
+        assert!(rows.iter().all(|r| !r.archived));
+        assert!(is_added(&st, p).unwrap());
         // Adding it again makes nothing new.
         let again = add_piece(&st, p).unwrap();
         assert_eq!(st.segments().unwrap().len(), rows.len());
@@ -532,6 +608,65 @@ mod add_tests {
             again.iter().map(|a| &a.variants).collect::<Vec<_>>(),
             added.iter().map(|a| &a.variants).collect::<Vec<_>>()
         );
+    }
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+
+    #[test]
+    fn library_updates_reach_segments_the_player_did_not_change() {
+        let st = Store::open_in_memory().unwrap();
+        let p = &pick(&["schumann-op68-18".into()], false).unwrap()[0];
+        let added = add_piece(&st, p).unwrap();
+        let (a, b) = (added[0].id, added[1].id);
+        assert_eq!(update_settings(&st, p).unwrap(), 0, "already up to date");
+        // As if an earlier build had other tempos and names; the player
+        // then renamed segment b and chose its tempo.
+        for id in [a, b] {
+            st.set_item(
+                id,
+                &Setting::TargetBpm(60.0),
+                SettingSource::Repertoire,
+                "then",
+            )
+            .unwrap();
+            st.set_item(
+                id,
+                &Setting::Name("Old".into()),
+                SettingSource::Repertoire,
+                "then",
+            )
+            .unwrap();
+        }
+        st.set_item(
+            b,
+            &Setting::Name("Mine".into()),
+            SettingSource::Player,
+            "then",
+        )
+        .unwrap();
+        st.set_item(b, &Setting::TargetBpm(70.0), SettingSource::Player, "then")
+            .unwrap();
+
+        assert_eq!(update_all_settings(&st).unwrap(), 2);
+        let a = st.segment(a).unwrap();
+        assert_eq!(
+            (a.name, a.target_bpm),
+            (segment_name(p, &p.segments[0]), p.tempo)
+        );
+        let b = st.segment(b).unwrap();
+        assert_eq!((b.name.as_str(), b.target_bpm), ("Mine", 70.0));
+        // Its variants follow.
+        let v = st
+            .segments()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.parent_id == Some(b.id) && r.tempo_percent == 60)
+            .unwrap();
+        assert_eq!(v.target_bpm, 42.0);
+        assert_eq!(update_all_settings(&st).unwrap(), 0);
     }
 }
 
@@ -586,6 +721,7 @@ mod revision_tests {
         let st = Store::open_in_memory().unwrap();
         st.put_score(&old.revision, &old.title, None, &old_xml, &now())
             .unwrap();
+        st.put_piece(&old.revision, &now()).unwrap();
         assert!(is_added(&st, &p).unwrap());
         assert_eq!(added_revision(&st, &p).unwrap(), Some(old.revision.clone()));
         assert_eq!(

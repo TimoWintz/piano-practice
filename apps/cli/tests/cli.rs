@@ -122,7 +122,7 @@ fn unsupported_notation_blocks_a_segment() {
 }
 
 #[test]
-fn segment_add_rejects_conflicts_empty_bars_and_bad_tempos() {
+fn segment_add_updates_settings_and_rejects_empty_bars_and_bad_tempos() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("log.sqlite3");
     let score = "corpus/scores/five_finger_c.musicxml";
@@ -131,11 +131,11 @@ fn segment_add_rejects_conflicts_empty_bars_and_bad_tempos() {
     // Same bars, same settings: fine.
     let (ok, out) = piano(&db, &["segment", "add", score, "1-2"]);
     assert!(ok, "{out}");
-    // Same bars, another tempo: refused rather than silently ignored.
+    // Same bars, another tempo: the same segment, at the new tempo.
     let (ok, out) = piano(&db, &["segment", "add", score, "1-2", "--tempo", "92"]);
-    assert!(!ok);
+    assert!(ok, "{out}");
     assert!(
-        out.contains("already covers these bars, with target 80 bpm"),
+        out.contains("Already defined: segment 1") && out.contains("target 92 bpm"),
         "{out}"
     );
 
@@ -149,6 +149,69 @@ fn segment_add_rejects_conflicts_empty_bars_and_bad_tempos() {
     assert!(!ok, "{out}");
     let (ok, out) = piano(&db, &["takes"]);
     assert!(ok && out.contains("No takes yet"), "{out}");
+}
+
+#[test]
+fn segments_can_be_renamed_retimed_and_archived() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let score = "corpus/scores/five_finger_c.musicxml";
+    let (ok, out) = piano(&db, &["segment", "add", score, "1-2", "--tempo", "80"]);
+    assert!(ok, "{out}");
+    let (ok, out) = piano(&db, &["grade", "1", "corpus/takes/clean.json"]);
+    assert!(ok, "{out}");
+
+    let (ok, out) = piano(&db, &["segment", "rename", "1", "Opening"]);
+    assert!(ok && out.contains("is now \"Opening\""), "{out}");
+    let (ok, out) = piano(&db, &["segment", "tempo", "1", "100"]);
+    assert!(ok && out.contains("target of 100 bpm (was 80)"), "{out}");
+    let (ok, list) = piano(&db, &["segment", "list"]);
+    assert!(ok, "{list}");
+    // The variants follow: `Opening, right hand at 60%` at 60 bpm.
+    assert!(
+        list.lines()
+            .any(|l| l.contains("Opening, right hand at 60%") && l.contains(" 60 bpm")),
+        "{list}"
+    );
+    // A variant's name is its segment's.
+    let variant = list
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let (ok, out) = piano(&db, &["segment", "rename", variant, "Mine"]);
+    assert!(!ok && out.contains("follow that segment's"), "{out}");
+
+    let (ok, out) = piano(&db, &["segment", "archive", "1"]);
+    assert!(ok && out.contains("archived, with its 8 variants"), "{out}");
+    let (ok, list) = piano(&db, &["segment", "list"]);
+    assert!(
+        ok && list.contains("No segments yet") && list.contains("9 archived"),
+        "{list}"
+    );
+    let (ok, list) = piano(&db, &["segment", "list", "--all"]);
+    assert!(
+        ok && list.contains("Opening")
+            && list.contains("(archived)")
+            && !list.contains("No segments yet"),
+        "{list}"
+    );
+    // A variant cannot come back on its own.
+    let (ok, out) = piano(&db, &["segment", "restore", variant]);
+    assert!(!ok && out.contains("restore that segment first"), "{out}");
+    // The take is still there, and replays as it was.
+    let (ok, out) = piano(&db, &["replay", "1"]);
+    assert!(ok && out.contains("identical"), "{out}");
+    // Defining the bars again brings the segment back.
+    let (ok, out) = piano(&db, &["segment", "add", score, "1-2"]);
+    assert!(
+        ok && out.contains("Already defined: segment 1: \"Opening\""),
+        "{out}"
+    );
+    let (ok, list) = piano(&db, &["segment", "list"]);
+    assert!(ok && !list.contains("archived"), "{list}");
 }
 
 #[test]

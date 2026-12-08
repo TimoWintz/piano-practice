@@ -1,7 +1,7 @@
 // Hand and tempo variants: each segment comes as both hands, right hand and
-// left hand, at 60, 80 and 100 % of its target tempo. Each variant is a
-// segment of its own (practice::variants); the practice panel shows them
-// as two rows of buttons, hands and speed.
+// left hand, at 60, 80 and 100 % of its target tempo. Each variant is an
+// item of its own that points at its segment (practice::variants); the
+// practice panel shows them as two rows of buttons, hands and speed.
 
 import type { Hands, SegmentSummary } from "./types";
 
@@ -38,7 +38,10 @@ export interface SegmentGroup {
   variants: SegmentSummary[];
 }
 
+/** The segment a variant was made from; summaries without the link (the
+ * browser preview's) fall back on the bars they share. */
 function groupKey(s: SegmentSummary): string {
+  if (s.parent_id !== undefined) return `i${s.parent_id ?? s.id}`;
   return s.unfolded_start !== undefined && s.unfolded_end !== undefined ? `u${s.unfolded_start}-${s.unfolded_end}` : `s${s.spec}`;
 }
 

@@ -4,9 +4,10 @@ A piano practice app that grades MIDI performances against a score and, in
 later milestones, schedules practice with a spaced-repetition memory model.
 See [docs/DESIGN.md](docs/DESIGN.md) for the design.
 
-This is **milestone 1**: load a MusicXML piece, pick a segment, capture or
-replay a take, and get a report that locates errors by bar, beat and repeat
-pass. Each take and its evaluation are saved in an append-only SQLite log.
+This is **milestone 1**, now done and validated: load a MusicXML piece,
+pick a segment, capture or replay a take, and get a report that locates
+errors by bar, beat and repeat pass. Each take and its evaluation are saved
+in an append-only SQLite log.
 There are two ways in, sharing that log:
 
 - the **desktop app** (`apps/desktop`): the segment on its score, Record
@@ -85,16 +86,16 @@ its first notes, then:
    held to step on), the count-in, *Cold attempt* and a metronome are
    under **Take options** in the panel, folded under a line that says what
    they are set to.
-2. **How did that go?** Before seeing anything, choose your grade; then,
-   if you like, add the slips you noticed: pick what happened and tap the note (or the bar)
-   on the score. In repeated bars, choose the pass first. This is the
-   `--label` step of the command line, and `piano validate` uses it.
-3. **The report** gives the grade and **Record again** first. It colours
-   wrong notes red and missed ones orange, marks extra notes, pauses, stops
-   and restarts above the bar, and lists every finding; tap one to find it
-   on the score, or tap a coloured note or marker to find its finding.
-   Timing and the full report are folded below. Earlier takes reopen from
-   the panel.
+2. **The report** comes straight after, with the grade and **Record
+   again** first. It colours wrong notes red and missed ones orange, marks
+   extra notes, pauses, stops and restarts above the bar, and lists every
+   finding; tap one to find it on the score, or tap a coloured note or
+   marker to find its finding. Timing and the full report are folded below.
+   Earlier takes reopen from the panel.
+3. **Anything wrong?** If the evaluator got something wrong, correct it in
+   the report: *Not the right grade?*, **✗** beside a finding that was not
+   a mistake, or *Missed a slip?* and a tap on the note (or the bar). Each
+   correction is saved at once; a report left alone saves nothing.
 
 **Profiles** let several people practise on one computer. The button with
 the open profile's name, beside the gear on the pieces screen, opens them:
@@ -192,9 +193,19 @@ piano export 7 take7.json
   a repeated bars 1–16, `1.2-4.2` picks pass 2 only,
   `u3-u6` gives unfolded bars, and `all` gives the whole piece.
 - **Tempo** is always in quarter notes per minute.
-- **A segment is identified by its bars.** Adding the same bars again with
-  another `--name` or `--tempo` is refused, because the log is append-only.
-  Pass `--tempo` to `record` or `grade` to practise at another tempo.
+- **A segment is identified by its bars**, not by its name or tempo, so
+  those can change without touching its takes:
+  `piano segment rename 3 "B section"`, `piano segment tempo 3 96`.
+  Its variants follow. `piano segment archive 3` stops offering a segment
+  and its variants (`segment list --all` still shows them, and their takes
+  stay), and `piano segment restore 3`, or adding the same bars again,
+  brings it back. Adding the same bars again with `--name` or `--tempo`
+  sets those. Pass `--tempo` to `record` or `grade` to practise one take
+  at another tempo.
+- **Repertoire updates**: when a later version of the app gives a
+  repertoire segment another name or its piece another tempo, the desktop
+  app (and `piano repertoire add` again) takes it, unless you set that
+  name or tempo yourself.
 - **The log** lives in the platform data directory (for example
   `%APPDATA%\piano-practice\piano.sqlite3` on Windows). Override it with
   `--db PATH` or `PIANO_DB`.
@@ -208,8 +219,11 @@ piano export 7 take7.json
   a log directly instead, and `PIANO_DATA_DIR` moves the profiles to
   another directory.
 - **Cold attempts**: `--cold` marks a take as a cold review. It counts only if
-  it is graded and its bars were not already played earlier that practice
-  day (days roll over at 4 a.m.).
+  it is graded, played without a metronome, and its bars were not already
+  played in those hands earlier that practice day (days roll over at
+  4 a.m.): the right hand alone leaves the left hand cold, and pass 1 of a
+  repeat warms up pass 2. "Earlier" goes by when takes were recorded, not
+  by when they reached the log.
 - **Thresholds**: `--thresholds file.json` overrides any of the detection and
   grading thresholds in `eval::Thresholds`. They are stored with every
   evaluation.
@@ -304,7 +318,7 @@ Computer keyboard (AZERTY):
 crates/score    MusicXML import, note and occurrence IDs, hands, repeats, segments
 crates/midi_io  timestamped takes, take files, live capture (midir)
 crates/eval     alignment, metrics, rating
-crates/store    append-only SQLite event log
+crates/store    append-only SQLite event log: pieces, items and their settings, takes
 crates/practice the loop both apps share: cue, capture, saving and labelling takes
 apps/cli        the `piano` binary
 apps/desktop    the desktop app: Tauri 2, TypeScript, Verovio 6.4.1 (bundled)
@@ -320,11 +334,18 @@ notation the levels 1–3 evaluator does not handle.
 
 ## Validating milestone 1
 
-Milestone 1 is done when grading from MIDI agrees with your own judgement.
-You only speak up when the evaluator is wrong:
+Milestone 1 was done when grading from MIDI agreed with the player's own
+judgement, and that validation is complete. While it ran, the desktop app
+saved every report left alone as agreeing with the evaluator; it no longer
+does, so everyday takes add no validation data. Corrections made in a
+report are still saved, and still count in `piano validate`. The rest of
+this section describes the checks, which remain useful after a change to
+the evaluator.
+
+How the takes were reviewed:
 
 1. Record takes in the desktop app. The report appears straight after each
-   take, and a report you leave alone counts as agreeing with the evaluator.
+   take.
 2. When something in the report is wrong, correct it there. Each change is
    saved at once.
    - **Not the right grade?** Pick the grade you would give.
