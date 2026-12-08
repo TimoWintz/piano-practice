@@ -43,6 +43,10 @@ pub const TAGS: &[Tag] = &[
     curated("classical-theme", "a famous theme from a larger work"),
     curated("song", "a composed song"),
     curated("character-piece", "a short piece with a title and a mood"),
+    curated(
+        "christmas",
+        "a Christmas song or carol, or a piece about Christmas",
+    ),
     curated("five-finger", "each hand stays in one five-finger position"),
     curated("position-shifts", "a hand moves to a new position"),
     curated(
@@ -358,7 +362,7 @@ mod tests {
             sort: Sort::Library,
             ..Query::default()
         });
-        assert_eq!(lib.last().unwrap(), "bartok-for-children-7");
+        assert_eq!(lib.last().unwrap(), "joy-to-the-world");
 
         let q = Query {
             levels: Some((2, 2)),
@@ -376,6 +380,14 @@ mod tests {
             ..Query::default()
         });
         assert!(left.contains(&"hot-cross-buns".to_string()), "{left:?}");
+        // The Christmas pieces, from level 1 to Knecht Ruprecht at level 4.
+        let christmas = ids(&Query {
+            tags: vec!["christmas".into()],
+            ..Query::default()
+        });
+        assert_eq!(christmas.len(), 8, "{christmas:?}");
+        assert_eq!(christmas[0], "jingle-bells");
+        assert_eq!(christmas.last().unwrap(), "schumann-op68-12");
 
         let shortest = ids(&Query {
             sort: Sort::Bars,
