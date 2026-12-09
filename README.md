@@ -140,10 +140,14 @@ Chromium.
 
 Fourteen tunes in simple arrangements (at level 1: Ode to Joy, Lightly Row,
 When the Saints and others; at level 2: Twinkle, Twinkle, Frère Jacques as a
-round, Oh! Susanna and others), sixteen pieces from Schumann's Album for the
-Young op. 68 (nos. 1–14, 16 and 18, levels 2 to 4) and the first seven
-pieces of Bartók's For Children, book 1, transcribed from the 1909 edition
-(levels 2 and 3), come with practice segments already defined:
+round, Oh! Susanna and others), six Christmas carols (levels 1 to 3: Deck
+the Halls, Good King Wenceslas, We Wish You a Merry Christmas, O Christmas
+Tree, Silent Night and Joy to the World), sixteen pieces from Schumann's
+Album for the Young op. 68 (nos. 1–14, 16 and 18, levels 2 to 4) and the
+first seven pieces of Bartók's For Children, book 1, transcribed from the
+1909 edition (levels 2 and 3), come with practice segments already defined.
+`piano repertoire list --tag christmas` lists the carols with Jingle Bells
+and Schumann's Knecht Ruprecht:
 
 ```bash
 piano repertoire list
