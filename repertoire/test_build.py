@@ -28,13 +28,12 @@ def build_xml_from_ly(upper_body, lower_body="s1", time="4/4", partial=None):
         staves.append((hand, notes, r.clef))
         readers.append(r)
         lengths.append(length)
+    moved, manual_beams = build.to_staves(staves, readers, ["upper", "lower"])
+    staves = [(hand, sorted(ns, key=lambda n: (n["t"], n["pitch"])), clef)
+              for (hand, _, clef), ns in zip(staves, moved)]
     r0 = readers[0]
     times = sorted(set(r0.times)) or [(F(0), 4, 4)]
     partials = sorted(set(r0.partials) | set(readers[1].partials))
-    manual_beams = [
-        [(s, e) for s, e, _ in r.manual_beams]
-        for r in readers
-    ]
     piece = {
         "title": "Test",
         "composer": "Test",
@@ -47,15 +46,15 @@ def build_xml_from_ly(upper_body, lower_body="s1", time="4/4", partial=None):
     return build.build_musicxml(piece, staves, [], max(lengths), meta)
 
 
-def rh_beams(xml, measure_num="1"):
-    """List of (type+dots, [(level, kind), ...]) for non-chord RH notes in a measure."""
+def rh_beams(xml, measure_num="1", staff="1"):
+    """List of (type+dots, [(level, kind), ...]) for non-chord notes of a staff in a measure."""
     root = ET.fromstring(xml)
     for m in root.findall(".//measure"):
         if m.attrib["number"] != measure_num:
             continue
         out = []
         for n in m.findall("note"):
-            if n.findtext("staff", "1") != "1":
+            if n.findtext("staff", "1") != staff:
                 continue
             if n.find("chord") is not None:
                 continue
@@ -191,6 +190,86 @@ class BeamingTests(unittest.TestCase):
                 ("eighth", [(1, "end")]),
                 ("quarter", []),
                 ("half", []),
+            ],
+        )
+
+    def test_manual_beam_starting_on_rest(self):
+        xml = build_xml_from_ly("c8 d r8[ e f g] a4", "s1", time="4/4")
+        self.assertEqual(
+            rh_beams(xml),
+            [
+                ("eighth", [(1, "begin")]),
+                ("eighth", [(1, "end")]),
+                ("r:eighth", []),
+                ("eighth", [(1, "begin")]),
+                ("eighth", [(1, "continue")]),
+                ("eighth", [(1, "end")]),
+                ("quarter", []),
+            ],
+        )
+
+    def test_no_beam_after_rest_leaves_the_note_before(self):
+        xml = build_xml_from_ly("c8 d e f r8\\noBeam g a b", "s1", time="4/4")
+        self.assertEqual(
+            rh_beams(xml),
+            [
+                ("eighth", [(1, "begin")]),
+                ("eighth", [(1, "continue")]),
+                ("eighth", [(1, "continue")]),
+                ("eighth", [(1, "end")]),
+                ("r:eighth", []),
+                ("eighth", [(1, "begin")]),
+                ("eighth", [(1, "continue")]),
+                ("eighth", [(1, "end")]),
+            ],
+        )
+
+    def test_manual_beam_ending_on_pitched_rest_closes(self):
+        xml = build_xml_from_ly("\\autoBeamOff c8[ d e\\rest] f g a b c", "s1", time="4/4")
+        self.assertEqual(
+            rh_beams(xml),
+            [
+                ("eighth", [(1, "begin")]),
+                ("eighth", [(1, "end")]),
+                ("r:eighth", []),
+                ("eighth", []),
+                ("eighth", []),
+                ("eighth", []),
+                ("eighth", []),
+                ("eighth", []),
+            ],
+        )
+
+    def test_syncopation_beams_across_the_beat(self):
+        xml = build_xml_from_ly("r16 c8 d8 e8 f16", "s2", time="2/4")
+        self.assertEqual(
+            rh_beams(xml),
+            [
+                ("r:16th", []),
+                ("eighth", [(1, "begin")]),
+                ("eighth", [(1, "continue")]),
+                ("eighth", [(1, "continue")]),
+                ("16th", [(1, "end"), (2, "backward hook")]),
+            ],
+        )
+
+    def test_manual_beam_follows_change_staff(self):
+        # e f g a are written on the lower staff, beamed as one group of four
+        # (auto-beaming would split them at the half bar).
+        xml = build_xml_from_ly(
+            'c8[ d] \\change Staff = "lower" e[ f g a] \\change Staff = "upper" b4',
+            "s1",
+            time="4/4",
+        )
+        self.assertEqual(
+            rh_beams(xml, staff="2"),
+            [
+                ("r:quarter", []),
+                ("eighth", [(1, "begin")]),
+                ("eighth", [(1, "continue")]),
+                ("eighth", [(1, "continue")]),
+                ("eighth", [(1, "end")]),
+                ("r:quarter", []),
             ],
         )
 

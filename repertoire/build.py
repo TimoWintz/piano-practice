@@ -216,7 +216,9 @@ class Reader:
         if kind == "word":
             if val in ("r", "s", "R"):
                 self.take()
-                return self.duration()[0]
+                dur = self.duration()[0]
+                self.post_event([self.rest_marker(t)])
+                return dur
             if val == "q":
                 raise SyntaxError("chord repetition (q) is not supported")
             if NOTE_RE.match(val):
@@ -551,20 +553,27 @@ class Reader:
             n["no_beam"] = False
 
     def end_beam(self, targets):
-        if self.grace or not targets or self._beam_start is None:
+        if self.grace or self._beam_start is None:
             return
         start_t, start_staff = self._beam_start
         self._beam_start = None
+        if not targets:
+            return
         end_t, end_staff = targets[0]["t"], targets[0]["staff"]
         if start_staff == end_staff and end_t > start_t:
             self.manual_beams.append((start_t, end_t, start_staff))
+
+    def rest_marker(self, t):
+        """Stands for a rest in post_event: a beam can start or end on it,
+        and nothing else it is given (fingering, \\noBeam) lands on a note."""
+        return dict(t=t, staff=self.staff)
 
     def note(self, t):
         p = self.pitch()
         dur, _ = self.duration()
         if self.peek()[1] == "\\rest":
             self.take()
-            self.post_event([])
+            self.post_event([self.rest_marker(t)])
             return dur
         no_beam = not self.auto_beam and self._beam_start is None
         n = dict(t=t, dur=dur, pitch=self.midi(p), spelled=self.spelled(p), tie=False, staff=self.staff, no_beam=no_beam)
@@ -860,14 +869,24 @@ def beat_unit(beats, beat_type):
     return F(1, beat_type)
 
 
-def split_by_unit(indices, events, unit):
-    """Split a run of event indices along multiples of `unit` in bar time."""
+def split_by_unit(indices, events, unit, bridge=True):
+    """Split a run of event indices along multiples of `unit` in bar time.
+
+    The run's events follow each other without a gap. A note that crosses a
+    boundary carries the beam across it (syncopation) with `bridge`, and
+    stands alone without."""
     groups = []
     cur = []
     cur_slot = None
     for idx in indices:
         pos = events[idx]["pos"]
         end = events[idx]["end"]
+        if bridge:
+            if cur and pos % unit == 0:
+                groups.append(cur)
+                cur = []
+            cur.append(idx)
+            continue
         slot = int(pos // unit)
         if end > (slot + 1) * unit:
             # Event straddles a beat boundary: isolate it so it breaks the beam.
@@ -907,7 +926,7 @@ def auto_beam_run(run, events, beats, beat_type):
 
     if (beats, beat_type) in ((4, 4), (2, 4)):
         out = []
-        for chunk in split_by_unit(run, events, F(1, 2)):
+        for chunk in split_by_unit(run, events, F(1, 2), bridge=False):
             if all_pure_eighths(chunk):
                 out.append(chunk)
             else:
@@ -932,8 +951,6 @@ def compute_beams(events, beats, beat_type, manual_beams):
             continue
         i0, i1 = by_p0[start_t], by_p0[end_t]
         if i0 >= i1 or any(j in claimed for j in range(i0, i1 + 1)):
-            continue
-        if events[i0]["level"] < 1 or events[i1]["level"] < 1:
             continue
         if not all(events[j]["level"] >= 1 or events[j]["is_rest"] for j in range(i0, i1 + 1)):
             continue
@@ -1260,6 +1277,21 @@ def note_xml(sp, val, typ, dots, tuplet, staff, tie_start, tie_stop, fingering, 
 # ---------------------------------------------------------------- per piece
 
 
+def to_staves(staves, readers, names):
+    """Notes and manual beams written on the other staff with \\change Staff
+    go to that hand: per staff, its notes and its (start, end) beams."""
+    moved = [[], []]
+    moved_beams = [[], []]
+    for i, ((_, notes, _), r) in enumerate(zip(staves, readers)):
+        for n in notes:
+            k = names.index(n["staff"]) if n.get("staff") is not None else i
+            moved[k].append(n)
+        for start_t, end_t, staff_name in r.manual_beams:
+            k = names.index(staff_name) if staff_name is not None else i
+            moved_beams[k].append((start_t, end_t))
+    return moved, moved_beams
+
+
 def build(piece):
     text = (HERE / "sources" / (piece["id"] + ".ly")).read_text(encoding="utf-8")
     variables = read_variables(text)
@@ -1271,17 +1303,7 @@ def build(piece):
         staves.append((hand, notes, r.clef))
         readers.append(r)
         lengths.append(length)
-    # Notes written on the other staff with \change Staff go to that hand.
-    names = piece["staves"]
-    moved = [[], []]
-    moved_beams = [[], []]
-    for i, ((_, notes, _), r) in enumerate(zip(staves, readers)):
-        for n in notes:
-            k = names.index(n["staff"]) if n.get("staff") is not None else i
-            moved[k].append(n)
-        for start_t, end_t, staff_name in r.manual_beams:
-            k = names.index(staff_name) if staff_name is not None else i
-            moved_beams[k].append((start_t, end_t))
+    moved, moved_beams = to_staves(staves, readers, piece["staves"])
     # Both hands striking the same key at once is one key press: keep the
     # longer note, or the right hand's.
     unisons = []
