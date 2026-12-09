@@ -150,8 +150,8 @@ The Schumann pieces are plain practice editions, made for grading from MIDI:
 - **Cross-staff notes go to the staff they are written on.** In no. 14 the
   arpeggios move between the staves, and each note belongs to the hand of
   its staff.
-- **Kept:** pitches, rhythms, repeats and endings, ties, staccato and the
-  source's fingering. Dynamics, slurs, clef changes and text are not
+- **Kept:** pitches, rhythms, beams, repeats and endings, ties, staccato and
+  the source's fingering. Dynamics, slurs, clef changes and text are not
   carried over.
 
 The Bartók transcriptions keep the first edition's notes, fingering, slurs,

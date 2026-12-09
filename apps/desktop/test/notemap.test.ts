@@ -51,6 +51,7 @@ describe("note map", () => {
     it(file.replace(".json", ""), () => {
       const { xml, notes } = load(file);
       const div = engrave(xml);
+      if (xml.includes("<beam ")) expect(div.querySelectorAll("g.beam").length).toBeGreaterThan(0);
       const map = mapNotes(notes, div);
       expect(map.unmatchedNotes).toEqual([]);
       expect(map.unmatchedEngraved.sort()).toEqual(graceIds(xml).sort());

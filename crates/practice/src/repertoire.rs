@@ -589,13 +589,21 @@ mod revision_tests {
     }
 
     /// Süss fel nap as it was built before notes kept the source's
-    /// spelling: its B flats were written as A sharps.
+    /// spelling or beams: its B flats were written as A sharps, without `<beam>`.
     fn spelled_with_sharps() -> (Piece, String) {
         let p = pick(&["bartok-for-children-2".into()], false)
             .unwrap()
             .remove(0);
         let (_, xml) = score_of(&p).unwrap();
-        let old = xml.replace(
+        let mut old = String::with_capacity(xml.len());
+        let mut rest = xml.as_str();
+        while let Some(i) = rest.find("<beam ") {
+            old.push_str(&rest[..i]);
+            let end = rest[i..].find("</beam>").unwrap() + "</beam>".len();
+            rest = &rest[i + end..];
+        }
+        old.push_str(rest);
+        let old = old.replace(
             "<step>B</step><alter>-1</alter>",
             "<step>A</step><alter>1</alter>",
         );
