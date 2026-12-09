@@ -6,11 +6,11 @@
 //! repeats, a pickup). Both come from [`TAGS`], so a tag means the same in
 //! every piece.
 
-use crate::repertoire::{library, score_of, Piece};
+use crate::repertoire::{self, library, Piece};
+use crate::score_facts::{score_facts, ScoreFacts};
 use anyhow::{bail, Result};
-use score::{Hand, Score};
+use score::Score;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use ts_rs::TS;
 
 /// A tag a piece can carry.
@@ -44,6 +44,10 @@ pub const TAGS: &[Tag] = &[
     curated("classical-theme", "a famous theme from a larger work"),
     curated("song", "a composed song"),
     curated("character-piece", "a short piece with a title and a mood"),
+    curated(
+        "christmas",
+        "a Christmas song or carol, or a piece about Christmas",
+    ),
     curated("five-finger", "each hand stays in one five-finger position"),
     curated("position-shifts", "a hand moves to a new position"),
     curated(
@@ -86,51 +90,23 @@ pub struct Facts {
     pub tags: Vec<String>,
 }
 
+/// What a piece's score says about it, read from the score.
 pub fn facts(piece: &Piece, score: &Score) -> Facts {
-    let mut times: Vec<String> = Vec::new();
-    for m in &score.measures {
-        let t = format!("{}/{}", m.time.beats, m.time.beat_type);
-        if times.last() != Some(&t) && !times.contains(&t) {
-            times.push(t);
-        }
-    }
-    let derived = derived_tags(score);
+    with_tags(piece, score_facts(score))
+}
+
+/// The piece's own tags with those read from its score, in [`TAGS`] order.
+fn with_tags(piece: &Piece, f: ScoreFacts) -> Facts {
     let tags = TAGS
         .iter()
-        .filter(|t| piece.tags.iter().any(|p| p == t.name) || derived.contains(t.name))
+        .filter(|t| piece.tags.iter().any(|p| p == t.name) || f.derived.contains(&t.name))
         .map(|t| t.name.to_string())
         .collect();
     Facts {
-        bars: score.measures.len(),
-        time: times.join(", "),
+        bars: f.bars,
+        time: f.time,
         tags,
     }
-}
-
-fn derived_tags(score: &Score) -> HashSet<&'static str> {
-    let mut out = HashSet::new();
-    let mut onsets = HashSet::new();
-    for n in score.played_notes() {
-        if score.continues_tie(n.id) {
-            continue;
-        }
-        let hand = matches!(n.hand, Hand::Right);
-        if !onsets.insert((hand, n.measure, n.offset)) {
-            out.insert("chords");
-        }
-        if n.staccato {
-            out.insert("staccato");
-        }
-    }
-    if score.unfolded.len() > score.measures.len() {
-        out.insert("repeats");
-    }
-    if let Some(first) = score.measures.first() {
-        if first.implicit && first.duration < first.time.measure_len() {
-            out.insert("pickup");
-        }
-    }
-    out
 }
 
 /// A piece with its facts.
@@ -144,19 +120,21 @@ pub struct Entry {
     pub revision: String,
 }
 
-/// The whole library with the facts of every piece, in library order.
+/// The whole library with the facts of every piece, in library order. The
+/// facts were read from the scores when the crate was built, so no score
+/// is read here.
 pub fn catalogue() -> Result<Vec<Entry>> {
     library()?
         .into_iter()
         .enumerate()
         .map(|(order, piece)| {
-            let (score, _) = score_of(&piece)?;
-            let facts = facts(&piece, &score);
+            let facts = with_tags(&piece, repertoire::score_facts_of(&piece)?);
+            let revision = repertoire::revision_of(&piece)?;
             Ok(Entry {
                 piece,
                 facts,
                 order,
-                revision: score.revision,
+                revision,
             })
         })
         .collect()
@@ -311,12 +289,37 @@ pub fn surname(composer: &str) -> &str {
         .unwrap_or(composer)
 }
 
-/// What a sort compares, before the list's own order breaks ties.
-#[derive(PartialEq, PartialOrd)]
+/// What a sort compares, before the list's own order breaks ties. A
+/// total order: numbers by `f64::total_cmp`, so even a NaN has a place.
 enum Key {
     Num(f64),
     Text(String),
 }
+
+impl Ord for Key {
+    fn cmp(&self, other: &Key) -> std::cmp::Ordering {
+        match (self, other) {
+            (Key::Num(a), Key::Num(b)) => a.total_cmp(b),
+            (Key::Text(a), Key::Text(b)) => a.cmp(b),
+            (Key::Num(_), Key::Text(_)) => std::cmp::Ordering::Less,
+            (Key::Text(_), Key::Num(_)) => std::cmp::Ordering::Greater,
+        }
+    }
+}
+
+impl PartialOrd for Key {
+    fn partial_cmp(&self, other: &Key) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Key {
+    fn eq(&self, other: &Key) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Key {}
 
 impl Query {
     /// Check the tags, so that a typo is an error rather than no pieces.
@@ -391,7 +394,7 @@ impl Query {
             .filter(|(_, p)| self.matches(*p))
             .map(|(i, p)| (self.keys(p), i))
             .collect();
-        shown.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        shown.sort();
         shown.into_iter().map(|(_, i)| i).collect()
     }
 
@@ -443,6 +446,12 @@ mod tests {
             .into_iter()
             .map(|e| e.piece.id)
             .collect()
+    }
+
+    #[test]
+    fn the_tags_read_from_scores_are_the_derived_tags() {
+        let derived: Vec<&str> = TAGS.iter().filter(|t| t.derived).map(|t| t.name).collect();
+        assert_eq!(derived, crate::score_facts::DERIVED);
     }
 
     #[test]
@@ -506,7 +515,7 @@ mod tests {
             sort: Sort::Library,
             ..Query::default()
         });
-        assert_eq!(lib.last().unwrap(), "bartok-for-children-7");
+        assert_eq!(lib.last().unwrap(), "joy-to-the-world");
 
         let q = Query {
             levels: vec![2],
@@ -525,6 +534,14 @@ mod tests {
             ..Query::default()
         });
         assert!(left.contains(&"hot-cross-buns".to_string()), "{left:?}");
+        // The Christmas pieces, from level 1 to Knecht Ruprecht at level 4.
+        let christmas = ids(&Query {
+            tags: vec!["christmas".into()],
+            ..Query::default()
+        });
+        assert_eq!(christmas.len(), 8, "{christmas:?}");
+        assert_eq!(christmas[0], "jingle-bells");
+        assert_eq!(christmas.last().unwrap(), "schumann-op68-12");
 
         let shortest = ids(&Query {
             sort: Sort::Bars,

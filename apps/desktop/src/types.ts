@@ -6,6 +6,7 @@ import type { Annotated } from "./bindings/Annotated";
 import type { SegmentView } from "./bindings/SegmentView";
 
 export type { AlignedNote } from "./bindings/AlignedNote";
+export type { Arrangement } from "./bindings/Arrangement";
 export type { BarInfo } from "./bindings/BarInfo";
 export type { CaptureEvent } from "./bindings/CaptureEvent";
 export type { ClickSound } from "./bindings/ClickSound";

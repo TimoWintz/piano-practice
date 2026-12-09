@@ -73,8 +73,8 @@ pub struct LibraryPiece {
 /// score, practised and tracked one by one.
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct SegmentGroup {
-    /// The segment itself: both hands at full tempo (else the first
-    /// variant listed).
+    /// The segment itself, the one its variants were made from (else the
+    /// first variant listed).
     pub id: i64,
     pub spec: String,
     /// The segment and its variants, as the log lists them.
@@ -103,7 +103,8 @@ pub fn group_segments(segments: Vec<SegmentSummary>) -> Vec<SegmentGroup> {
     let mut groups: Vec<SegmentGroup> = Vec::new();
     for s in segments {
         let key = s.parent_id.unwrap_or(s.id);
-        let is_base = s.hands == score::Hands::Both && s.tempo_percent == 100;
+        // As store::SegmentRow::is_base: not made from another.
+        let is_base = s.parent_id.is_none();
         match groups.iter_mut().find(|g| {
             g.variants
                 .iter()
@@ -182,6 +183,9 @@ impl Listed for LibraryPiece {
 
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct Library {
+    /// Which library this is, of those the window was sent: an
+    /// [`Arrangement`] says which one its indices are into.
+    pub version: u64,
     pub db_path: String,
     /// The name of the profile whose pieces these are.
     pub profile: String,
@@ -289,12 +293,30 @@ pub fn library(
         pieces.push(LibraryPiece::new(head, summaries(&stats, rows_of(rev))));
     }
     Ok(Library {
+        version: 0,
         db_path,
         profile,
         tags: tag_counts(&pieces),
         levels: levels(&pieces),
         pieces,
     })
+}
+
+/// The pieces of a library a query finds, in order: indices into the
+/// pieces of the library with this version.
+#[derive(Clone, Debug, Serialize, TS)]
+pub struct Arrangement {
+    pub version: u64,
+    pub order: Vec<usize>,
+}
+
+impl Arrangement {
+    pub fn of(library: &Library, query: &crate::catalogue::Query) -> Arrangement {
+        Arrangement {
+            version: library.version,
+            order: query.arrange(&library.pieces),
+        }
+    }
 }
 
 /// The MIDI ports the window offers.

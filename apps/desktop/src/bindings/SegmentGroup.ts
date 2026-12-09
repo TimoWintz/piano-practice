@@ -7,8 +7,8 @@ import type { SegmentSummary } from "./SegmentSummary";
  */
 export type SegmentGroup = { 
 /**
- * The segment itself: both hands at full tempo (else the first
- * variant listed).
+ * The segment itself, the one its variants were made from (else the
+ * first variant listed).
  */
 id: number, spec: string, 
 /**

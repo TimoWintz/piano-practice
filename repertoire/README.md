@@ -1,6 +1,6 @@
 # Starter repertoire
 
-Four sets, with practice segments already defined:
+Five sets, with practice segments already defined:
 
 - **Level 1: eight tunes** in five-finger arrangements written for this app:
   folk songs and a few famous melodies. The melody stays in one hand
@@ -8,6 +8,9 @@ Four sets, with practice segments already defined:
 - **Level 2: six more tunes** that need a second hand position (Twinkle,
   Twinkle; Alle meine Entchen; Au clair de la lune) or two lines at once
   (Frère Jacques, as a round between the hands).
+- **Levels 1–3: six Christmas carols** in arrangements written for this
+  app: one more five-finger tune, three that move the hand, and two with
+  left-hand chords.
 - **Levels 2–4: sixteen pieces from Robert Schumann's *Album for the Young*
   op. 68**: nos. 1–14, 16 and 18, the first part of the album, "for younger
   players". Nos. 15 and 17 are not on Mutopia yet.
@@ -24,7 +27,11 @@ piano segment list
 ```
 
 The scores and `library.json` are compiled into the `piano` binary, so these
-commands work from any directory.
+commands work from any directory. The build script of `crates/practice`
+reads every score once, when the crate is built: it works out each score's
+revision and facts (bars, time signatures, the tags read from the score)
+and compresses its MusicXML. Listing the library then reads no score; a
+score is decompressed and read only when a piece is shown or added.
 
 | id | Tune | Composer | Hand position | Target tempo (quarters) |
 | --- | --- | --- | --- | --- |
@@ -48,6 +55,20 @@ Joy it plays the melody's one low G.
 | `london-bridge` | London Bridge Is Falling Down | Traditional (English) | the thumb moves down to C at the end | 100 |
 | `oh-susanna` | Oh! Susanna | Stephen Foster | a pickup; the hand moves up for the refrain | 100 |
 | `au-clair-de-la-lune` | Au clair de la lune | Traditional (French) | the thumb moves from C down to G | 92 |
+
+| id | Carol | Composer | Level | What is new | Target tempo (quarters) |
+| --- | --- | --- | --- | --- | --- |
+| `deck-the-halls` | Deck the Halls (first lines) | Traditional (Welsh) | 1 | five-finger; the left hand plays the one low B | 92 |
+| `good-king-wenceslas` | Good King Wenceslas | Traditional (Finnish) | 2 | the hand moves between a D and a G position | 96 |
+| `we-wish-you` | We Wish You a Merry Christmas | Traditional (English) | 2 | 3/4 with a pickup; each line starts a step higher | 112 |
+| `o-christmas-tree` | O Christmas Tree (O Tannenbaum) | Traditional (German) | 2 | dotted rhythms, B flat | 80 |
+| `silent-night` | Silent Night | Franz Xaver Gruber | 3 | 6/8; a bass note and a chord in each bar | 72 |
+| `joy-to-the-world` | Joy to the World | Lowell Mason | 3 | a falling scale with the third finger over the thumb; dotted sixteenths; two-note chords | 72 |
+
+Jingle Bells, at level 1 above, and Schumann's Knecht Ruprecht (op. 68
+no. 12, level 4) are Christmas pieces too: all eight carry the `christmas`
+tag. The Good King Wenceslas tune is the spring carol *Tempus adest
+floridum*, first printed in the Finnish collection *Piae Cantiones* (1582).
 
 | id | Piece, op. 68 no. | Level | Target tempo (quarters) | Licence |
 | --- | --- | --- | --- | --- |
@@ -95,6 +116,7 @@ their meaning by `piano repertoire tags`:
 
 - **What it is:** `folk-song`, `classical-theme`, `song`,
   `character-piece`. Every piece has one.
+- **When it is played:** `christmas`.
 - **What it asks of the hands:** `five-finger`, `position-shifts`,
   `left-hand-melody`, `canon`, `ostinato`, `two-voices`.
 - **Read from the score**, never written in `library.json`: `chords` (a hand
@@ -148,7 +170,7 @@ want the slurs, dynamics and ornaments.
 
 `sources/` holds the Mutopia LilyPond files and the MIDI files Mutopia
 rendered from them, unchanged, and the LilyPond files of the level 1 and
-2 arrangements and the Bartók transcriptions, with the MIDI files LilyPond
+2 arrangements, the carols and the Bartók transcriptions, with the MIDI files LilyPond
 2.24 rendered from them. `build.py` reads the LilyPond text with a
 small reader for the subset these pieces use, and writes `scores/`. It does
 not run LilyPond or any code in the sources. It needs only the Python
@@ -186,7 +208,7 @@ grades it. Each must come out Good, with no findings.
 
 ## Licences and credits
 
-The level 1 and 2 tunes are in the public domain, and their arrangements are
+The level 1 and 2 tunes and the carols are in the public domain, and their arrangements are
 dedicated to the public domain under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 

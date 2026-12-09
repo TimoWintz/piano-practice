@@ -2,7 +2,12 @@
 import type { LibraryPiece } from "./LibraryPiece";
 import type { TagCount } from "./TagCount";
 
-export type Library = { db_path: string, 
+export type Library = { 
+/**
+ * Which library this is, of those the window was sent: an
+ * [`Arrangement`] says which one its indices are into.
+ */
+version: number, db_path: string, 
 /**
  * The name of the profile whose pieces these are.
  */

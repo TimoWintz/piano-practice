@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canRecord, capture, isFocus, saved, type Phase, type Recording } from "../src/phase";
+import type { PieceView, TakeResult } from "../src/types";
 
 const recording = (patch: Partial<Recording> = {}): Recording => ({
   kind: "recording",
@@ -72,8 +73,11 @@ describe("saved", () => {
 
 describe("phases", () => {
   it("say when a take is under way, and when one can start", () => {
-    const all: Phase[] = [{ kind: "empty" }, { kind: "ready" }, { kind: "starting" }, recording(), { kind: "saving", notices: [] }];
+    const preview = { kind: "preview", piece: {} as PieceView, segment: null } as const;
+    const report = { kind: "report", result: {} as TakeResult, saved: null, review: null } as const;
+    const all: Phase[] = [{ kind: "empty" }, preview, { kind: "ready" }, { kind: "starting" }, recording(), { kind: "saving", notices: [] }, report];
     expect(all.filter(isFocus).map((p) => p.kind)).toEqual(["starting", "recording", "saving"]);
-    expect(all.filter(canRecord).map((p) => p.kind)).toEqual(["ready"]);
+    // Record again from a report, but not from a piece not added yet.
+    expect(all.filter(canRecord).map((p) => p.kind)).toEqual(["ready", "report"]);
   });
 });

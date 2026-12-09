@@ -46,6 +46,14 @@ const openSegment = async (p, piece, bars, click = (l) => l.click()) => {
   await p.waitForSelector("#score g.measure");
 };
 await page.addInitScript(logSounds);
+// Note whenever the list says nothing matches: with no filter on, it never
+// should, not even for a moment while the library is fetched again.
+await page.addInitScript(() => {
+  window.emptyLists = 0;
+  new MutationObserver((records) => {
+    for (const r of records) for (const n of r.addedNodes) if (n.classList?.contains("empty")) window.emptyLists++;
+  }).observe(document, { childList: true, subtree: true });
+});
 await page.goto(url);
 check(!(await page.locator("#score").isVisible()), "the window opens on the pieces, without a score");
 await openSegment(page, "The Reaper", "Bars 5–8");
@@ -556,5 +564,6 @@ await prof.keyboard.press("Escape");
 check(await prof.locator("#profiles").isHidden(), "Escape closes Profiles");
 await prof.close();
 
+check((await page.evaluate(() => window.emptyLists)) === 0, "the list of pieces never showed up empty");
 check(errors.length === 0, `no errors in the page ${errors.join("; ")}`);
 await browser.close();

@@ -2901,6 +2901,7 @@ dependencies = [
  "dirs 5.0.1",
  "eval",
  "midi_io",
+ "miniz_oxide 0.8.9",
  "score",
  "serde",
  "serde_json",

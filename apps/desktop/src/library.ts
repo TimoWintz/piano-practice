@@ -22,17 +22,35 @@ export function setFilter(change: Partial<LibraryFilter>) {
 /** Counts arrangements, so an older answer cannot replace a newer one. */
 let arrangeGen = 0;
 
-/** Ask the backend which pieces match the filter, and in what order, then
- * redraw the list. */
-export async function arrangePieces() {
-  const lib = state.library;
-  if (!lib) return;
+/** The library last fetched, which may not be shown yet: the one the
+ * backend arranges. */
+let latest: Library | null = null;
+
+/** Ask the backend which pieces of `lib` the filter finds, and in what
+ * order, and show them. The library and its arrangement are shown
+ * together, so the list is never drawn empty while one is awaited, nor
+ * with indices into another library. */
+async function arrange(lib: Library) {
   const gen = ++arrangeGen;
+  const a = await state.api.arrangeLibrary(toQuery(state.filter));
+  // About another library than this one: a newer fetch shows its own.
+  if (a.version !== lib.version) return;
+  const fresh = lib !== state.library;
+  // A newer filter is on its way for the library shown.
+  if (gen !== arrangeGen && !fresh) return;
+  state.library = lib;
+  state.shown = a.order;
+  if (!fresh) return renderPieces();
+  renderLibrary();
+  if (state.screen === "practice") renderTopbar();
+}
+
+/** The filter changed: show what it finds. */
+export async function arrangePieces() {
+  const lib = latest ?? state.library;
+  if (!lib) return;
   try {
-    const shown = await state.api.arrangeLibrary(toQuery(state.filter));
-    if (gen !== arrangeGen || lib !== state.library) return;
-    state.shown = shown;
-    renderPieces();
+    await arrange(lib);
   } catch (e) {
     fail(e);
   }
@@ -108,7 +126,7 @@ export function libraryTools(lib: Library): HTMLElement {
           "aria-label": `Level ${level}`,
           onclick: () => {
             const on = state.filter.levels.includes(level);
-            setFilter({ levels: on ? state.filter.levels.filter((l) => l !== level) : [...state.filter.levels, level].sort() });
+            setFilter({ levels: on ? state.filter.levels.filter((l) => l !== level) : [...state.filter.levels, level].sort((a, b) => a - b) });
           },
         },
         String(level),
@@ -311,10 +329,9 @@ export async function addPiece(id: string) {
   }
 }
 
+/** Fetch the library again (after a take, or another profile), and show
+ * it once it is arranged. */
 export async function refreshLibrary() {
-  state.library = await state.api.library();
-  state.shown = [];
-  renderLibrary();
-  await arrangePieces();
-  if (state.screen === "practice") renderTopbar();
+  latest = await state.api.library();
+  await arrange(latest);
 }

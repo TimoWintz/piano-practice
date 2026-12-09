@@ -16,6 +16,7 @@ fn generate(dir: &Path) {
         )*};
     }
     export!(
+        practice::app::Arrangement,
         practice::app::Library,
         practice::app::Ports,
         practice::app::Profiles,

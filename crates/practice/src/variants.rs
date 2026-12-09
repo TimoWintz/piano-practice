@@ -105,7 +105,7 @@ mod tests {
         let st = Store::open_in_memory().unwrap();
         let p = &repertoire::pick(&["schumann-op68-18".into()], false).unwrap()[0];
         let (score, xml) = repertoire::score_of(p).unwrap();
-        st.put_score(&score.revision, &score.title, None, xml, "now")
+        st.put_score(&score.revision, &score.title, None, &xml, "now")
             .unwrap();
         // A log from before variants, and before segments kept their score
         // reader version: the base segment alone.

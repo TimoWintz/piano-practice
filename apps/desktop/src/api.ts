@@ -3,6 +3,7 @@
 // window can be tried and tested without a piano.
 
 import type {
+  Arrangement,
   CaptureEvent,
   Library,
   PieceView,
@@ -27,8 +28,8 @@ export interface TakeHandlers {
 
 export interface Backend {
   library(): Promise<Library>;
-  /** The pieces to list, as indices into the library's, in order. */
-  arrangeLibrary(query: Query): Promise<number[]>;
+  /** The pieces of the library last fetched to list, in order. */
+  arrangeLibrary(query: Query): Promise<Arrangement>;
   addPiece(id: string): Promise<void>;
   /** A repertoire piece's score and segments, before it is added. */
   previewPiece(id: string): Promise<PieceView>;

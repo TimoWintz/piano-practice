@@ -1,6 +1,8 @@
 //! The starter repertoire: public-domain and openly licensed pieces with
 //! segments already defined. The library and its MusicXML are compiled into
-//! the binary; `repertoire/build.py` makes them from Mutopia sources.
+//! the binary; `repertoire/build.py` makes them from Mutopia sources. Each
+//! score's revision and facts are worked out when the crate is built (see
+//! `build.rs`), so listing the library reads no score.
 //!
 //! A score can be rebuilt after players have added its piece: a later build
 //! may spell a note differently. Its revision then changes, and the log keeps
@@ -23,157 +25,27 @@ use store::{ItemType, NewSegment, SegmentRow, Setting, SettingSource, Store};
 const LIBRARY: &str = include_str!("../../../repertoire/library.json");
 const REVISIONS: &str = include_str!("../../../repertoire/revisions.json");
 
-/// Every score the library names, by piece id.
-const SCORES: &[(&str, &str)] = &[
-    (
-        "hot-cross-buns",
-        include_str!("../../../repertoire/scores/hot-cross-buns.musicxml"),
-    ),
-    (
-        "mary-had-a-little-lamb",
-        include_str!("../../../repertoire/scores/mary-had-a-little-lamb.musicxml"),
-    ),
-    (
-        "lightly-row",
-        include_str!("../../../repertoire/scores/lightly-row.musicxml"),
-    ),
-    (
-        "go-tell-aunt-rhody",
-        include_str!("../../../repertoire/scores/go-tell-aunt-rhody.musicxml"),
-    ),
-    (
-        "ode-to-joy",
-        include_str!("../../../repertoire/scores/ode-to-joy.musicxml"),
-    ),
-    (
-        "jingle-bells",
-        include_str!("../../../repertoire/scores/jingle-bells.musicxml"),
-    ),
-    (
-        "new-world-largo",
-        include_str!("../../../repertoire/scores/new-world-largo.musicxml"),
-    ),
-    (
-        "when-the-saints",
-        include_str!("../../../repertoire/scores/when-the-saints.musicxml"),
-    ),
-    (
-        "twinkle-twinkle",
-        include_str!("../../../repertoire/scores/twinkle-twinkle.musicxml"),
-    ),
-    (
-        "frere-jacques",
-        include_str!("../../../repertoire/scores/frere-jacques.musicxml"),
-    ),
-    (
-        "alle-meine-entchen",
-        include_str!("../../../repertoire/scores/alle-meine-entchen.musicxml"),
-    ),
-    (
-        "london-bridge",
-        include_str!("../../../repertoire/scores/london-bridge.musicxml"),
-    ),
-    (
-        "oh-susanna",
-        include_str!("../../../repertoire/scores/oh-susanna.musicxml"),
-    ),
-    (
-        "au-clair-de-la-lune",
-        include_str!("../../../repertoire/scores/au-clair-de-la-lune.musicxml"),
-    ),
-    (
-        "schumann-op68-1",
-        include_str!("../../../repertoire/scores/schumann-op68-1.musicxml"),
-    ),
-    (
-        "schumann-op68-2",
-        include_str!("../../../repertoire/scores/schumann-op68-2.musicxml"),
-    ),
-    (
-        "schumann-op68-3",
-        include_str!("../../../repertoire/scores/schumann-op68-3.musicxml"),
-    ),
-    (
-        "schumann-op68-4",
-        include_str!("../../../repertoire/scores/schumann-op68-4.musicxml"),
-    ),
-    (
-        "schumann-op68-5",
-        include_str!("../../../repertoire/scores/schumann-op68-5.musicxml"),
-    ),
-    (
-        "schumann-op68-6",
-        include_str!("../../../repertoire/scores/schumann-op68-6.musicxml"),
-    ),
-    (
-        "schumann-op68-7",
-        include_str!("../../../repertoire/scores/schumann-op68-7.musicxml"),
-    ),
-    (
-        "schumann-op68-8",
-        include_str!("../../../repertoire/scores/schumann-op68-8.musicxml"),
-    ),
-    (
-        "schumann-op68-9",
-        include_str!("../../../repertoire/scores/schumann-op68-9.musicxml"),
-    ),
-    (
-        "schumann-op68-10",
-        include_str!("../../../repertoire/scores/schumann-op68-10.musicxml"),
-    ),
-    (
-        "schumann-op68-11",
-        include_str!("../../../repertoire/scores/schumann-op68-11.musicxml"),
-    ),
-    (
-        "schumann-op68-12",
-        include_str!("../../../repertoire/scores/schumann-op68-12.musicxml"),
-    ),
-    (
-        "schumann-op68-13",
-        include_str!("../../../repertoire/scores/schumann-op68-13.musicxml"),
-    ),
-    (
-        "schumann-op68-14",
-        include_str!("../../../repertoire/scores/schumann-op68-14.musicxml"),
-    ),
-    (
-        "schumann-op68-16",
-        include_str!("../../../repertoire/scores/schumann-op68-16.musicxml"),
-    ),
-    (
-        "schumann-op68-18",
-        include_str!("../../../repertoire/scores/schumann-op68-18.musicxml"),
-    ),
-    (
-        "bartok-for-children-1",
-        include_str!("../../../repertoire/scores/bartok-for-children-1.musicxml"),
-    ),
-    (
-        "bartok-for-children-2",
-        include_str!("../../../repertoire/scores/bartok-for-children-2.musicxml"),
-    ),
-    (
-        "bartok-for-children-3",
-        include_str!("../../../repertoire/scores/bartok-for-children-3.musicxml"),
-    ),
-    (
-        "bartok-for-children-4",
-        include_str!("../../../repertoire/scores/bartok-for-children-4.musicxml"),
-    ),
-    (
-        "bartok-for-children-5",
-        include_str!("../../../repertoire/scores/bartok-for-children-5.musicxml"),
-    ),
-    (
-        "bartok-for-children-6",
-        include_str!("../../../repertoire/scores/bartok-for-children-6.musicxml"),
-    ),
-    (
-        "bartok-for-children-7",
-        include_str!("../../../repertoire/scores/bartok-for-children-7.musicxml"),
-    ),
-];
+/// A piece's score as the build script prepared it (see `build.rs`): its
+/// revision and facts, worked out when the crate was built, and its
+/// MusicXML, compressed.
+struct Built {
+    id: &'static str,
+    revision: &'static str,
+    bars: usize,
+    time: &'static str,
+    /// Tags read from the score (see [`crate::score_facts`]).
+    derived: &'static [&'static str],
+    xml: &'static [u8],
+}
+
+include!(concat!(env!("OUT_DIR"), "/repertoire.rs"));
+
+fn built(id: &str) -> Result<&'static Built> {
+    BUILT
+        .iter()
+        .find(|b| b.id == id)
+        .ok_or_else(|| anyhow!("no score built for {id}"))
+}
 
 #[derive(Deserialize)]
 struct Library {
@@ -221,40 +93,48 @@ impl Piece {
     }
 }
 
+/// Every piece, in library order.
 pub fn library() -> Result<Vec<Piece>> {
-    Ok(serde_json::from_str::<Library>(LIBRARY)?.pieces)
+    Ok(pieces()?.to_vec())
 }
 
-pub fn score_of(piece: &Piece) -> Result<(Score, &'static str)> {
-    let xml = SCORES
-        .iter()
-        .find(|(id, _)| *id == piece.id)
-        .map(|(_, x)| *x)
-        .ok_or_else(|| anyhow!("no score built for {}", piece.id))?;
-    Ok((parse_musicxml(xml)?, xml))
-}
-
-/// Each piece's id with its score's revision, worked out once: parsing
-/// every score takes a while, and the scores are compiled in.
-fn revisions() -> Result<&'static [(String, String)]> {
-    static INDEX: OnceLock<Vec<(String, String)>> = OnceLock::new();
-    if let Some(index) = INDEX.get() {
-        return Ok(index);
+/// [`library`], read once.
+fn pieces() -> Result<&'static [Piece]> {
+    static PIECES: OnceLock<Vec<Piece>> = OnceLock::new();
+    if let Some(p) = PIECES.get() {
+        return Ok(p);
     }
-    let built = library()?
-        .iter()
-        .map(|p| Ok((p.id.clone(), score_of(p)?.0.revision)))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(INDEX.get_or_init(|| built))
+    let read = serde_json::from_str::<Library>(LIBRARY)?.pieces;
+    Ok(PIECES.get_or_init(|| read))
 }
 
-/// The revision of a piece's score.
+/// A piece's MusicXML, as built.
+pub fn score_xml(piece: &Piece) -> Result<String> {
+    let packed = built(&piece.id)?.xml;
+    let bytes = miniz_oxide::inflate::decompress_to_vec(packed)
+        .map_err(|e| anyhow!("the score of {} is damaged: {e:?}", piece.id))?;
+    Ok(String::from_utf8(bytes)?)
+}
+
+/// A piece's score, read from its MusicXML, with the MusicXML.
+pub fn score_of(piece: &Piece) -> Result<(Score, String)> {
+    let xml = score_xml(piece)?;
+    Ok((parse_musicxml(&xml)?, xml))
+}
+
+/// The revision of a piece's score, without reading the score.
 pub fn revision_of(piece: &Piece) -> Result<String> {
-    revisions()?
-        .iter()
-        .find(|(id, _)| *id == piece.id)
-        .map(|(_, rev)| rev.clone())
-        .ok_or_else(|| anyhow!("no score built for {}", piece.id))
+    Ok(built(&piece.id)?.revision.to_string())
+}
+
+/// What a piece's score says about it, without reading the score.
+pub(crate) fn score_facts_of(piece: &Piece) -> Result<crate::score_facts::ScoreFacts> {
+    let b = built(&piece.id)?;
+    Ok(crate::score_facts::ScoreFacts {
+        bars: b.bars,
+        time: b.time.to_string(),
+        derived: b.derived.to_vec(),
+    })
 }
 
 /// Each piece's earlier revisions, oldest first.
@@ -283,17 +163,17 @@ pub fn revisions_of(piece: &Piece) -> Result<Vec<String>> {
 
 /// The repertoire piece whose score has, or once had, this revision.
 pub fn find(revision: &str) -> Result<Option<Piece>> {
-    let id = match revisions()?.iter().find(|(_, rev)| rev == revision) {
-        Some((id, _)) => id,
+    let id = match BUILT.iter().find(|b| b.revision == revision) {
+        Some(b) => b.id,
         None => match earlier()?
             .iter()
             .find(|(_, revs)| revs.iter().any(|r| r == revision))
         {
-            Some((id, _)) => id,
+            Some((id, _)) => id.as_str(),
             None => return Ok(None),
         },
     };
-    Ok(library()?.into_iter().find(|p| &p.id == id))
+    Ok(pieces()?.iter().find(|p| p.id == id).cloned())
 }
 
 pub fn segment_name(piece: &Piece, def: &SegmentDef) -> String {
@@ -332,7 +212,7 @@ pub struct AddedSegment {
 
 /// Pieces by id, refusing unknown ids.
 pub fn pick(ids: &[String], all: bool) -> Result<Vec<Piece>> {
-    let lib = library()?;
+    let lib = pieces()?;
     if ids.is_empty() && !all {
         bail!("name the pieces to add, or add all of them");
     }
@@ -342,8 +222,9 @@ pub fn pick(ids: &[String], all: bool) -> Result<Vec<Piece>> {
         }
     }
     Ok(lib
-        .into_iter()
+        .iter()
         .filter(|p| all || ids.contains(&p.id))
+        .cloned()
         .collect())
 }
 
@@ -388,7 +269,7 @@ fn add_segments(st: &Store, p: &Piece) -> Result<(Score, Vec<SegmentRow>, Vec<Ad
                 &current.revision,
                 &current.title,
                 Some(&format!("repertoire/{}.musicxml", p.id)),
-                xml,
+                &xml,
                 &now(),
             )?;
             current
@@ -496,9 +377,9 @@ pub fn update_all_settings(st: &Store) -> Result<usize> {
         st.pieces()?.into_iter().map(|p| p.score_revision).collect();
     let all = st.segments()?;
     let mut changed = 0;
-    for p in library()? {
-        if let Some(rev) = revisions_of(&p)?.into_iter().find(|r| added.contains(r)) {
-            changed += update_settings_on(st, &p, &rev, &all)?;
+    for p in pieces()? {
+        if let Some(rev) = revisions_of(p)?.into_iter().find(|r| added.contains(r)) {
+            changed += update_settings_on(st, p, &rev, &all)?;
         }
     }
     Ok(changed)
@@ -511,9 +392,22 @@ mod tests {
     #[test]
     fn every_piece_has_a_score_and_usable_segments() {
         let lib = library().unwrap();
-        assert_eq!(lib.len(), SCORES.len(), "library.json and SCORES disagree");
-        for p in &lib {
+        assert_eq!(
+            lib.len(),
+            BUILT.len(),
+            "library.json and the built scores disagree"
+        );
+        for (p, b) in lib.iter().zip(BUILT) {
+            assert_eq!(p.id, b.id, "the built scores are not in library order");
             let (score, _) = score_of(p).unwrap();
+            // What the build script worked out is what the score says now.
+            assert_eq!(score.revision, revision_of(p).unwrap(), "{}", p.id);
+            assert_eq!(
+                crate::score_facts::score_facts(&score),
+                score_facts_of(p).unwrap(),
+                "{}",
+                p.id
+            );
             assert!(
                 score.unsupported.is_empty(),
                 "{}: {:?}",

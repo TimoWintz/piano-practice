@@ -73,6 +73,7 @@ export function mockBackend(): Backend {
     const tags = new Map<string, number>();
     for (const t of pieces.flatMap((p) => p.tags)) tags.set(t, (tags.get(t) ?? 0) + 1);
     return {
+      version: 0,
       db_path: "(browser preview: nothing is saved)",
       profile: open.name,
       pieces,
@@ -81,14 +82,21 @@ export function mockBackend(): Backend {
     };
   };
 
+  let sent: Library | null = null;
+  let versions = 0;
+
   const summary = (t: FixtureTake): TakeSummary => ({ ...t.result.take, labelled: open.reviews.has(t.saved.take_id) });
 
   return {
     async library(): Promise<Library> {
-      return library();
+      // As the backend: each library sent has a version of its own, and
+      // a search arranges the one sent last.
+      sent = { ...(await library()), version: ++versions };
+      return sent;
     },
     async arrangeLibrary(q) {
-      return arrange(await library(), q);
+      sent ??= { ...(await library()), version: ++versions };
+      return { version: sent.version, order: arrange(sent, q) };
     },
     async addPiece(id) {
       // The fixtures have no segments for the other pieces: they show as
@@ -200,6 +208,7 @@ export function mockBackend(): Backend {
       const p = profiles.find((x) => x.id === id);
       if (!p) throw new Error(`no profile "${id}"`);
       open = p;
+      sent = null;
       return listing();
     },
     async createProfile(name) {
@@ -210,6 +219,7 @@ export function mockBackend(): Backend {
       for (let i = 2; id === "default" || profiles.some((p) => p.id === id); i++) id = `${stem}-${i}`;
       open = { id, name: n, added: new Set(), recorded: [], reviews: new Map(), imported: false };
       profiles.push(open);
+      sent = null;
       return listing();
     },
     async renameProfile(id, name) {

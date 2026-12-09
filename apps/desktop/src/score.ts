@@ -170,11 +170,10 @@ export class ScoreView {
     const kept = this.layers[size];
     const layer = this.layerFor(tk, view, size, this.el.clientWidth);
     if (layer !== kept && size === "normal") {
-      // Every note of the table drawn, and nothing else but grace notes.
-      const map = mapNotes(view.notes, layer.pages);
-      if (map.unmatchedNotes.length || map.unmatchedEngraved.length) {
-        console.warn("notes not found on the engraving", map.unmatchedNotes, map.unmatchedEngraved);
-      }
+      // Every note of the table should be drawn. Notes drawn that the table
+      // has not (grace notes, which are not played for a grade) are expected.
+      const missing = mapNotes(view.notes, layer.pages).unmatchedNotes;
+      if (missing.length) console.warn("notes not found on the engraving", missing);
     }
     this.notesById = new Map(view.notes.map((n) => [n.id, n]));
     this.svgIds = new Map(view.notes.map((n) => [n.id, elementId(n.element)]));
