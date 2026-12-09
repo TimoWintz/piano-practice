@@ -98,6 +98,20 @@ struct Restart {
     paused: bool,
     /// The follower as it was before them.
     was: Box<Follower>,
+    /// The chord after, once begun: each of its keys may show the player
+    /// went back, not only the first.
+    then: Option<Then>,
+}
+
+#[derive(Clone, Debug)]
+struct Then {
+    at: Instant,
+    /// The follower as it was before the chord.
+    from: Box<Follower>,
+    /// Whether a key of the chord went on from there.
+    went_on: bool,
+    /// The chord may itself be one after which the player went back.
+    next: Option<Box<Restart>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -227,46 +241,102 @@ impl Follower {
     }
 
     pub fn note_on(&mut self, t: Instant, pitch: u8) {
-        let mut restart = self.restart.take();
-        if let Some(r) = restart.take_if(|r| secs(t, r.at) > CHORD_SPREAD) {
-            if self.went_back(&r, pitch, t) {
+        let Some(mut restart) = self.restart.take() else {
+            self.restart = self.step_noting(t, pitch);
+            self.hear(t, pitch);
+            return;
+        };
+        if secs(t, restart.at) <= CHORD_SPREAD {
+            // A key of the chord the restart was noted at.
+            restart.pitches.push(pitch);
+            self.step(t, pitch);
+        } else if let Some(then) = &restart.then {
+            if secs(t, then.at) > CHORD_SPREAD {
+                // Past the chord after: what that chord noted, if anything,
+                // is what the next notes are weighed against.
+                self.restart = restart.then.and_then(|then| then.next).map(|r| *r);
+                return self.note_on(t, pitch);
+            }
+            // Another key of the chord after: unless one went on already,
+            // it may be the first right one.
+            let went_on = then.went_on || then.from.continues(&restart, pitch);
+            if !went_on && self.go_back(&restart, pitch, t) {
                 self.heard.push(pitch);
                 return;
             }
-        }
-        if let Some(r) = &mut restart {
-            r.pitches.push(pitch);
+            if let Some(then) = &mut restart.then {
+                then.went_on = went_on;
+                if let Some(next) = &mut then.next {
+                    next.pitches.push(pitch);
+                }
+            }
             self.step(t, pitch);
         } else {
-            let was = self
-                .reached
-                .is_some_and(|r| secs(t, r.at) > CHORD_SPREAD)
-                .then(|| Box::new(self.clone()));
-            self.step(t, pitch);
-            // After a pause, a wrong key, a skip or the last onset, the next
-            // note may show the player went back.
-            restart = was.and_then(|was| {
-                // Late even for the onset it is taken for, if a later one.
-                let next = was.reached.map_or(0, |r| r.index + 1);
-                let landed = self.reached.map_or(next, |r| r.index.max(next));
-                let paused = was.paused(landed, t);
-                // At the last onset, nothing else would explain more notes.
-                let last = landed + 1 >= self.onsets.len();
-                (paused || last || !self.went_on_from(&was)).then(|| Restart {
-                    pitches: vec![pitch],
-                    at: t,
-                    paused,
-                    was,
-                })
+            // The first key of the chord after.
+            let went_on = self.continues(&restart, pitch);
+            if !went_on && self.go_back(&restart, pitch, t) {
+                self.heard.push(pitch);
+                return;
+            }
+            let from = Box::new(self.clone());
+            let next = self.step_noting(t, pitch).map(Box::new);
+            restart.then = Some(Then {
+                at: t,
+                from,
+                went_on,
+                next,
             });
         }
-        self.restart = restart;
+        self.restart = Some(restart);
+        self.hear(t, pitch);
+    }
+
+    /// Take in a key, noting it for a restart if it comes after a pause, is
+    /// wrong, skips onsets or is the last onset: the next chord may then
+    /// show the player went back.
+    fn step_noting(&mut self, t: Instant, pitch: u8) -> Option<Restart> {
+        let was = self
+            .reached
+            .is_some_and(|r| secs(t, r.at) > CHORD_SPREAD)
+            .then(|| Box::new(self.clone()));
+        self.step(t, pitch);
+        let was = was?;
+        let next = was.reached.map_or(0, |r| r.index + 1);
+        let landed = self.reached.map_or(next, |r| r.index.max(next));
+        // Late even for the onset it is taken for, if a later one; or after
+        // a slip, any pause, even one as long as the onsets skipped.
+        let paused = was.paused(landed, t) || (self.tentative.is_some() && was.slipped());
+        // At the last onset, nothing else would explain more notes.
+        let last = landed + 1 >= self.onsets.len();
+        (paused || last || !self.went_on_from(&was)).then(|| Restart {
+            pitches: vec![pitch],
+            at: t,
+            paused,
+            was,
+            then: None,
+        })
+    }
+
+    /// Note a key as heard at the onset reached, if it is of its chord.
+    fn hear(&mut self, t: Instant, pitch: u8) {
         if self
             .reached
             .is_some_and(|r| secs(t, r.at) <= CHORD_SPREAD && !self.heard.contains(&pitch))
         {
             self.heard.push(pitch);
         }
+    }
+
+    /// Whether the onset reached last was a slip: guessed, or with a wrong
+    /// key.
+    fn slipped(&self) -> bool {
+        self.reached.is_some_and(|r| {
+            r.guessed
+                || self
+                    .heard
+                    .iter()
+                    .any(|p| !self.onsets[r.index].1.contains(p))
+        })
     }
 
     fn step(&mut self, t: Instant, pitch: u8) {
@@ -311,20 +381,25 @@ impl Follower {
                     self.correct(t);
                     return;
                 }
+                let missing = self.onsets[r.index]
+                    .1
+                    .iter()
+                    .any(|p| !self.heard.contains(p));
                 if self.onsets[r.index].1.contains(&pitch)
-                    && (!self.heard.contains(&pitch)
-                        || self.late.is_some_and(|l| secs(t, l) <= CHORD_SPREAD))
+                    && (missing || self.late.is_some_and(|l| secs(t, l) <= CHORD_SPREAD))
                     && !self
                         .onsets
                         .get(r.index + 1)
                         .is_some_and(|o| o.1.contains(&pitch))
                     && !self.goes_on(r.index, pitch, t)
                 {
-                    // A key of the onset missing until now, played late, as
-                    // when the player puts right a wrong key, and the keys
-                    // of the onset played again with it: not the next onset.
+                    // While a key of the onset is missing, its keys played
+                    // late, as when the player puts right a wrong key, in
+                    // whatever order the hands land: not the next onset.
                     if !self.heard.contains(&pitch) {
                         self.heard.push(pitch);
+                    }
+                    if missing {
                         self.late = Some(t);
                     }
                     return;
@@ -382,24 +457,30 @@ impl Follower {
         self.tentative.is_none() && self.reached.is_some_and(|r| r.index == next && !r.guessed)
     }
 
-    /// The note after a chord that came after a pause, was wrong or skipped
-    /// onsets: unless the two go on from where the player was, one onset
-    /// after the other, but make a pair of onsets just before it, the player
-    /// went back to replay them. The follower then goes back too, as if
-    /// those were the onsets played. After a pause, going back is more
-    /// likely than having skipped ahead.
-    fn went_back(&mut self, restart: &Restart, pitch: u8, t: Instant) -> bool {
-        let Some(r) = self.reached else { return false };
-        // The onset the player stopped before.
+    /// Whether a key of the chord after the one `restart` was noted at goes
+    /// on from where the follower is (as it was before that chord): the next
+    /// onset, a key of the onset reached if the restart's chord moved there,
+    /// or the onset waited at while a key tried in a pause moved it on.
+    /// After a pause, going back is more likely than having skipped ahead.
+    fn continues(&self, restart: &Restart, pitch: u8) -> bool {
+        let (Some(r), Some(stopped)) = (self.reached, restart.was.reached.map(|r| r.index + 1))
+        else {
+            return true;
+        };
+        let has = |i: usize| self.onsets.get(i).is_some_and(|o| o.1.contains(&pitch));
+        self.tentative.as_ref().is_some_and(|&(w, _)| has(w))
+            || ((r.index <= stopped || !restart.paused)
+                && ((r.index >= stopped && has(r.index)) || has(r.index + 1)))
+    }
+
+    /// A key after the chord `restart` was noted at, not going on from
+    /// there: if the two make a pair of onsets just before where the player
+    /// was, they went back to replay them. The follower then goes back too,
+    /// as if those were the onsets played.
+    fn go_back(&mut self, restart: &Restart, pitch: u8, t: Instant) -> bool {
         let Some(stopped) = restart.was.reached.map(|r| r.index + 1) else {
             return false;
         };
-        let has = |i: usize| self.onsets.get(i).is_some_and(|o| o.1.contains(&pitch));
-        let goes_on = self.tentative.as_ref().is_some_and(|&(w, _)| has(w))
-            || ((r.index <= stopped || !restart.paused) && (has(r.index) || has(r.index + 1)));
-        if goes_on {
-            return false;
-        }
         // The earliest onset the player may have gone back to.
         let stopped = stopped.min(self.onsets.len() - 1);
         let bar = self
@@ -1101,10 +1182,75 @@ mod tests {
         // A chord with one wrong key, played again right half a beat later.
         let c = frere_jacques("9-10");
         let on = chords(&c);
-        let mut played = vec![on[0].clone(), (1.0, vec![69, 43]), (1.5, on[1].1.clone())];
-        played.extend(on[2..].iter().map(|(b, p)| (b + 0.5, p.clone())));
+        // Either hand may land first.
+        for again in [vec![67, 43], vec![43, 67]] {
+            let mut played = vec![on[0].clone(), (1.0, vec![69, 43]), (1.5, again.clone())];
+            played.extend(on[2..].iter().map(|(b, p)| (b + 0.5, p.clone())));
+            let end = ended_at(&c, &played).unwrap();
+            assert!(
+                (end - 9.5).abs() < 0.1,
+                "{again:?}: ended at beat {end}, due 9.5"
+            );
+        }
+    }
+
+    #[test]
+    fn a_replay_after_a_slip_and_a_pause_that_fits_a_skip_is_still_a_replay() {
+        // Bars 3-4 are the same bar twice. A slip on the third chord, held,
+        // a pause of two beats, then bar 3 again, soon enough after the slip
+        // to be bar 4 had the player skipped the fourth chord; a breath,
+        // then bar 4.
+        let c = frere_jacques("3-4");
+        let on = chords(&c);
+        let wrong = on[2].1.iter().map(|p| p + 1).collect();
+        let mut played = vec![on[0].clone(), on[1].clone(), (2.0, wrong)];
+        played.extend(on[..4].iter().map(|(b, p)| (b + 5.0, p.clone())));
+        let mut f = Follower::new(&c);
+        let t0 = Instant::now();
+        f.start_at(t0);
+        let beat = c.beat.as_secs_f64();
+        for (b, ps) in &played {
+            for (k, &p) in ps.iter().enumerate() {
+                f.note_on(t0 + Duration::from_secs_f64(b * beat + 0.01 * k as f64), p);
+            }
+        }
+        let r = f.reached.unwrap();
+        assert_eq!((r.index, r.guessed), (3, false));
+        played.extend(on[4..].iter().map(|(b, p)| (b + 5.1, p.clone())));
         let end = ended_at(&c, &played).unwrap();
-        assert!((end - 9.5).abs() < 0.1, "ended at beat {end}, due 9.5");
+        assert!((end - 14.1).abs() < 0.1, "ended at beat {end}, due 14.1");
+    }
+
+    #[test]
+    fn after_a_pause_the_onset_before_can_be_replayed() {
+        let c = schumann(120.0);
+        let mut f = Follower::new(&c);
+        let t0 = Instant::now();
+        f.start_at(t0);
+        let play = |f: &mut Follower, i: usize, t: Instant| {
+            for (k, &p) in c.onsets[i].pitches.iter().enumerate() {
+                f.note_on(t + Duration::from_millis(10 * k as u64), p);
+            }
+        };
+        play(&mut f, 0, t0);
+        play(&mut f, 1, t0 + c.onsets[1].at);
+        let again = t0 + c.onsets[1].at + Duration::from_secs(2);
+        play(&mut f, 0, again);
+        play(&mut f, 1, again + c.onsets[1].at);
+        let r = f.reached.unwrap();
+        assert_eq!((r.index, r.guessed), (1, false));
+    }
+
+    #[test]
+    fn a_replay_is_seen_when_its_second_chord_starts_with_a_wrong_key() {
+        // As above, but the replay's second chord has a wrong key first.
+        let c = frere_jacques("9-10");
+        let on = chords(&c);
+        let mut played = vec![on[0].clone(), (1.0, vec![69, 43])];
+        played.extend(on.iter().map(|(b, p)| (b + 4.0, p.clone())));
+        played[3].1 = vec![68, 67, 43];
+        let end = ended_at(&c, &played).unwrap();
+        assert!((end - 13.0).abs() < 0.1, "ended at beat {end}, due 13");
     }
 
     #[test]
