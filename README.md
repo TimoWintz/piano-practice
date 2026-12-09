@@ -79,8 +79,9 @@ its first notes, then:
    the window, engraved larger, with the line you are on kept at the top
    and the next one below it; a strip above it shows the count, the bar you
    are at (also marked on the score) and Stop. It follows your playing at your own
-   speed, without stalling on a wrong note and waiting while you pause; with
-   the metronome on, it keeps to the tempo instead. The take ends by itself
+   speed, without stalling on a wrong note, waiting while you pause and
+   going back with you when you replay a passage after a slip; with the
+   metronome on, it keeps to the tempo instead. The take ends by itself
    one beat after the segment's last bar, at your speed, or sooner when you
    press Stop (or Space) or stop playing for 4 s. The tempo (− and +,
    held to step on), the count-in, *Cold attempt* and a metronome are
