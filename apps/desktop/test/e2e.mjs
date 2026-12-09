@@ -3,7 +3,7 @@
 // It records a take, checks the report colours the right notes, and corrects
 // the report: the grade, a finding, and a slip placed by clicking the score.
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 // Playwright is not a dependency of the app; use the one installed globally.
@@ -563,6 +563,47 @@ await shot("14-profiles", prof);
 await prof.keyboard.press("Escape");
 check(await prof.locator("#profiles").isHidden(), "Escape closes Profiles");
 await prof.close();
+
+// A segment of more lines than the pane shows at once: The Reaper's bars
+// 1–4 stretched to bars 1–16, four lines when engraved large. The score
+// never scrolls during the take: the line being played and the next are
+// shown, taking turns above and below.
+const fixtures = JSON.parse(readFileSync(new URL("./fixtures.json", import.meta.url), "utf8"));
+const long = fixtures.segments.find((s) => s.segment_id === 1);
+const labels = fixtures.scores[long.title].score_bars.map((b) => b.label);
+long.bars = labels.slice(0, 16).map((bar, measure) => ({ bar, measure, passes: [1] }));
+long.cue.bars = labels.slice(0, 16).map((bar, measure) => ({ bar, beat_type: 8, beats: 6, measure, pass: 1, start: measure * 1.8 }));
+long.cue.length = 16 * 1.8;
+const lines = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: shots ? 2 : 1 });
+lines.on("pageerror", (e) => errors.push(String(e)));
+await lines.route(/fixtures\.json/, (r) => r.fulfill({ contentType: "text/javascript", body: `export default ${JSON.stringify(fixtures)};` }));
+await lines.goto(url);
+await openSegment(lines, "The Reaper", "Bars 1–4");
+await lines.locator("#panel .record").click();
+await lines.waitForSelector("#score .now-bar", { timeout: 15000 });
+// The lines in view, top to bottom, by their first bar, and whether the
+// pane scrolls.
+const inView = () =>
+  lines.locator("#score").evaluate((s) => {
+    const shown = [...s.querySelectorAll("g.system")].filter((g) => g.getBoundingClientRect().height > 0);
+    shown.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+    const first = shown.map((g) => g.querySelector("g.measure").getAttribute("data-n")).join(",");
+    return { first, scrolls: s.scrollHeight > s.clientHeight || s.scrollTop > 0, staves: shown.map((g) => Math.round(g.querySelector("g.staff").getBoundingClientRect().top)) };
+  });
+const atBar = (n) => lines.waitForFunction((b) => document.querySelector(".bar-label")?.textContent === `Bar ${b}`, String(n), { timeout: 30000 });
+const start = await inView();
+check(start.first === "1,5" && !start.scrolls, `a long segment starts on its first two lines, without scrolling (${JSON.stringify(start)})`);
+await atBar(5);
+await lines.waitForTimeout(400);
+const second = await inView();
+check(second.first === "10,5" && !second.scrolls, `on the second line, the third takes the first's place above it (${JSON.stringify(second)})`);
+check(second.staves[1] === start.staves[1], `and the line being played has not moved (${JSON.stringify([start.staves, second.staves])})`);
+await shot("15-two-lines", lines);
+await atBar(10);
+await lines.waitForTimeout(400);
+const third = await inView();
+check(third.first === "10,15" && !third.scrolls, `on the third line, the fourth goes below it (${JSON.stringify(third)})`);
+await lines.close();
 
 check((await page.evaluate(() => window.emptyLists)) === 0, "the list of pieces never showed up empty");
 check(errors.length === 0, `no errors in the page ${errors.join("; ")}`);
