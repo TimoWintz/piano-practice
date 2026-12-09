@@ -576,6 +576,7 @@ long.cue.bars = labels.slice(0, 16).map((bar, measure) => ({ bar, beat_type: 8, 
 long.cue.length = 16 * 1.8;
 const lines = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: shots ? 2 : 1 });
 lines.on("pageerror", (e) => errors.push(String(e)));
+lines.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 await lines.route(/fixtures\.json/, (r) => r.fulfill({ contentType: "text/javascript", body: `export default ${JSON.stringify(fixtures)};` }));
 await lines.goto(url);
 await openSegment(lines, "The Reaper", "Bars 1–4");
@@ -588,7 +589,9 @@ const inView = () =>
     const shown = [...s.querySelectorAll("g.system")].filter((g) => g.getBoundingClientRect().height > 0);
     shown.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
     const first = shown.map((g) => g.querySelector("g.measure").getAttribute("data-n")).join(",");
-    return { first, scrolls: s.scrollHeight > s.clientHeight || s.scrollTop > 0, staves: shown.map((g) => Math.round(g.querySelector("g.staff").getBoundingClientRect().top)) };
+    // Bars of the segment on the lines in view whose shading has no size.
+    const unshaded = shown.flatMap((g) => [...g.querySelectorAll(".band")]).filter((r) => !(r.getBoundingClientRect().width > 0)).length;
+    return { first, scrolls: s.scrollHeight > s.clientHeight || s.scrollTop > 0, unshaded, staves: shown.map((g) => Math.round(g.querySelector("g.staff").getBoundingClientRect().top)) };
   });
 const atBar = (n) => lines.waitForFunction((b) => document.querySelector(".bar-label")?.textContent === `Bar ${b}`, String(n), { timeout: 30000 });
 const start = await inView();
@@ -603,6 +606,24 @@ await atBar(10);
 await lines.waitForTimeout(400);
 const third = await inView();
 check(third.first === "10,15" && !third.scrolls, `on the third line, the fourth goes below it (${JSON.stringify(third)})`);
+await atBar(15);
+await lines.waitForTimeout(400);
+const last = await inView();
+check(last.first === "10,15" && !last.scrolls && JSON.stringify(last.staves) === JSON.stringify(third.staves), `on the last line, the one before it stays above (${JSON.stringify(last)})`);
+// The preview has no recorded take for this segment: the take ends with
+// a message, and Record is back.
+await lines.waitForSelector("#panel .record", { timeout: 15000 });
+// A second take reuses the take's engraving, left on the last two lines:
+// it starts on the first two again, every bar of the segment shaded.
+await lines.locator("#panel .record").click();
+await lines.waitForSelector("#score .now-bar", { timeout: 15000 });
+const again = await inView();
+check(again.first === "1,5" && !again.scrolls && again.unshaded === 0, `a second take starts on the first two lines, shaded (${JSON.stringify(again)})`);
+await atBar(10);
+await lines.waitForTimeout(400);
+const later = await inView();
+check(later.first === "10,15" && later.unshaded === 0, `and its later lines are shaded too (${JSON.stringify(later)})`);
+await lines.locator("#panel .stop").click();
 await lines.close();
 
 check((await page.evaluate(() => window.emptyLists)) === 0, "the list of pieces never showed up empty");

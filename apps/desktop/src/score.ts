@@ -149,6 +149,7 @@ export class ScoreView {
     this.marks = [];
     this.markers = [];
     this.now = null;
+    this.line = 0;
     if (newScore) this.status("Engraving the score…");
     try {
       await this.render();
@@ -276,6 +277,10 @@ export class ScoreView {
     if (!pages) return;
     pages.querySelectorAll(".band, .now-bar").forEach((r) => r.remove());
     pages.querySelectorAll(".other-hand").forEach((g) => g.classList.remove("other-hand"));
+    // A take's layer kept from the last take still hides the lines it was
+    // not at, and a hidden line has no box to shade (WebKit and Firefox):
+    // all are shown to be measured, and arranged again just after.
+    pages.querySelectorAll("g.system.off").forEach((g) => g.classList.remove("off"));
     this.shade();
     this.dimOtherHand();
     this.drawMarks();
