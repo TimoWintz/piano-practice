@@ -48,3 +48,5 @@ midir = "0.10"
 chrono = "0.4"
 dirs = "5"
 tempfile = "3"
+# TypeScript types for the desktop window, generated from the Rust ones.
+ts-rs = { version = "12", features = ["no-serde-warnings"] }

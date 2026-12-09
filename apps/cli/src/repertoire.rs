@@ -32,9 +32,16 @@ impl Filter {
 
     fn query(&self, sort: Sort) -> Result<Query> {
         let q = Query {
-            levels: self.level.as_deref().map(parse_levels).transpose()?,
+            levels: self
+                .level
+                .as_deref()
+                .map(parse_levels)
+                .transpose()?
+                .unwrap_or_default(),
             tags: self.tags.clone(),
             text: self.search.clone(),
+            // The repertoire does not know the log: `list` filters by it.
+            added: None,
             sort,
         };
         q.validate()?;

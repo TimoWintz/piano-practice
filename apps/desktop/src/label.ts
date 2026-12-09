@@ -60,8 +60,8 @@ export function fmtBeat(b: number): string {
 export function describeSlip(s: Slip): string {
   const what = SLIP_KINDS.find((k) => k.kind === s.kind)?.label ?? s.kind;
   let where = `bar ${s.bar}`;
-  if (s.beat !== undefined) where += ` beat ${fmtBeat(s.beat)}`;
-  if (s.pass !== undefined) where += ` (pass ${s.pass})`;
+  if (s.beat != null) where += ` beat ${fmtBeat(s.beat)}`;
+  if (s.pass != null) where += ` (pass ${s.pass})`;
   return `${what}, ${where}`;
 }
 

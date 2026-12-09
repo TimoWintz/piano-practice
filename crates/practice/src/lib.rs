@@ -2,6 +2,7 @@
 //! segment, cue and record a take, evaluate and save it, and label it with
 //! the player's own judgement.
 
+pub mod app;
 pub mod capture;
 pub mod catalogue;
 pub mod cue;

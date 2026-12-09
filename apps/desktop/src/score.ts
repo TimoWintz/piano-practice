@@ -1,14 +1,15 @@
 // The score pane: Verovio engraves the whole piece with every bar numbered,
 // the segment's bars are shaded, the hand a one-hand segment leaves out is
 // greyed, the bar being played is marked during a take, and a take's
-// results are drawn on the notes. Tapping a note or a bar reports where, for
+// results are drawn on the notes. During a take only the segment's bars
+// are shown, engraved large; each size is engraved once (the take's ahead
+// of time) and kept, and the shading and marks are redrawn on it. Tapping a note or a bar reports where, for
 // labelling; tapping a coloured note or a marker reports which, for the report.
 
 import createVerovioModule from "verovio/wasm";
 import { VerovioToolkit } from "verovio/esm";
-import { engravedNotes, mapNotes, verovioQuery, type NoteMap } from "./notemap";
-import { withAccidentals } from "./accidentals";
-import type { Engraving, NoteEntry } from "./types";
+import { elementId, engravable, mapNotes } from "./notemap";
+import type { Engraving, Marker, NoteEntry, NoteMark } from "./types";
 import type { ScoreSpot } from "./label";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -19,41 +20,48 @@ function getToolkit(): Promise<VerovioToolkit> {
   return toolkit;
 }
 
-export type NoteMarkStatus = "wrong" | "missed" | "unplayed";
+/** A take's mark or marker on the score: a written note, or a finding
+ * drawn above its bar. */
+export type ScoreTarget = { note: number } | { finding: number };
 
-/** A written note coloured by a take's result. */
-export interface NoteMark {
-  noteId: number;
-  status: NoteMarkStatus;
-  title: string;
-}
-
-/** A finding that has no written note: drawn above the bar at its beat. */
-export interface Marker {
+/** One engraving of the open score at one size: its pages, kept while the
+ * other size is shown, so going back and forth draws nothing anew. */
+interface Layer {
+  pages: HTMLDivElement;
+  /** What it was engraved for: the score as loaded, the size and the bars. */
   key: string;
-  kind: "extra" | "hesitation" | "stop" | "restart";
-  /** Index of the written measure. */
-  measure: number;
-  beat: number;
-  text: string;
-  title: string;
+  width: number;
+  /** Written index of its first bar: a take's has only the segment's bars. */
+  first: number;
+  measures: SVGGElement[];
 }
+
+type Size = "normal" | "large";
 
 export class ScoreView {
   private view: Engraving | null = null;
   private xml = "";
-  private map: NoteMap | null = null;
+  /** Counts scores loaded into the toolkit: each load makes new ids. */
+  private loads = 0;
+  /** The bars the toolkit lays out (Verovio's measureRange), "" for all. */
+  private selected = "";
   private notesById = new Map<number, NoteEntry>();
-  private width = 0;
+  /** The id each written note's drawing has (see notemap.ts), both ways. */
+  private svgIds = new Map<number, string>();
+  private noteOfSvg = new Map<string, number>();
+  private layers: Partial<Record<Size, Layer>> = {};
+  /** The layer in the pane, if one is. */
+  private shown: Layer | null = null;
   private marks: NoteMark[] = [];
   private markers: Marker[] = [];
   /** Written measure the take is at, if one is running. */
   private now: number | null = null;
   private resizeTimer = 0;
+  private prepareTimer = 0;
   /** Called with the bar (and beat, for a note) the player clicked. */
   onSpot: ((spot: ScoreSpot) => void) | null = null;
   /** Called, outside labelling, with a take's mark the player tapped. */
-  onMark: ((target: { noteId?: number; markerKey?: string }) => void) | null = null;
+  onMark: ((target: ScoreTarget) => void) | null = null;
   /** How far from a note a tap still hits it: wider for a finger. */
   private reach = 14;
   /** Engraved large, for reading while playing. */
@@ -63,12 +71,17 @@ export class ScoreView {
   /** Serialises renders so concurrent calls never interleave on the shared Verovio toolkit. */
   private renderQueue: Promise<void> = Promise.resolve();
 
-  constructor(private el: HTMLElement) {
+  /** `largeWidth`: how wide the pane will be during a take, for engraving
+   * the take's layer ahead of it. */
+  constructor(
+    private el: HTMLElement,
+    private largeWidth: () => number = () => el.clientWidth,
+  ) {
     new ResizeObserver(() => {
       clearTimeout(this.resizeTimer);
       this.resizeTimer = window.setTimeout(() => {
         // A hidden pane (the pieces are shown) has no width to lay out for.
-        if (this.view && this.el.clientWidth > 0 && Math.abs(this.el.clientWidth - this.width) >= 24) void this.render();
+        if (this.view && this.el.clientWidth > 0 && !fits(this.shown, this.el.clientWidth)) void this.render();
       }, 200);
     }).observe(el);
     el.addEventListener("pointerdown", (e) => (this.reach = e.pointerType === "mouse" ? 14 : 32));
@@ -84,8 +97,10 @@ export class ScoreView {
     return this.el.classList.contains("picking");
   }
 
-  /** Engrave the score large, for a take, or back at its usual size. The
-   * promise settles once it is drawn at that size, in view. */
+  /** Show the score large, for a take (the segment's bars only), or back at
+   * its usual size. Each size is engraved once and kept, so a take neither
+   * starts nor ends with the whole score engraved again. The promise
+   * settles once it is drawn at that size, in view. */
   setLarge(on: boolean): Promise<void> {
     if (on === this.large) return this.layout;
     this.large = on;
@@ -99,11 +114,11 @@ export class ScoreView {
   }
 
   private status(text: string) {
-    this.el.innerHTML = "";
+    this.shown = null;
     const d = document.createElement("div");
     d.className = "status";
     d.textContent = text;
-    this.el.append(d);
+    this.el.replaceChildren(d);
   }
 
   async show(view: Engraving): Promise<void> {
@@ -127,18 +142,64 @@ export class ScoreView {
   private render(): Promise<void> {
     const next = this.renderQueue.then(() => this.doRender());
     this.renderQueue = next.catch(() => {});
+    if (!this.large) this.prepareLarge();
     return next;
+  }
+
+  /** Engrave the take's layer while nothing else happens, so Record does
+   * not wait for it. */
+  private prepareLarge() {
+    clearTimeout(this.prepareTimer);
+    this.prepareTimer = window.setTimeout(() => {
+      const view = this.view;
+      if (!view?.bars.length || this.large) return;
+      this.renderQueue = this.renderQueue
+        .then(async () => {
+          if (this.view !== view || this.large) return;
+          this.layerFor(await getToolkit(), view, "large", this.largeWidth());
+        })
+        .catch(() => {});
+    }, 400);
   }
 
   private async doRender(): Promise<void> {
     const tk = await getToolkit();
     const view = this.view;
     if (!view) return;
-    const width = Math.max(this.el.clientWidth, 320);
-    this.width = width;
+    const size = this.large ? "large" : "normal";
+    const kept = this.layers[size];
+    const layer = this.layerFor(tk, view, size, this.el.clientWidth);
+    if (layer !== kept && size === "normal") {
+      // Every note of the table should be drawn. Notes drawn that the table
+      // has not (grace notes, which are not played for a grade) are expected.
+      const missing = mapNotes(view.notes, layer.pages).unmatchedNotes;
+      if (missing.length) console.warn("notes not found on the engraving", missing);
+    }
+    this.notesById = new Map(view.notes.map((n) => [n.id, n]));
+    this.svgIds = new Map(view.notes.map((n) => [n.id, elementId(n.element)]));
+    this.noteOfSvg = new Map(view.notes.map((n) => [elementId(n.element), n.id]));
+    if (this.shown !== layer) {
+      this.el.replaceChildren(layer.pages);
+      this.shown = layer;
+    }
+    this.decorate();
+  }
+
+  /** The layer of this size for the view, engraved now unless the one kept
+   * still fits. */
+  private layerFor(tk: VerovioToolkit, view: Engraving, size: Size, paneWidth: number): Layer {
+    if (view.xml !== this.xml) {
+      // A new score: its ids are new, and nothing kept is of use.
+      this.layers = {};
+      this.shown = null;
+    }
+    const width = Math.max(paneWidth, 320);
+    const range = size === "large" ? barRange(view) : null;
+    const kept = this.layers[size];
+    if (view.xml === this.xml && kept && kept.key === layerKey(this.loads, size, range) && fits(kept, width)) return kept;
     // The page is as wide as the pane, in Verovio's units: the same number
     // of bars per line at any window size, and larger when large.
-    const units = this.large ? 1700 : 2100;
+    const units = size === "large" ? 1700 : 2100;
     const scale = Math.max(26, Math.min(90, Math.round((width * 100) / units)));
     tk.setOptions({
       scale,
@@ -157,37 +218,64 @@ export class ScoreView {
     });
     const fresh = view.xml !== this.xml;
     if (fresh) {
-      if (!tk.loadData(withAccidentals(view.xml))) throw new Error("Verovio could not read this score");
+      if (!tk.loadData(engravable(view.xml))) throw new Error("Verovio could not read this score");
       this.xml = view.xml;
-    } else {
-      tk.redoLayout();
+      this.loads++;
+      this.selected = "";
     }
+    // Verovio counts bars from 1, in document order.
+    const select = range ? `${range[0] + 1}-${range[1] + 1}` : "";
+    if (select !== this.selected) {
+      tk.select(select ? { measureRange: select } : {});
+      this.selected = select;
+    }
+    if (!fresh || select) tk.redoLayout();
     let svg = "";
     for (let p = 1; p <= tk.getPageCount(); p++) svg += tk.renderToSVG(p);
-    this.el.innerHTML = svg;
-    if (fresh || !this.map) {
-      tk.renderToTimemap();
-      this.map = mapNotes(view.notes, engravedNotes(this.el, verovioQuery(tk)));
-      if (this.map.unmatchedNotes.length || this.map.unmatchedEngraved.length) {
-        console.warn("notes not found on the engraving", this.map.unmatchedNotes, this.map.unmatchedEngraved);
-      }
-    }
-    this.notesById = new Map(view.notes.map((n) => [n.id, n]));
+    const pages = document.createElement("div");
+    pages.className = `pages ${size}`;
+    pages.innerHTML = svg;
+    const layer: Layer = {
+      pages,
+      key: layerKey(this.loads, size, range),
+      width,
+      first: range ? range[0] : 0,
+      measures: [...pages.querySelectorAll<SVGGElement>("g.measure")],
+    };
+    this.layers[size] = layer;
+    return layer;
+  }
+
+  /** Draw the segment, the other hand, the take's results and the bar being
+   * played on the layer shown, in place of what it had. */
+  private decorate() {
+    const pages = this.shown?.pages;
+    if (!pages) return;
+    pages.querySelectorAll(".band, .now-bar").forEach((r) => r.remove());
+    pages.querySelectorAll(".other-hand").forEach((g) => g.classList.remove("other-hand"));
     this.shade();
     this.dimOtherHand();
     this.drawMarks();
     this.drawNow(false);
   }
 
-  private measures(): SVGGElement[] {
-    return [...this.el.querySelectorAll<SVGGElement>("g.measure")];
+  /** The bar with this written index, if the layer shown has it. */
+  private measure(index: number): SVGGElement | undefined {
+    const l = this.shown;
+    return l && index >= l.first ? l.measures[index - l.first] : undefined;
+  }
+
+  /** The written index of an engraved bar. */
+  private measureIndex(m: Element): number {
+    const l = this.shown;
+    const i = l ? l.measures.indexOf(m as SVGGElement) : -1;
+    return i < 0 ? -1 : l!.first + i;
   }
 
   private shade() {
     const view = this.view!;
-    const ms = this.measures();
     for (const b of view.bars) {
-      const m = ms[b.measure];
+      const m = this.measure(b.measure);
       if (!m) continue;
       const box = staffBox(m);
       const pad = box.height * 0.12;
@@ -211,7 +299,7 @@ export class ScoreView {
   private drawNow(scroll: boolean) {
     this.el.querySelectorAll(".now-bar").forEach((r) => r.remove());
     if (this.now === null) return;
-    const m = this.measures()[this.now];
+    const m = this.measure(this.now);
     if (!m) return;
     const box = staffBox(m);
     const pad = box.height * 0.12;
@@ -257,14 +345,14 @@ export class ScoreView {
   }
 
   private scrollToSegment() {
-    const first = this.view && this.measures()[this.view.bars[0]?.measure ?? -1];
+    const first = this.view && this.measure(this.view.bars[0]?.measure ?? -1);
     if (!first) return;
     if (this.large) this.scrollToTop(first.closest("g.system") ?? first, "auto");
     else first.scrollIntoView({ block: "center" });
   }
 
   private noteEl(noteId: number): SVGGElement | null {
-    const id = this.map?.toSvg.get(noteId);
+    const id = this.svgIds.get(noteId);
     return id ? this.el.querySelector<SVGGElement>(`#${CSS.escape(id)}`) : null;
   }
 
@@ -281,7 +369,7 @@ export class ScoreView {
       n.classList.remove("n-wrong", "n-missed", "n-unplayed");
     });
     for (const mark of this.marks) {
-      const n = this.noteEl(mark.noteId);
+      const n = this.noteEl(mark.note);
       if (!n) continue;
       n.classList.add(`n-${mark.status}`);
       const t = document.createElementNS(SVG_NS, "title");
@@ -289,16 +377,15 @@ export class ScoreView {
       t.textContent = mark.title;
       n.prepend(t);
     }
-    const ms = this.measures();
     for (const mk of this.markers) {
-      const m = ms[mk.measure];
+      const m = this.measure(mk.measure);
       if (!m) continue;
       const box = m.getBBox();
       const h = Math.max(box.height, 600);
       const x = this.xForBeat(mk.measure, mk.beat, box);
       const g = document.createElementNS(SVG_NS, "g");
       g.setAttribute("class", `mk marker marker-${mk.kind}`);
-      g.dataset.key = mk.key;
+      g.dataset.finding = String(mk.finding);
       const line = document.createElementNS(SVG_NS, "line");
       line.setAttribute("x1", String(x));
       line.setAttribute("x2", String(x));
@@ -353,11 +440,8 @@ export class ScoreView {
   }
 
   /** Bring a note or marker into view and make it blink. */
-  flash(target: { noteId?: number; markerKey?: string }) {
-    const el =
-      target.noteId !== undefined
-        ? this.noteEl(target.noteId)
-        : this.el.querySelector<SVGGElement>(`.marker[data-key="${CSS.escape(target.markerKey ?? "")}"]`);
+  flash(target: ScoreTarget) {
+    const el = "note" in target ? this.noteEl(target.note) : this.el.querySelector<SVGGElement>(`.marker[data-finding="${target.finding}"]`);
     if (!el) return;
     el.scrollIntoView({ block: "center", behavior: "smooth" });
     el.classList.remove("flash");
@@ -377,7 +461,7 @@ export class ScoreView {
     // Blank paper between the staff lines belongs to the bar around it.
     const m =
       target.closest("g.measure") ??
-      this.measures().find((g) => {
+      this.shown?.measures.find((g) => {
         const r = g.getBoundingClientRect();
         return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
       }) ??
@@ -385,14 +469,14 @@ export class ScoreView {
     // A click on a note, or close enough to one in the same bar.
     let note = target.closest("g.note");
     if (!note && m) note = nearest(m.querySelectorAll("g.note"), e.clientX, e.clientY, this.reach);
-    const noteId = note ? this.map?.toNote.get(note.id) : undefined;
+    const noteId = note ? this.noteOfSvg.get(note.id) : undefined;
     const n = noteId !== undefined ? this.notesById.get(noteId) : undefined;
     if (n) {
       this.onSpot({ bar: n.bar, beat: n.beat });
       return;
     }
     if (!m) return;
-    const index = this.measures().indexOf(m as SVGGElement);
+    const index = this.measureIndex(m);
     const info = this.view.score_bars[index];
     if (info) this.onSpot({ bar: info.label });
   }
@@ -408,12 +492,30 @@ export class ScoreView {
       nearest(this.el.querySelectorAll(".marker"), x, y, this.reach);
     if (!hit) return;
     if (hit.classList.contains("marker")) {
-      this.onMark({ markerKey: (hit as SVGGElement).dataset.key });
+      this.onMark({ finding: Number((hit as SVGGElement).dataset.finding) });
       return;
     }
-    const noteId = this.map?.toNote.get(hit.id);
-    if (noteId !== undefined) this.onMark({ noteId });
+    const note = this.noteOfSvg.get(hit.id);
+    if (note !== undefined) this.onMark({ note });
   }
+}
+
+function layerKey(loads: number, size: Size, range: [number, number] | null): string {
+  return `${loads}|${size}|${range ? range.join("-") : "all"}`;
+}
+
+/** Whether a layer engraved at its width still does for the pane's: a few
+ * pixels either way change nothing worth engraving again for. */
+function fits(layer: Layer | null | undefined, width: number): boolean {
+  return !!layer && Math.abs(Math.max(width, 320) - layer.width) < 24;
+}
+
+/** The written bars a take's layer shows: the first to the last of the
+ * segment's, in document order. */
+function barRange(view: Engraving): [number, number] | null {
+  if (!view.bars.length) return null;
+  const ms = view.bars.map((b) => b.measure);
+  return [Math.min(...ms), Math.max(...ms)];
 }
 
 /** The box of a bar's staff lines, leaving out what sticks out of them. */

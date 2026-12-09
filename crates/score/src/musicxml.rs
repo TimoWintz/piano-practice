@@ -324,6 +324,7 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
                             } else {
                                 notes.len() as u32
                             }),
+                            element: element_id,
                             measure: mi,
                             offset: onset,
                             duration: dur,

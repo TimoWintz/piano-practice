@@ -5,12 +5,13 @@ use anyhow::{bail, Result};
 use eval::Finding;
 use score::{parse_pitch, pitch_name};
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// An event someone expects at a score position.
 ///
 /// `beat` and `pass` are optional: a player who only remembers the bar
 /// writes the bar, and a bar that is not repeated needs no pass.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct Annotated {
     /// `wrong_note`, `missed_note`, `extra_note`, `pitch` (any of those

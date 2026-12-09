@@ -848,6 +848,15 @@ input[type="checkbox"]:checked::after {
   margin-top: 12px;
 }
 
+/* A take's notices, under the strip: none yet, no gap. */
+#panel > .notices:empty {
+  display: none;
+}
+
+.notices > * + * {
+  margin-top: 12px;
+}
+
 #panel h3 {
   font-size: 0.95rem;
   margin: 20px 0 6px;

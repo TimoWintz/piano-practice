@@ -21,7 +21,7 @@ const EXT: &str = "sqlite3";
 /// The longest name accepted, in characters.
 pub const MAX_NAME: usize = 40;
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, ts_rs::TS)]
 pub struct Profile {
     /// `default`, or the stem of its file under `profiles/`.
     pub id: String,

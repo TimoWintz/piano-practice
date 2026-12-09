@@ -5,8 +5,9 @@ use crate::pipeline::Loaded;
 use score::{pitch_name, Hand, Q};
 use serde::Serialize;
 use std::time::Duration;
+use ts_rs::TS;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TS)]
 pub struct FirstNotes {
     /// `bar 5 beat 1 (pass 1)`
     pub position: String,
@@ -17,7 +18,7 @@ pub struct FirstNotes {
 }
 
 /// A bar of the segment in playing order, and when it starts.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
 pub struct CueBar {
     /// Written measure index.
     pub measure: usize,
@@ -29,6 +30,7 @@ pub struct CueBar {
     pub beats: u32,
     pub beat_type: u32,
     /// After the segment's first beat, at the target tempo.
+    #[ts(type = "number")]
     #[serde(with = "secs")]
     pub start: Duration,
 }
@@ -89,7 +91,7 @@ impl TimeMap {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TS)]
 pub struct Cue {
     /// `Segment 2: The Reaper's Song, Album for the Young op. 68 no. 18, bars 5–8, first time`
     pub heading: String,
@@ -97,6 +99,7 @@ pub struct Cue {
     pub beat_type: u32,
     pub target_bpm: f64,
     pub first: Option<FirstNotes>,
+    #[ts(type = "number")]
     #[serde(with = "secs")]
     pub beat: Duration,
     pub beats_per_bar: u32,
@@ -105,6 +108,7 @@ pub struct Cue {
     /// From the first count-in click to the segment's start. A whole number
     /// of beats, unless the segment opens with a pickup shorter than a beat
     /// or starting between beats: then it starts off the last click.
+    #[ts(type = "number")]
     #[serde(with = "secs")]
     pub lead_in: Duration,
     count_in_bars: u32,
@@ -114,10 +118,12 @@ pub struct Cue {
     /// The segment's bars in playing order, repeats unfolded.
     pub bars: Vec<CueBar>,
     /// From the segment's first beat to the end of its last bar.
+    #[ts(type = "number")]
     #[serde(with = "secs")]
     pub length: Duration,
     /// When the first note is due after the segment's first beat (later
     /// than the beat if the segment opens with a rest).
+    #[ts(type = "number")]
     #[serde(with = "secs")]
     pub first_onset: Duration,
     /// The segment's onsets in order, for following the player.
