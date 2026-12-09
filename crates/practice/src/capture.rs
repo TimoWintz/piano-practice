@@ -16,8 +16,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
+use ts_rs::TS;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum ClickSound {
     /// A short high piano note (any digital piano plays it)
@@ -40,7 +41,7 @@ impl ClickSound {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(default)]
 pub struct CaptureSettings {
     /// MIDI input: port index or part of its name; `None` takes the only one.
@@ -75,7 +76,7 @@ impl Default for CaptureSettings {
 }
 
 /// What happens during a take, in order.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum CaptureEvent {
     /// The input is open and recording; notes played from now on count.

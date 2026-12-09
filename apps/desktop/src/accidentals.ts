@@ -63,7 +63,13 @@ export function withAccidentals(xml: string): string {
   if (!xml.includes("<alter") && !/<fifths>\s*-?[1-9]/.test(xml)) return xml;
   const doc = new DOMParser().parseFromString(xml, "application/xml");
   if (doc.getElementsByTagName("parsererror").length) return xml;
-  if (doc.documentElement.localName !== "score-partwise") return xml;
+  return addAccidentals(doc) ? new XMLSerializer().serializeToString(doc) : xml;
+}
+
+/** Add an <accidental> to every note of a parsed score that needs one;
+ * whether any was added. */
+export function addAccidentals(doc: Document): boolean {
+  if (doc.documentElement.localName !== "score-partwise") return false;
   let changed = false;
   for (const part of doc.documentElement.children) {
     if (part.localName !== "part") continue;
@@ -146,5 +152,5 @@ export function withAccidentals(xml: string): string {
       }
     }
   }
-  return changed ? new XMLSerializer().serializeToString(doc) : xml;
+  return changed;
 }

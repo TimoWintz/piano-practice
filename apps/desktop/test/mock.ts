@@ -9,7 +9,7 @@
 import fixtures from "./fixtures.json";
 import { fixtureViews } from "./fixtureviews";
 import type { Backend, TakeHandlers } from "../src/api";
-import type { Library, PieceView, Profiles, Review, Saved, TakeResult, TakeSummary } from "../src/types";
+import type { Library, LibraryPiece, PieceView, Profiles, Query, Review, Saved, SegmentSummary, TakeResult, TakeSummary } from "../src/types";
 
 interface FixtureTake {
   segment: number;
@@ -22,7 +22,6 @@ export function mockBackend(): Backend {
   const pool = fixtures.takes as unknown as FixtureTake[];
   let handlers: TakeHandlers | null = null;
   let stop: (() => void) | null = null;
-  const bundled = "The Reaper's Song, Album for the Young op. 68 no. 18";
   // Each profile is a log of its own: what it added, its takes and their
   // reviews. The first has the fixtures' pieces; a new one has nothing.
   interface MockProfile {
@@ -35,7 +34,7 @@ export function mockBackend(): Backend {
     /** Has the scores the fixtures' other segments come from (imported with the CLI). */
     imported: boolean;
   }
-  const profiles: MockProfile[] = [{ id: "default", name: "Default", added: new Set([bundled]), recorded: [], reviews: new Map(), imported: true }];
+  const profiles: MockProfile[] = [{ id: "default", name: "Default", added: new Set(["schumann-op68-18"]), recorded: [], reviews: new Map(), imported: true }];
   let open = profiles[0];
   const listing = (): Profiles => ({
     current: open.id,
@@ -53,77 +52,51 @@ export function mockBackend(): Backend {
     if (stop) throw new Error("Stop the take before changing profile.");
   };
 
+  /** The fixtures' library as the open profile has it: what it added, and
+   * the takes recorded here on each segment and variant. */
+  const library = async (): Promise<Library> => {
+    const base = fixtures.library as unknown as Library;
+    const pieces: LibraryPiece[] = base.pieces
+      .filter((p) => p.id !== null || open.imported)
+      .map((p) => {
+        const added = p.id === null || open.added.has(p.id);
+        const groups = (added ? p.groups : []).map((g) => {
+          const variants = g.variants.map((v) => {
+            const mine = open.recorded.filter((t) => t.segment === v.id);
+            const last = mine[mine.length - 1];
+            return { ...v, takes: mine.length, last_take: last?.saved.take_id ?? null, last: last?.result.take.grade ?? null };
+          });
+          return { ...g, variants, ...progress(variants) };
+        });
+        return { ...p, added, groups, ...progress(groups.flatMap((g) => g.variants)) };
+      });
+    const tags = new Map<string, number>();
+    for (const t of pieces.flatMap((p) => p.tags)) tags.set(t, (tags.get(t) ?? 0) + 1);
+    return {
+      version: 0,
+      db_path: "(browser preview: nothing is saved)",
+      profile: open.name,
+      pieces,
+      tags: [...tags].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : 1)),
+      levels: [...new Set(pieces.flatMap((p) => (p.level === null ? [] : [p.level])))].sort((a, b) => a - b),
+    };
+  };
+
+  let sent: Library | null = null;
+  let versions = 0;
+
   const summary = (t: FixtureTake): TakeSummary => ({ ...t.result.take, labelled: open.reviews.has(t.saved.take_id) });
 
   return {
     async library(): Promise<Library> {
-      const titles = [...new Set(segments.map((s) => s.title))].filter((t) => t === bundled || open.imported);
-      const added = open.added;
-      return {
-        db_path: "(browser preview: nothing is saved)",
-        profile: open.name,
-        pieces: [
-          ...titles.map((title) => ({
-            id: title === bundled ? "schumann-op68-18" : null,
-            title,
-            composer: title === bundled ? "Robert Schumann" : null,
-            level: title === bundled ? 3 : null,
-            licence: null,
-            collection: title === bundled ? "Album for the Young op. 68" : null,
-            tags: title === bundled ? ["character-piece", "chords", "staccato", "repeats"] : [],
-            bars: title === bundled ? 36 : null,
-            time: title === bundled ? "6/8" : null,
-            tempo: title === bundled ? 100 : null,
-            added: added.has(title) || title !== bundled,
-            segments: segments
-              .filter((s) => s.title === title)
-              .map((s) => {
-                const mine = open.recorded.filter((t) => t.segment === s.segment_id);
-                return {
-                  id: s.segment_id,
-                  name: s.name,
-                  spec: s.spec,
-                  target_bpm: s.target_bpm,
-                  hands: s.hands,
-                  tempo_percent: s.tempo_percent,
-                  unfolded_start: s.unfolded_start,
-                  unfolded_end: s.unfolded_end,
-                  takes: mine.length,
-                  last_take: mine.length ? mine[mine.length - 1].saved.take_id : null,
-                  last: mine.length ? mine[mine.length - 1].result.take.grade : null,
-                };
-              }),
-          })),
-          {
-            id: "schumann-op68-1",
-            title: "Melody, Album for the Young op. 68 no. 1",
-            composer: "Robert Schumann",
-            level: 2,
-            licence: null,
-            collection: "Album for the Young op. 68",
-            tags: ["character-piece", "chords", "repeats"],
-            bars: 20,
-            time: "4/4",
-            tempo: 84,
-            added: added.has("schumann-op68-1"),
-            segments: [],
-          },
-          {
-            id: "bartok-for-children-1",
-            title: "Süssünk, süssünk valamit, For Children book 1 no. 1",
-            composer: "Béla Bartók",
-            level: 2,
-            licence: null,
-            collection: "For Children, book 1",
-            tags: ["folk-song", "staccato"],
-            bars: 24,
-            time: "2/4",
-            tempo: 112,
-            added: added.has("bartok-for-children-1"),
-            segments: [],
-          },
-        ],
-      };
+      // As the backend: each library sent has a version of its own, and
+      // a search arranges the one sent last.
+      sent = { ...(await library()), version: ++versions };
+      return sent;
+    },
+    async arrangeLibrary(q) {
+      sent ??= { ...(await library()), version: ++versions };
+      return { version: sent.version, order: arrange(sent, q) };
     },
     async addPiece(id) {
       // The fixtures have no segments for the other pieces: they show as
@@ -235,6 +208,7 @@ export function mockBackend(): Backend {
       const p = profiles.find((x) => x.id === id);
       if (!p) throw new Error(`no profile "${id}"`);
       open = p;
+      sent = null;
       return listing();
     },
     async createProfile(name) {
@@ -245,6 +219,7 @@ export function mockBackend(): Backend {
       for (let i = 2; id === "default" || profiles.some((p) => p.id === id); i++) id = `${stem}-${i}`;
       open = { id, name: n, added: new Set(), recorded: [], reviews: new Map(), imported: false };
       profiles.push(open);
+      sent = null;
       return listing();
     },
     async renameProfile(id, name) {
@@ -257,4 +232,66 @@ export function mockBackend(): Backend {
       handlers = h;
     },
   };
+}
+
+/** Takes across these segments, and the grade of the one played last. */
+function progress(segments: SegmentSummary[]): { takes: number; last: string | null } {
+  let takes = 0;
+  let latest: SegmentSummary | null = null;
+  for (const v of segments) {
+    takes += v.takes;
+    if (v.last_take !== null && (latest === null || v.last_take > latest.last_take!)) latest = v;
+  }
+  return { takes, last: latest?.last ?? null };
+}
+
+/** Lower case without accents. */
+function fold(s: string): string {
+  return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+/** A stand-in for practice::catalogue::Query::arrange, enough for the
+ * preview and the end-to-end test. */
+function arrange(lib: Library, q: Query): number[] {
+  const words = fold(q.text ?? "").split(/\s+/).filter(Boolean);
+  const keep = (p: LibraryPiece) => {
+    if (q.added !== null && q.added !== p.added) return false;
+    if (q.levels.length && (p.level === null || !q.levels.includes(p.level))) return false;
+    if (!q.tags.every((t) => p.tags.includes(t))) return false;
+    const tags = p.tags.join(" ");
+    const hay = fold([p.id ?? "", p.title, p.composer ?? "", p.collection ?? "", tags, tags.replace(/-/g, " ")].join(" "));
+    return words.every((w) => hay.includes(w));
+  };
+  const surname = (c: string) => c.split(/\s+/).reverse().find((w) => !w.startsWith("(")) ?? c;
+  const keys = (p: LibraryPiece): (number | string)[] => {
+    const imported = p.id === null ? 1 : 0;
+    const level = p.level ?? 99;
+    switch (q.sort) {
+      case "library":
+        return [imported];
+      case "level":
+        return [imported, level];
+      case "title":
+        return [imported, fold(p.title)];
+      case "composer":
+        return [imported, fold(surname(p.composer ?? ""))];
+      case "tempo":
+        return [imported, p.tempo ?? Infinity];
+      case "bars":
+        return [imported, p.bars ?? Infinity];
+      case "recent": {
+        const last = Math.max(0, ...p.groups.flatMap((g) => g.variants.map((v) => v.last_take ?? 0)));
+        return [-last, imported, level];
+      }
+    }
+  };
+  const cmp = (a: (number | string)[], b: (number | string)[]) => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+    return 0;
+  };
+  return lib.pieces
+    .map((p, i) => ({ p, i, k: keys(p) }))
+    .filter(({ p }) => keep(p))
+    .sort((a, b) => cmp(a.k, b.k) || a.i - b.i)
+    .map(({ i }) => i);
 }

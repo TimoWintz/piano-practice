@@ -342,6 +342,11 @@ fn note_ids_count_every_note_element_and_version_1_is_still_readable() {
     let v1 = score::parse_musicxml_as(&xml, 1).unwrap();
     assert_eq!(ids(&v1), [0, 1]);
     assert_eq!(v1.note(score::NoteId(1)).pitch, Some(64));
+    // Either way, each note knows its element, which is how the window
+    // finds it on the page.
+    let elements = |s: &score::Score| s.notes.iter().map(|n| n.element).collect::<Vec<_>>();
+    assert_eq!(elements(&v1), [0, 2]);
+    assert_eq!(elements(&v2), [0, 2]);
     assert_eq!(v1.revision, v2.revision);
     assert!(score::parse_musicxml_as(&xml, score::PARSER_VERSION + 1).is_err());
     assert!(score::parse_musicxml_as(&xml, 0).is_err());

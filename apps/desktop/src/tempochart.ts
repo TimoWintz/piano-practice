@@ -1,7 +1,7 @@
 // The tempo of a take along the score, and how far each onset fell from a
 // steady pulse: two small charts stacked on one time axis.
 
-import { fmtPosition, pct, type OffsetPoint, type TempoView } from "./report";
+import type { OffsetPoint, TempoView } from "./types";
 
 const NS = "http://www.w3.org/2000/svg";
 type Attrs = Record<string, string | number>;
@@ -24,25 +24,20 @@ const H = 192;
 /** A dot of the evenness chart under the player's finger. */
 const HIT = 9;
 
-export function offText(p: OffsetPoint): string {
-  if (p.off === 0) return `${fmtPosition(p.position)}: on the pulse`;
-  return `${fmtPosition(p.position)}: ${pct(Math.abs(p.off))} of a quarter note ${p.off > 0 ? "late" : "early"}`;
-}
-
 /** Both charts in one SVG; tapping an onset calls `onPick` with it. */
 export function tempoChart(v: TempoView, onPick: (p: OffsetPoint) => void): SVGSVGElement {
   const [q0, q1] = v.span;
   const x = (q: number) => LEFT + ((q - q0) / Math.max(q1 - q0, 1e-9)) * (W - LEFT - RIGHT);
 
   const bpms = v.runs.flat().map((p) => p.bpm);
-  let lo = Math.min(v.targetBpm, ...bpms);
-  let hi = Math.max(v.targetBpm, ...bpms);
+  let lo = Math.min(v.target_bpm, ...bpms);
+  let hi = Math.max(v.target_bpm, ...bpms);
   const pad = Math.max((hi - lo) * 0.15, 4);
   lo = Math.floor(lo - pad);
   hi = Math.ceil(hi + pad);
   const yT = (bpm: number) => TEMPO.bottom - ((bpm - lo) / (hi - lo)) * (TEMPO.bottom - TEMPO.top);
 
-  const band = v.band ?? 0;
+  const band = v.band;
   const reach = Math.max(band * 1.6, ...v.offsets.map((p) => Math.abs(p.off) * 1.2), 0.02);
   const mid = (EVEN.top + EVEN.bottom) / 2;
   const yE = (off: number) => mid - (off / reach) * ((EVEN.bottom - EVEN.top) / 2);
@@ -52,7 +47,7 @@ export function tempoChart(v: TempoView, onPick: (p: OffsetPoint) => void): SVGS
     viewBox: `0 0 ${W} ${H}`,
     // A group, not an image: the onsets inside can be reached and pressed.
     role: "group",
-    "aria-label": `Tempo along the take against the ${v.targetBpm.toFixed(0)} bpm target, and each onset's distance from a steady pulse`,
+    "aria-label": `Tempo along the take against the ${v.target_bpm.toFixed(0)} bpm target, and each onset's distance from a steady pulse`,
   });
 
   // Bars: faint lines through both charts, a few labels below.
@@ -73,11 +68,11 @@ export function tempoChart(v: TempoView, onPick: (p: OffsetPoint) => void): SVGS
 
   // Tempo: the target on the axis, the range around it where it fits.
   const tLabel = (bpm: number) => s("text", { class: "tick", x: LEFT - 6, y: yT(bpm) + 3.5, "text-anchor": "end" }, String(bpm));
-  const yTarget = yT(v.targetBpm);
+  const yTarget = yT(v.target_bpm);
   svg.append(
     s("text", { class: "title", x: 0, y: TEMPO.top - 7 }, "Tempo (bpm), dashed: target"),
     s("line", { class: "target", x1: LEFT, x2: W - RIGHT, y1: yTarget, y2: yTarget }),
-    s("text", { class: "tick target-label", x: LEFT - 6, y: yTarget + 3.5, "text-anchor": "end" }, v.targetBpm.toFixed(0)),
+    s("text", { class: "tick target-label", x: LEFT - 6, y: yTarget + 3.5, "text-anchor": "end" }, v.target_bpm.toFixed(0)),
   );
   for (const bpm of [hi, lo]) if (Math.abs(yT(bpm) - yTarget) >= 12) svg.append(tLabel(bpm));
   for (const run of v.runs) {
@@ -91,26 +86,27 @@ export function tempoChart(v: TempoView, onPick: (p: OffsetPoint) => void): SVGS
 
   // Evenness: up is late, down is early. The band is the average Easy allows,
   // so single onsets may leave it.
-  svg.append(s("text", { class: "title", x: 0, y: EVEN.top - 7 }, `Off the pulse (up late, down early)${band > 0 ? `; shaded: Easy average ≤ ${pct(band)}` : ""}`));
+  svg.append(s("text", { class: "title", x: 0, y: EVEN.top - 7 }, `Off the pulse (up late, down early)${band > 0 ? `; shaded: Easy average ≤ ${v.band_text}` : ""}`));
   if (band > 0) {
     svg.append(
       s("rect", { class: "band", x: LEFT, y: yE(band), width: W - LEFT - RIGHT, height: yE(-band) - yE(band) }),
-      s("text", { class: "tick", x: LEFT - 6, y: yE(band) + 3.5, "text-anchor": "end" }, `+${pct(band)}`),
-      s("text", { class: "tick", x: LEFT - 6, y: yE(-band) + 3.5, "text-anchor": "end" }, `−${pct(band)}`),
+      s("text", { class: "tick", x: LEFT - 6, y: yE(band) + 3.5, "text-anchor": "end" }, `+${v.band_text}`),
+      s("text", { class: "tick", x: LEFT - 6, y: yE(-band) + 3.5, "text-anchor": "end" }, `−${v.band_text}`),
     );
   }
   svg.append(s("line", { class: "zero", x1: LEFT, x2: W - RIGHT, y1: mid, y2: mid }));
-  for (const p of v.offsets) {
+  v.offsets.forEach((p, i) => {
+    const worst = i === v.worst;
     const cx = x(p.q);
     const cy = yE(p.off);
     const out = band > 0 && Math.abs(p.off) > band;
-    const g = s("g", { class: `onset${out ? " out" : ""}${p === v.worst ? " worst" : ""}`, "data-group": p.group });
-    if (p === v.worst) g.append(s("circle", { class: "ring", cx, cy, r: 6.5 }));
-    g.append(s("circle", { class: "dot", cx, cy, r: 3.5 }), s("circle", { class: "hit", cx, cy, r: HIT }, s("title", {}, offText(p))));
-    if (p.noteId !== null) {
+    const g = s("g", { class: `onset${out ? " out" : ""}${worst ? " worst" : ""}`, "data-group": p.group });
+    if (worst) g.append(s("circle", { class: "ring", cx, cy, r: 6.5 }));
+    g.append(s("circle", { class: "dot", cx, cy, r: 3.5 }), s("circle", { class: "hit", cx, cy, r: HIT }, s("title", {}, p.text)));
+    if (p.note !== null) {
       g.setAttribute("tabindex", "0");
       g.setAttribute("role", "button");
-      g.setAttribute("aria-label", `${offText(p)}; show it on the score`);
+      g.setAttribute("aria-label", `${p.text}; show it on the score`);
       g.addEventListener("click", () => onPick(p));
       g.addEventListener("keydown", (ev) => {
         if (ev.key !== "Enter" && ev.key !== " ") return;
@@ -119,6 +115,6 @@ export function tempoChart(v: TempoView, onPick: (p: OffsetPoint) => void): SVGS
       });
     }
     svg.append(g);
-  }
+  });
   return svg;
 }

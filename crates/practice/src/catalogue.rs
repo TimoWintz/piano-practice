@@ -10,7 +10,8 @@ use crate::repertoire::{self, library, Piece};
 use crate::score_facts::{score_facts, ScoreFacts};
 use anyhow::{bail, Result};
 use score::Score;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// A tag a piece can carry.
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -139,7 +140,8 @@ pub fn catalogue() -> Result<Vec<Entry>> {
         .collect()
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
 pub enum Sort {
     /// By level, then in library order: the order to learn them in.
     #[default]
@@ -153,9 +155,13 @@ pub enum Sort {
     Tempo,
     /// Shortest first.
     Bars,
+    /// The one practised last first; never practised last, by level.
+    Recent,
 }
 
 impl Sort {
+    /// The orders `piano repertoire list` offers (it does not know when a
+    /// piece was practised).
     pub const NAMES: &'static [&'static str] =
         &["level", "library", "title", "composer", "tempo", "bars"];
 
@@ -172,24 +178,82 @@ impl Sort {
     }
 }
 
+/// A piece as a list shows it: a repertoire piece, or a score imported
+/// into the log (which has no id, level or tags).
+pub trait Listed {
+    fn id(&self) -> Option<&str>;
+    fn title(&self) -> &str;
+    fn composer(&self) -> Option<&str>;
+    fn collection(&self) -> Option<&str>;
+    fn level(&self) -> Option<u8>;
+    /// Tag names, in [`TAGS`] order.
+    fn tags(&self) -> &[String];
+    /// Target tempo in quarter notes per minute.
+    fn tempo(&self) -> Option<f64>;
+    fn bars(&self) -> Option<usize>;
+    /// Whether the log has it.
+    fn added(&self) -> bool;
+    /// The latest take of any of its segments: take ids grow.
+    fn last_take(&self) -> Option<i64>;
+}
+
+/// The repertoire alone does not know the log: an entry counts as not
+/// added and never practised. Filter entries by the log yourself.
+impl Listed for Entry {
+    fn id(&self) -> Option<&str> {
+        Some(&self.piece.id)
+    }
+    fn title(&self) -> &str {
+        &self.piece.title
+    }
+    fn composer(&self) -> Option<&str> {
+        Some(&self.piece.composer)
+    }
+    fn collection(&self) -> Option<&str> {
+        self.piece.collection.as_deref()
+    }
+    fn level(&self) -> Option<u8> {
+        Some(self.piece.level)
+    }
+    fn tags(&self) -> &[String] {
+        &self.facts.tags
+    }
+    fn tempo(&self) -> Option<f64> {
+        Some(self.piece.tempo)
+    }
+    fn bars(&self) -> Option<usize> {
+        Some(self.facts.bars)
+    }
+    fn added(&self) -> bool {
+        false
+    }
+    fn last_take(&self) -> Option<i64> {
+        None
+    }
+}
+
 /// Which pieces to show, and in what order. Every condition must hold.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, TS)]
+#[serde(default)]
 pub struct Query {
-    /// Lowest and highest level, inclusive.
-    pub levels: Option<(u8, u8)>,
+    /// The levels to show; empty for every level. A score imported with
+    /// the CLI has none, so a level leaves it out.
+    pub levels: Vec<u8>,
     /// Tag names (see [`tag`]); a piece must carry all of them.
     pub tags: Vec<String>,
     /// Words to find in the title, composer, collection, id or tags. Case
     /// and accents do not matter: `bartok` finds Bartók.
     pub text: Option<String>,
+    /// Only the pieces added to the log (`true`) or only the others.
+    pub added: Option<bool>,
     pub sort: Sort,
 }
 
-/// `2` or `2-3`.
-pub fn parse_levels(s: &str) -> Result<(u8, u8)> {
+/// `2` or `2-3`: the levels in that range.
+pub fn parse_levels(s: &str) -> Result<Vec<u8>> {
     let (a, b) = s.split_once('-').unwrap_or((s, s));
     match (a.trim().parse::<u8>(), b.trim().parse::<u8>()) {
-        (Ok(a), Ok(b)) if a <= b => Ok((a, b)),
+        (Ok(a), Ok(b)) if a <= b => Ok((a..=b).collect()),
         _ => bail!("levels are a number or a range, like 2 or 2-3, not {s:?}"),
     }
 }
@@ -225,6 +289,38 @@ pub fn surname(composer: &str) -> &str {
         .unwrap_or(composer)
 }
 
+/// What a sort compares, before the list's own order breaks ties. A
+/// total order: numbers by `f64::total_cmp`, so even a NaN has a place.
+enum Key {
+    Num(f64),
+    Text(String),
+}
+
+impl Ord for Key {
+    fn cmp(&self, other: &Key) -> std::cmp::Ordering {
+        match (self, other) {
+            (Key::Num(a), Key::Num(b)) => a.total_cmp(b),
+            (Key::Text(a), Key::Text(b)) => a.cmp(b),
+            (Key::Num(_), Key::Text(_)) => std::cmp::Ordering::Less,
+            (Key::Text(_), Key::Num(_)) => std::cmp::Ordering::Greater,
+        }
+    }
+}
+
+impl PartialOrd for Key {
+    fn partial_cmp(&self, other: &Key) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Key {
+    fn eq(&self, other: &Key) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Key {}
+
 impl Query {
     /// Check the tags, so that a typo is an error rather than no pieces.
     pub fn validate(&self) -> Result<()> {
@@ -234,27 +330,28 @@ impl Query {
         Ok(())
     }
 
-    pub fn matches(&self, e: &Entry) -> bool {
-        if let Some((lo, hi)) = self.levels {
-            if !(lo..=hi).contains(&e.piece.level) {
-                return false;
-            }
+    pub fn matches(&self, p: &impl Listed) -> bool {
+        if self.added.is_some_and(|want| want != p.added()) {
+            return false;
+        }
+        if !self.levels.is_empty() && !p.level().is_some_and(|l| self.levels.contains(&l)) {
+            return false;
         }
         for t in &self.tags {
             let Ok(t) = tag(t) else { return false };
-            if !e.facts.tags.iter().any(|have| have == t.name) {
+            if !p.tags().iter().any(|have| have == t.name) {
                 return false;
             }
         }
         if let Some(text) = &self.text {
             // Tags both as printed (`folk-song`) and as words (`folk song`).
-            let tags = e.facts.tags.join(" ");
+            let tags = p.tags().join(" ");
             let hay = fold(&format!(
                 "{} {} {} {} {tags} {}",
-                e.piece.id,
-                e.piece.title,
-                e.piece.composer,
-                e.piece.collection.as_deref().unwrap_or(""),
+                p.id().unwrap_or(""),
+                p.title(),
+                p.composer().unwrap_or(""),
+                p.collection().unwrap_or(""),
                 tags.replace('-', " ")
             ));
             if !fold(text).split_whitespace().all(|w| hay.contains(w)) {
@@ -264,24 +361,80 @@ impl Query {
         true
     }
 
+    fn keys(&self, p: &impl Listed) -> Vec<Key> {
+        let imported = Key::Num(if p.id().is_none() { 1.0 } else { 0.0 });
+        let level = Key::Num(p.level().map_or(99.0, f64::from));
+        match self.sort {
+            Sort::Library => vec![imported],
+            Sort::Level => vec![imported, level],
+            Sort::Title => vec![imported, Key::Text(fold(p.title()))],
+            Sort::Composer => vec![
+                imported,
+                Key::Text(fold(surname(p.composer().unwrap_or("")))),
+            ],
+            Sort::Tempo => vec![imported, Key::Num(p.tempo().unwrap_or(f64::INFINITY))],
+            Sort::Bars => vec![
+                imported,
+                Key::Num(p.bars().map_or(f64::INFINITY, |b| b as f64)),
+            ],
+            Sort::Recent => vec![
+                Key::Num(-(p.last_take().unwrap_or(0) as f64)),
+                imported,
+                level,
+            ],
+        }
+    }
+
+    /// The indices of the pieces that match, in order. The list's own
+    /// order breaks ties, and imported scores come after the repertoire.
+    pub fn arrange(&self, pieces: &[impl Listed]) -> Vec<usize> {
+        let mut shown: Vec<(Vec<Key>, usize)> = pieces
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| self.matches(*p))
+            .map(|(i, p)| (self.keys(p), i))
+            .collect();
+        shown.sort();
+        shown.into_iter().map(|(_, i)| i).collect()
+    }
+
     /// The entries that match, sorted.
     pub fn select(&self, entries: Vec<Entry>) -> Vec<Entry> {
-        let mut out: Vec<Entry> = entries.into_iter().filter(|e| self.matches(e)).collect();
-        match self.sort {
-            Sort::Library => out.sort_by_key(|e| e.order),
-            Sort::Level => out.sort_by_key(|e| (e.piece.level, e.order)),
-            Sort::Title => out.sort_by_key(|e| (fold(&e.piece.title), e.order)),
-            Sort::Composer => out.sort_by_key(|e| (fold(surname(&e.piece.composer)), e.order)),
-            Sort::Tempo => out.sort_by(|a, b| {
-                a.piece
-                    .tempo
-                    .total_cmp(&b.piece.tempo)
-                    .then(a.order.cmp(&b.order))
-            }),
-            Sort::Bars => out.sort_by_key(|e| (e.facts.bars, e.order)),
-        }
-        out
+        let order = self.arrange(&entries);
+        let mut slots: Vec<Option<Entry>> = entries.into_iter().map(Some).collect();
+        order.into_iter().filter_map(|i| slots[i].take()).collect()
     }
+}
+
+/// A tag and how many pieces carry it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+pub struct TagCount {
+    pub tag: String,
+    pub count: usize,
+}
+
+/// Every tag the pieces carry, with how many carry it, most common first.
+pub fn tag_counts(pieces: &[impl Listed]) -> Vec<TagCount> {
+    let mut counts: Vec<TagCount> = Vec::new();
+    for t in pieces.iter().flat_map(|p| p.tags()) {
+        match counts.iter_mut().find(|c| &c.tag == t) {
+            Some(c) => c.count += 1,
+            None => counts.push(TagCount {
+                tag: t.clone(),
+                count: 1,
+            }),
+        }
+    }
+    counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.tag.cmp(&b.tag)));
+    counts
+}
+
+/// The levels of the pieces, lowest first.
+pub fn levels(pieces: &[impl Listed]) -> Vec<u8> {
+    let mut out: Vec<u8> = pieces.iter().filter_map(|p| p.level()).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 #[cfg(test)]
@@ -365,10 +518,11 @@ mod tests {
         assert_eq!(lib.last().unwrap(), "joy-to-the-world");
 
         let q = Query {
-            levels: Some((2, 2)),
+            levels: vec![2],
             tags: vec!["Folk song".into()],
             text: Some("bartok".into()),
             sort: Sort::Tempo,
+            ..Query::default()
         };
         let got = ids(&q);
         assert_eq!(got.first().unwrap(), "bartok-for-children-3"); // 72, the slowest
@@ -417,8 +571,8 @@ mod tests {
     fn names_are_forgiving_but_typos_are_errors() {
         assert_eq!(tag("Left hand melody").unwrap().name, "left-hand-melody");
         assert!(tag("left-hand-tune").is_err());
-        assert_eq!(parse_levels("2-3").unwrap(), (2, 3));
-        assert_eq!(parse_levels("1").unwrap(), (1, 1));
+        assert_eq!(parse_levels("2-3").unwrap(), [2, 3]);
+        assert_eq!(parse_levels("1").unwrap(), [1]);
         assert!(parse_levels("3-2").is_err());
         assert_eq!(Sort::parse("Composer").unwrap(), Sort::Composer);
         assert_eq!(fold("Béla Bartók, Dvořák"), "bela bartok, dvorak");

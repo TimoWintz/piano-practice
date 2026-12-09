@@ -18,13 +18,14 @@ use score::{ExpectedNote, Hand, OccurrenceId, Position};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
+use ts_rs::TS;
 
 /// Bump whenever a change can alter an alignment, metric or grade.
 pub const EVALUATOR_VERSION: &str = "0.2.0";
 
 /// Detection and grading thresholds. Stored with every evaluation so grades
 /// can be recalibrated and recomputed from the raw metrics.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(default)]
 pub struct Thresholds {
     /// Notes of one written chord may arrive this far apart (ms).
@@ -83,7 +84,7 @@ impl Default for Thresholds {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Rating {
     Again,
@@ -116,7 +117,7 @@ impl std::str::FromStr for Rating {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "status", rename_all = "lowercase")]
 pub enum Outcome {
     Graded {
@@ -137,7 +138,7 @@ impl Outcome {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum NoteStatus {
     Correct,
@@ -147,7 +148,7 @@ pub enum NoteStatus {
     Unplayed,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct AlignedNote {
     pub occurrence: OccurrenceId,
     pub group: usize,
@@ -160,7 +161,7 @@ pub struct AlignedNote {
     pub t_ms: Option<f64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct AlignedExtra {
     pub played: usize,
     pub pitch: u8,
@@ -170,7 +171,7 @@ pub struct AlignedExtra {
     pub in_restart: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct GroupTiming {
     pub group: usize,
     pub position: Position,
@@ -192,14 +193,14 @@ pub struct GroupTiming {
     pub run_start: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct Alignment {
     pub notes: Vec<AlignedNote>,
     pub extras: Vec<AlignedExtra>,
     pub groups: Vec<GroupTiming>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Finding {
     WrongNote {
@@ -264,14 +265,14 @@ impl Finding {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
 pub struct HandStats {
     pub duration_ratio_median: Option<f64>,
     pub velocity_mean: Option<f64>,
     pub velocity_sd: Option<f64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
 pub struct Metrics {
     pub notes_expected: u32,
     pub notes_correct: u32,
@@ -309,7 +310,7 @@ pub struct Metrics {
 }
 
 /// A stretch of the score the player actually reached, for exposure logging.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct Passage {
     pub from: Position,
     pub to: Position,
@@ -318,7 +319,7 @@ pub struct Passage {
     pub written_measures: Vec<usize>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct Evaluation {
     pub evaluator_version: String,
     pub thresholds: Thresholds,

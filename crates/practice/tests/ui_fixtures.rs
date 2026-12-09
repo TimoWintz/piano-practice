@@ -3,8 +3,8 @@
 //! Rewrite them with
 //! `cargo test -p practice --test ui_fixtures -- --ignored`.
 
+use practice::app::{take_result, Saved};
 use practice::pipeline::{save_take, TakeSettings};
-use practice::report::{render, ReportContext};
 use practice::view::{piece_view, segment_view};
 use practice::{pipeline, repertoire};
 use serde_json::json;
@@ -18,6 +18,8 @@ fn root() -> PathBuf {
 fn define(st: &Store, score: &str, bars: &str, name: &str, bpm: f64) -> i64 {
     let s = pipeline::resolve_score(st, root().join(score).to_str().unwrap()).unwrap();
     let seg = score::Segment::resolve(&s, bars).unwrap();
+    // As `piano import` adds it.
+    st.put_piece(&s.revision, "fixture").unwrap();
     st.put_segment(
         &store::NewSegment {
             item_type: store::ItemType::Segment,
@@ -86,40 +88,11 @@ fn write_ui_fixtures() {
             },
         )
         .unwrap();
-        let l = pipeline::load_segment(&st, segment).unwrap();
-        let report = render(
-            &ReportContext {
-                title: l.score.title.clone(),
-                segment: l.label(),
-                take: Some(saved.headline()),
-            },
-            &saved.evaluation,
-        );
-        let grade = saved
-            .evaluation
-            .outcome
-            .rating()
-            .map(|r| r.to_string().to_lowercase());
+        // As the window gets them.
         takes.push(json!({
             "segment": segment,
-            "saved": {
-                "take_id": saved.take_id,
-                "graded": grade.is_some(),
-                "cold_review": saved.cold_review,
-                "cold_note": saved.cold_note,
-            },
-            "result": {
-                "take": {
-                    "id": saved.take_id, "segment_id": segment, "recorded_at": "2026-11-30T09:00:00+01:00",
-                    "practice_day": "2026-11-30", "mode": if cold { "cold" } else { "practice" },
-                    "guidance": "none", "target_bpm": saved.target_bpm, "grade": grade.unwrap_or("ungraded".into()),
-                    "cold_review": saved.cold_review, "labelled": false,
-                },
-                "headline": saved.headline(),
-                "evaluation": saved.evaluation,
-                "report": report,
-                "label": null,
-            },
+            "saved": Saved::from(&saved),
+            "result": take_result(&st, saved.take_id).unwrap(),
         }));
     }
     practice::variants::ensure_variants(&st).unwrap();
@@ -161,10 +134,37 @@ fn write_ui_fixtures() {
             )
         })
         .collect();
+    // The library as the window gets it, with the repertoire cut down to
+    // the pieces above; the preview adds its own takes and profiles.
+    let mut library = practice::app::library(
+        &st,
+        &practice::catalogue::catalogue().unwrap(),
+        String::new(),
+        String::new(),
+    )
+    .unwrap();
+    let keep = [
+        "schumann-op68-18",
+        "schumann-op68-1",
+        "bartok-for-children-1",
+    ];
+    library
+        .pieces
+        .retain(|p| p.id.as_deref().is_none_or(|id| keep.contains(&id)));
+    // Only the segments it has views of.
+    let viewed: Vec<i64> = segments
+        .iter()
+        .map(|v| v["segment_id"].as_i64().unwrap())
+        .collect();
+    for p in &mut library.pieces {
+        p.groups.retain(|g| viewed.contains(&g.id));
+    }
+    library.tags = practice::catalogue::tag_counts(&library.pieces);
+    library.levels = practice::catalogue::levels(&library.pieces);
     let out = root().join("apps/desktop/test/fixtures.json");
     std::fs::write(
         out,
-        serde_json::to_string(&json!({ "scores": scores, "segments": segments, "takes": takes, "previews": previews }))
+        serde_json::to_string(&json!({ "scores": scores, "segments": segments, "takes": takes, "previews": previews, "library": library }))
             .unwrap()
             + "\n",
     )

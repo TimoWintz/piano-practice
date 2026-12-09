@@ -10,12 +10,18 @@ use anyhow::{anyhow, Result};
 use score::{q_to_f64, Hand, Hands, Score, Segment};
 use serde::Serialize;
 use store::Store;
+use ts_rs::TS;
 
 /// One written note head with a pitch, keyed the way an engraver sees it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
 pub struct NoteEntry {
     /// The evaluator's `NoteId`.
     pub id: u32,
+    /// Index of its `<note>` element among all of the MusicXML's `<note>`
+    /// elements: the window tags each element with it before engraving, so
+    /// the note is found exactly, chords, grace notes and cross-staff notes
+    /// around it notwithstanding.
+    pub element: u32,
     /// Written measure index: the engraving's measures in document order.
     pub measure: usize,
     /// Written bar label (`measure@n` in the engraving).
@@ -35,7 +41,7 @@ pub struct NoteEntry {
     pub accompaniment: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
 pub struct BarInfo {
     pub label: String,
     pub beats: u32,
@@ -45,7 +51,7 @@ pub struct BarInfo {
 }
 
 /// A written bar of the segment and the passes over it the segment plays.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TS)]
 pub struct SegmentBar {
     pub bar: String,
     /// Written measure index.
@@ -53,7 +59,7 @@ pub struct SegmentBar {
     pub passes: Vec<u32>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TS)]
 pub struct SegmentView {
     pub segment_id: i64,
     pub name: String,
@@ -115,6 +121,7 @@ pub fn note_table(score: &Score) -> Vec<NoteEntry> {
             let m = &score.measures[n.measure];
             Some(NoteEntry {
                 id: n.id.0,
+                element: n.element,
                 measure: n.measure,
                 bar: m.number.clone(),
                 staff: offset[n.part] + n.staff,
@@ -214,7 +221,7 @@ pub fn segment_view(st: &Store, id: i64) -> Result<SegmentView> {
 }
 
 /// A segment a repertoire piece would bring.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TS)]
 pub struct PreviewSegment {
     /// `5-8`, or `all`
     pub spec: String,
@@ -229,7 +236,7 @@ pub struct PreviewSegment {
 /// A repertoire piece as it would be added, read from the library and
 /// its built score without touching the log: what the window shows before
 /// the player adds it.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TS)]
 pub struct PieceView {
     pub piece_id: String,
     pub title: String,
@@ -371,7 +378,11 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let out = root.join("apps/desktop/test/notetables");
         let mut files = Vec::new();
-        for dir in ["repertoire/scores", "corpus/scores"] {
+        for dir in [
+            "repertoire/scores",
+            "corpus/scores",
+            "apps/desktop/test/scores",
+        ] {
             let mut paths: Vec<_> = std::fs::read_dir(root.join(dir))
                 .unwrap()
                 .map(|e| e.unwrap().path())

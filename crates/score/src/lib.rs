@@ -42,6 +42,7 @@ use num_rational::Rational64;
 use num_traits::ToPrimitive;
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use ts_rs::TS;
 
 /// Musical time in quarter notes.
 pub type Q = Rational64;
@@ -50,7 +51,7 @@ pub fn q_to_f64(q: Q) -> f64 {
     q.to_f64().unwrap_or(0.0)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Hand {
     Right,
@@ -77,7 +78,7 @@ impl fmt::Display for Hand {
 
 /// Which hands a segment asks for: both, or one hand alone.
 #[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Hands {
@@ -138,7 +139,7 @@ impl std::str::FromStr for Hands {
 /// [`PARSER_VERSION`] 2, the index of its `<note>` element among all of the
 /// document's `<note>` elements. IDs increase in document order but need not
 /// be consecutive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 pub struct NoteId(pub u32);
 
 impl fmt::Display for NoteId {
@@ -148,7 +149,7 @@ impl fmt::Display for NoteId {
 }
 
 /// One visit to a written note in the unfolded score.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
 pub struct OccurrenceId {
     pub note: NoteId,
     pub pass: u32,
@@ -196,6 +197,11 @@ pub struct Measure {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WrittenNote {
     pub id: NoteId,
+    /// Index of its `<note>` element among all of the document's `<note>`
+    /// elements, whatever the parser version: how a drawing of the same
+    /// MusicXML finds it.
+    #[serde(default)]
+    pub element: u32,
     /// Written measure index.
     pub measure: usize,
     /// Offset from the start of the measure.
@@ -420,7 +426,7 @@ pub(crate) fn round6(x: f64) -> f64 {
 }
 
 /// A score position for reports: bar, beat and repeat pass.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct Position {
     pub bar: String,
     /// 1-based beat in the bar's time signature; fractional between beats.
