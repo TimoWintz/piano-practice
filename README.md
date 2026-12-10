@@ -93,8 +93,10 @@ its first notes, then:
    count-in, metronome or time limit; the score lights the note or chord
    it waits for (and the keys, on the computer keyboard's piano), moves on
    once all its keys are pressed, and flashes a wrong key red without
-   failing the take. It ends after the last onset and is saved ungraded,
-   never a cold review, with its bars counted as played.
+   failing the take (grace notes are not waited for, and their keys are
+   let pass). It ends once the last onset is played and let go (2 s at
+   most) and is saved ungraded, never a cold review: a pass played
+   through counts every bar, one stopped early only the bars it reached.
 2. **The report** comes straight after, with the grade and **Record
    again** first. It colours wrong notes red and missed ones orange, marks
    extra notes, pauses, stops and restarts above the bar, and lists every

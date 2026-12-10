@@ -5,7 +5,10 @@
 //! for. Once every key of the onset expected has been pressed, in any
 //! order and however slowly, the next one is expected. A key that is not
 //! of it is wrong: the player hears of it, but nothing fails or starts
-//! again, and the same onset is still expected. Timing and tempo play no
+//! again, and the same onset is still expected. The score reader leaves
+//! grace notes out, so they are never expected; a key played for one of
+//! the bar's grace notes is let pass, neither right nor wrong. Timing and
+//! tempo play no
 //! part, so a take in wait mode is never graded (see
 //! [`crate::pipeline::evaluate_guided`]).
 
@@ -40,6 +43,9 @@ pub enum Step {
     Completed,
     /// Not a key of the onset expected; it is still expected.
     Wrong,
+    /// A grace note's key, written in the onset's bar: neither right nor
+    /// wrong, and the onset is still expected.
+    Grace,
     /// The segment was already played through: the key changes nothing.
     After,
 }
@@ -51,6 +57,8 @@ struct Onset {
     pitches: Vec<u8>,
     notes: Vec<NoteId>,
     bar: usize,
+    /// The keys of the grace notes written in its bar.
+    graces: Vec<u8>,
 }
 
 #[derive(Clone, Debug)]
@@ -68,10 +76,19 @@ impl WaitFollower {
             onsets: cue
                 .onsets
                 .iter()
-                .map(|o| Onset {
-                    pitches: o.pitches.clone(),
-                    notes: o.notes.clone(),
-                    bar: o.bar,
+                .map(|o| {
+                    let measure = cue.bars.get(o.bar).map(|b| b.measure);
+                    Onset {
+                        pitches: o.pitches.clone(),
+                        notes: o.notes.clone(),
+                        bar: o.bar,
+                        graces: cue
+                            .grace_notes
+                            .iter()
+                            .filter(|g| Some(g.measure) == measure)
+                            .map(|g| g.pitch)
+                            .collect(),
+                    }
                 })
                 .collect(),
             at: 0,
@@ -110,7 +127,11 @@ impl WaitFollower {
             return Step::After;
         };
         if !o.pitches.contains(&pitch) {
-            return Step::Wrong;
+            return if o.graces.contains(&pitch) {
+                Step::Grace
+            } else {
+                Step::Wrong
+            };
         }
         if !self.heard.contains(&pitch) {
             self.heard.push(pitch);
@@ -128,17 +149,18 @@ impl WaitFollower {
     }
 }
 
-/// Whether playing these keys, in order, takes the segment through to
-/// its end in wait mode: how a saved wait-mode take shows it was
-/// completed, whatever the evaluator's timed alignment makes of it.
-pub fn completes(cue: &Cue, keys: impl IntoIterator<Item = u8>) -> bool {
+/// How many onsets playing these keys, in order, gets through in wait
+/// mode (all of them: the segment was played through). How a saved
+/// wait-mode take shows what it reached, whatever the evaluator's timed
+/// alignment makes of its long waits.
+pub fn played_through(cue: &Cue, keys: impl IntoIterator<Item = u8>) -> usize {
     let mut f = WaitFollower::new(cue);
     for k in keys {
         if f.note_on(k) == Step::Completed {
-            return true;
+            break;
         }
     }
-    f.completed()
+    f.played()
 }
 
 #[cfg(test)]
@@ -268,15 +290,65 @@ mod tests {
     }
 
     #[test]
-    fn completes_replays_the_keys() {
+    fn played_through_replays_the_keys() {
         let (c, _) = follower(
             &score("corpus/scores/repeat_endings"),
             "1-2",
             score::Hands::Left,
         );
-        assert!(completes(&c, [70, 48, 50, 43]));
-        assert!(!completes(&c, [48]));
-        assert!(!completes(&c, [43, 48]));
+        assert_eq!(played_through(&c, [70, 48, 50, 43]), 2);
+        assert_eq!(played_through(&c, [70, 48, 50, 43, 48]), 2);
+        assert_eq!(played_through(&c, [48]), 1);
+        assert_eq!(played_through(&c, [43, 48]), 1);
+    }
+
+    #[test]
+    fn a_mid_piece_segment_counts_its_bars_from_its_first() {
+        // Bars 2-4 unfold as 2, 3 (first ending), 1, 2, 4: the follower's
+        // bars index the cue's, which start at bar 2.
+        let (c, mut f) = follower(
+            &score("corpus/scores/repeat_endings"),
+            "2-4",
+            score::Hands::Left,
+        );
+        let measures: Vec<usize> = c.bars.iter().map(|b| b.measure).collect();
+        assert_eq!(measures, [1, 2, 0, 1, 3]);
+        let bars: Vec<usize> = c.onsets.iter().map(|o| o.bar).collect();
+        // G2 in bar 2; C3 and E3 in bar 3; C3, G2, C3 in bars 1, 2, 4.
+        assert_eq!(bars, [0, 1, 1, 2, 3, 4]);
+        assert_eq!(f.expected().unwrap().bar, 0);
+        let mut seen = vec![0];
+        for &p in &[43, 48, 52, 48, 43] {
+            assert_eq!(f.note_on(p), Step::Advanced);
+            seen.push(f.expected().unwrap().bar);
+        }
+        assert_eq!(seen, [0, 1, 1, 2, 3, 4]);
+        assert_eq!(f.expected().unwrap().bar, 4);
+        assert_eq!(f.note_on(48), Step::Completed);
+    }
+
+    #[test]
+    fn a_grace_note_is_neither_right_nor_wrong() {
+        // Bar 1 with a grace D4 before its first beat.
+        let xml = score("corpus/scores/repeat_endings").replacen(
+            r#"<note><pitch><step>E</step><octave>4</octave></pitch>"#,
+            r#"<note><grace/><pitch><step>D</step><octave>4</octave></pitch><voice>1</voice><type>eighth</type><staff>1</staff></note>
+      <note><pitch><step>E</step><octave>4</octave></pitch>"#,
+            1,
+        );
+        let (c, mut f) = follower(&xml, "1-2", score::Hands::Right);
+        assert_eq!(c.onsets.len(), 6);
+        assert_eq!(f.note_on(62), Step::Grace);
+        assert_eq!(f.note_on(64), Step::Advanced);
+        // Anywhere in bar 1.
+        assert_eq!(f.note_on(62), Step::Grace);
+        assert_eq!(f.note_on(67), Step::Advanced);
+        assert_eq!(f.note_on(64), Step::Advanced);
+        // Bar 2 has no grace note: a stray key is wrong, and its D4 is a
+        // note of its own.
+        assert_eq!(f.expected().unwrap().bar, 1);
+        assert_eq!(f.note_on(60), Step::Wrong);
+        assert_eq!(f.note_on(62), Step::Advanced);
     }
 
     #[test]

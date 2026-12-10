@@ -200,9 +200,11 @@ pub const WAIT_UNGRADED: &str = "played in wait mode";
 /// is untimed, so it is not graded; its alignment, metrics and the
 /// passages it reached are kept, so it still plays its bars and shows
 /// whether it got to the end (`Metrics::reached_end`). Its long waits
-/// can throw the timed alignment off, so whether it got to the end is
-/// told by playing its keys through the wait-mode follower again: a take
-/// that did reached the end and played the whole segment.
+/// can throw the timed alignment off, so what it reached is told by
+/// playing its keys through the wait-mode follower again: it got to the
+/// end only if every onset was played, and its passage runs from the first
+/// onset to the last one played (the whole segment once completed; none
+/// if stopped before the first was).
 pub fn evaluate_guided(
     l: &Loaded,
     raw: &RawTake,
@@ -222,17 +224,27 @@ pub fn evaluate_guided(
     let mut played = raw.notes_and_pedal().0;
     played.sort_by_key(|n| n.on_us);
     let cue = crate::cue::cue(l, target_bpm, 0);
-    if crate::wait::completes(&cue, played.iter().map(|n| n.pitch)) {
-        e.metrics.reached_end = true;
-        e.passages = whole_segment(l).into_iter().collect();
-    }
+    let reached = crate::wait::played_through(&cue, played.iter().map(|n| n.pitch));
+    e.metrics.reached_end = reached == cue.onsets.len();
+    e.passages = onsets_played(l, reached).into_iter().collect();
     e
 }
 
-/// The whole segment as one passage reached, from its first note to its
-/// last.
-fn whole_segment(l: &Loaded) -> Option<Passage> {
-    let expected = l.segment.expected_notes(&l.score);
+/// The segment's first `onsets` onsets as one passage reached, from its
+/// first note to the last of them; `None` for no onset.
+fn onsets_played(l: &Loaded, onsets: usize) -> Option<Passage> {
+    let mut expected = l.segment.expected_notes(&l.score);
+    // The notes of those onsets: expected notes come in onset order, as
+    // the cue groups them.
+    let mut seen = 0;
+    let mut at = None;
+    expected.retain(|n| {
+        if at != Some(n.onset) {
+            at = Some(n.onset);
+            seen += 1;
+        }
+        seen <= onsets
+    });
     let (first, last) = (expected.first()?, expected.last()?);
     let mut written: Vec<usize> = expected.iter().map(|n| n.measure).collect();
     written.sort_unstable();

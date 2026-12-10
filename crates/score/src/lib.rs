@@ -293,6 +293,18 @@ pub struct Score {
     /// occurrence. A segment starting inside a tie strikes it afresh; see
     /// [`Segment::expected_notes`].
     pub ties: Vec<TiedOccurrence>,
+    /// The grace notes of the parts the player plays: not modelled, so
+    /// never expected, but a key played for one is not a wrong note.
+    #[serde(default)]
+    pub grace_notes: Vec<GraceNote>,
+}
+
+/// A grace note the reader leaves out of the notes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraceNote {
+    /// Written measure index.
+    pub measure: usize,
+    pub pitch: u8,
 }
 
 impl Score {

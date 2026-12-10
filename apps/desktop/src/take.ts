@@ -137,7 +137,8 @@ export async function startTake() {
     await state.api.startTake({
       segment: v.segment_id,
       keyboard: s.keyboard,
-      cold: s.cold,
+      // Wait mode is guidance: never a cold attempt.
+      cold: s.cold && !s.wait,
       tempo: state.tempo,
       // Wait mode has no count-in, metronome or silence timeout.
       count_in: s.wait ? 0 : s.countIn,

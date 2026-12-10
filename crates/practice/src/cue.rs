@@ -134,6 +134,10 @@ pub struct Cue {
     /// The segment's onsets in order, for following the player.
     #[serde(skip)]
     pub onsets: Vec<CueOnset>,
+    /// The grace notes written in the segment's bars, which are never
+    /// expected (see [`score::Score::grace_notes`]).
+    #[serde(skip)]
+    pub grace_notes: Vec<score::GraceNote>,
     /// The metronome's clicks from the segment's first beat to the end of
     /// its last bar, each bar in its own time signature.
     #[serde(skip)]
@@ -336,6 +340,14 @@ pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
         length,
         first_onset: expected.first().map_or(Duration::ZERO, |n| at(n.onset)),
         onsets: onsets(&expected, l.segment.start, at),
+        grace_notes: score
+            .grace_notes
+            .iter()
+            .filter(|g| {
+                (l.segment.start..=l.segment.end).any(|u| score.unfolded[u].measure == g.measure)
+            })
+            .copied()
+            .collect(),
         clicks,
         after: (
             Duration::from_secs_f64(map.last_spq() * score::q_to_f64(meter.beat_len())),

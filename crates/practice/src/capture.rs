@@ -12,7 +12,7 @@
 //! In wait mode (see [`crate::wait`]) there is no count-in, metronome or
 //! silence timeout: the take follows the player onset by onset, telling
 //! which notes are expected and which keys were wrong, and ends once the
-//! last onset is played.
+//! last onset is played and its keys let go (at most [`WAIT_RING`] after).
 
 use crate::cue::Cue;
 use crate::follower::Follower;
@@ -229,6 +229,10 @@ pub fn remove_echoes(raw: &mut RawTake, clicks: &[(u64, u8, u8)]) -> usize {
 
 fn is_note_on(b: &[u8]) -> bool {
     b.first().is_some_and(|s| s & 0xF0 == 0x90) && b.get(2).is_some_and(|v| *v > 0)
+}
+
+fn is_note_off(b: &[u8]) -> bool {
+    b.len() >= 2 && (b[0] & 0xF0 == 0x80 || (b[0] & 0xF0 == 0x90 && b.get(2) == Some(&0)))
 }
 
 /// Receives what happens during a take.
@@ -467,8 +471,8 @@ fn guide(
     waiter: Option<&Mutex<Waiter>>,
 ) -> Vec<(u64, u8, u8)> {
     if let Some(w) = waiter {
-        sink(CaptureEvent::Ready);
         w.lock().unwrap().start(sink);
+        wait_out(args, w, stop, done, sink);
         return Vec::new();
     }
     let t0 = Instant::now() + Duration::from_millis(400);
@@ -485,12 +489,39 @@ fn guide(
     })
 }
 
+/// How long a wait-mode take goes on after its last onset while its keys
+/// are held: they ring, and their release is recorded.
+pub const WAIT_RING: Duration = Duration::from_secs(2);
+
+/// In wait mode, end the take (with `stop_at_end`) once the last onset is
+/// played and has rung out.
+fn wait_out(
+    args: &CaptureSettings,
+    w: &Mutex<Waiter>,
+    stop: &AtomicBool,
+    done: &AtomicBool,
+    sink: &Sink,
+) {
+    while !stop.load(Ordering::SeqCst) && !done.load(Ordering::SeqCst) {
+        if args.stop_at_end && w.lock().unwrap().rung_out(Instant::now()) {
+            sink(CaptureEvent::End);
+            stop.store(true, Ordering::SeqCst);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// The wait-mode follower during a take, and the bar it last told.
 pub(crate) struct Waiter {
     f: WaitFollower,
     cue_bars: Vec<(usize, u32)>,
     bar: Option<usize>,
     started: bool,
+    /// Keys held down now.
+    down: Vec<u8>,
+    /// Once played through: when, and the last onset's keys.
+    finished: Option<(Instant, Vec<u8>)>,
 }
 
 impl Waiter {
@@ -500,6 +531,8 @@ impl Waiter {
             cue_bars: cue.bars.iter().map(|b| (b.measure, b.pass)).collect(),
             bar: None,
             started: false,
+            down: Vec::new(),
+            finished: None,
         }
     }
 
@@ -508,12 +541,33 @@ impl Waiter {
         args.wait.then(|| Arc::new(Mutex::new(Waiter::new(cue))))
     }
 
-    /// Tell the onset expected first, once.
+    /// Say the take is ready and tell the onset expected first, once: from
+    /// the guide, or from the first key if it comes sooner. A segment with
+    /// nothing to play is played through at once.
     fn start(&mut self, sink: &Sink) {
-        if !self.started {
-            self.started = true;
+        if self.started {
+            return;
+        }
+        self.started = true;
+        sink(CaptureEvent::Ready);
+        if self.f.completed() {
+            self.finish(Vec::new(), sink);
+        } else {
             self.tell(sink);
         }
+    }
+
+    fn finish(&mut self, last: Vec<u8>, sink: &Sink) {
+        sink(CaptureEvent::Completed);
+        self.finished = Some((Instant::now(), last));
+    }
+
+    /// Played through, and the last onset's keys let go or held long
+    /// enough.
+    fn rung_out(&self, now: Instant) -> bool {
+        self.finished.as_ref().is_some_and(|(at, last)| {
+            last.iter().all(|k| !self.down.contains(k)) || now.duration_since(*at) >= WAIT_RING
+        })
     }
 
     /// Tell the onset expected, and its bar if the player is now in
@@ -541,23 +595,30 @@ impl Waiter {
         });
     }
 
-    /// A key pressed. Once the last onset is played, the take ends if it
-    /// is to stop at the end.
-    fn key(&mut self, pitch: u8, args: &CaptureSettings, stop: &AtomicBool, sink: &Sink) {
+    /// A key pressed. Once the last onset is played, the take is played
+    /// through, and ends when it has rung out (see [`wait_out`]).
+    fn key(&mut self, pitch: u8, sink: &Sink) {
         self.start(sink);
+        if !self.down.contains(&pitch) {
+            self.down.push(pitch);
+        }
         let index = self.f.played() as u32;
+        let last = self
+            .f
+            .expected()
+            .map(|e| e.pitches.to_vec())
+            .unwrap_or_default();
         match self.f.note_on(pitch) {
             Step::Heard | Step::Advanced => self.tell(sink),
             Step::Wrong => sink(CaptureEvent::WrongKey { pitch, index }),
-            Step::Completed => {
-                sink(CaptureEvent::Completed);
-                if args.stop_at_end {
-                    sink(CaptureEvent::End);
-                    stop.store(true, Ordering::SeqCst);
-                }
-            }
-            Step::After => {}
+            Step::Completed => self.finish(last, sink),
+            Step::Grace | Step::After => {}
         }
+    }
+
+    /// A key let go.
+    fn key_up(&mut self, pitch: u8) {
+        self.down.retain(|&k| k != pitch);
     }
 }
 
@@ -566,7 +627,9 @@ pub use live::record;
 
 #[cfg(feature = "live")]
 mod live {
-    use super::{guide, is_note_on, open_told, CaptureEvent, CaptureSettings, Sink, Waiter};
+    use super::{
+        guide, is_note_off, is_note_on, open_told, CaptureEvent, CaptureSettings, Sink, Waiter,
+    };
     use crate::cue::Cue;
     use crate::follower::Follower;
     use anyhow::Result;
@@ -631,15 +694,18 @@ mod live {
 
         let played = Arc::new(AtomicU32::new(0));
         let on_message: midi_io::live::OnMessage = {
-            let (sink, played, stop) = (sink.clone(), played.clone(), stop.clone());
-            let args = args.clone();
+            let (sink, played) = (sink.clone(), played.clone());
             Arc::new(move |bytes: &[u8]| {
                 if is_note_on(bytes) {
                     follower.lock().unwrap().note_on(Instant::now(), bytes[1]);
                     let count = played.fetch_add(1, Ordering::SeqCst) + 1;
                     sink(CaptureEvent::Note { count });
                     if let Some(w) = &waiter {
-                        w.lock().unwrap().key(bytes[1], &args, &stop, &sink);
+                        w.lock().unwrap().key(bytes[1], &sink);
+                    }
+                } else if is_note_off(bytes) {
+                    if let Some(w) = &waiter {
+                        w.lock().unwrap().key_up(bytes[1]);
                     }
                 }
             })
@@ -750,7 +816,11 @@ pub fn record_virtual(
                     played += 1;
                     sink(CaptureEvent::Note { count: played });
                     if let Some(w) = &waiter {
-                        w.lock().unwrap().key(bytes[1], args, &stop, &sink);
+                        w.lock().unwrap().key(bytes[1], &sink);
+                    }
+                } else if is_note_off(&bytes) {
+                    if let Some(w) = &waiter {
+                        w.lock().unwrap().key_up(bytes[1]);
                     }
                 }
                 last_input = Some(Instant::now());
@@ -1125,11 +1195,16 @@ mod tests {
             let (cue, stop) = (cue.clone(), stop.clone());
             move || record_virtual(&cue, &args, "keys", false, rx, stop, sink)
         });
-        let key = |p: u8| tx.send((Instant::now(), vec![0x90, p, 80])).unwrap();
+        let key = |p: u8| {
+            tx.send((Instant::now(), vec![0x90, p, 80])).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            tx.send((Instant::now(), vec![0x80, p, 0])).unwrap();
+        };
         std::thread::sleep(Duration::from_millis(300));
         // A wrong key first, then each onset, slowly, with a pause longer
         // than the silence timeout.
         key(cue.onsets[0].pitches[0] + 1);
+        let played = Instant::now();
         for (i, o) in cue.onsets.iter().enumerate() {
             if i == 2 {
                 std::thread::sleep(Duration::from_millis(300));
@@ -1139,9 +1214,14 @@ mod tests {
             }
         }
         let raw = t.join().unwrap().unwrap();
+        // The last key let go, the take ends, well before WAIT_RING.
+        assert!(played.elapsed() < Duration::from_millis(300) + WAIT_RING);
         assert!(stop.load(Ordering::SeqCst));
         let notes: usize = cue.onsets.iter().map(|o| o.pitches.len()).sum();
-        assert_eq!(raw.notes_and_pedal().0.len(), notes + 1);
+        let (heard, _) = raw.notes_and_pedal();
+        assert_eq!(heard.len(), notes + 1);
+        // The last onset's release is in the take.
+        assert!(heard.iter().all(|n| n.off_us.is_some()), "{heard:?}");
         let events = events.lock().unwrap();
         assert!(!events.iter().any(|e| matches!(
             e,
@@ -1175,6 +1255,72 @@ mod tests {
             .collect();
         assert_eq!(expected, (0..cue.onsets.len() as u32).collect::<Vec<_>>());
         assert_eq!(bars(&events), [0, 1]);
+        assert_eq!(events[events.len() - 2], CaptureEvent::Completed);
+        assert_ends_once(&events);
+    }
+
+    /// A wait-mode take of `bars` of `xml`, playing each onset's keys and
+    /// holding the last; the events, and how long after the last key the
+    /// take ended.
+    fn wait_take(xml: &str, bars: &str, hands: score::Hands) -> (Vec<CaptureEvent>, Duration) {
+        let mut l = crate::testutil::loaded(xml, bars);
+        l.segment.hands = hands;
+        let cue = crate::cue::cue(&l, 600.0, 0);
+        let (tx, rx) = mpsc::channel();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink: Sink = {
+            let events = events.clone();
+            Arc::new(move |e| events.lock().unwrap().push(e))
+        };
+        let args = CaptureSettings {
+            click: ClickSound::Off,
+            wait: true,
+            ..CaptureSettings::default()
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let t = std::thread::spawn({
+            let (cue, stop) = (cue.clone(), stop.clone());
+            move || record_virtual(&cue, &args, "keys", false, rx, stop, sink)
+        });
+        for o in &cue.onsets {
+            for &p in &o.pitches {
+                tx.send((Instant::now(), vec![0x90, p, 80])).unwrap();
+            }
+        }
+        let last = Instant::now();
+        t.join().unwrap().unwrap();
+        let events = events.lock().unwrap().clone();
+        (events, last.elapsed())
+    }
+
+    #[test]
+    fn in_wait_mode_a_last_chord_held_rings_before_the_take_ends() {
+        let xml = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/scores/five_finger_c.musicxml"
+        ))
+        .unwrap();
+        let (events, took) = wait_take(&xml, "1", score::Hands::Both);
+        assert!(
+            took >= WAIT_RING && took < WAIT_RING + Duration::from_secs(1),
+            "{took:?}"
+        );
+        assert_eq!(events[events.len() - 2], CaptureEvent::Completed);
+        assert_ends_once(&events);
+    }
+
+    #[test]
+    fn in_wait_mode_a_segment_with_nothing_to_play_ends_at_once() {
+        // One treble staff: the left hand has nothing to play.
+        let xml = r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+<measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+<note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration></note></measure>
+</part></score-partwise>"#;
+        let (events, took) = wait_take(xml, "1", score::Hands::Left);
+        assert!(took < Duration::from_secs(1), "{took:?}");
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, CaptureEvent::WaitFor { .. })));
         assert_eq!(events[events.len() - 2], CaptureEvent::Completed);
         assert_ends_once(&events);
     }

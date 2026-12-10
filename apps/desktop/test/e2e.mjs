@@ -585,6 +585,7 @@ await openSegment(wait, "The Reaper", "Bars 5–8");
 await wait.getByText("Take options").click();
 await wait.getByLabel("Wait mode").check();
 check((await wait.locator("#options-summary").textContent()).includes("wait mode"), "wait mode shows in the take's options");
+check((await wait.getByLabel("Cold attempt").isDisabled()) && !(await wait.getByLabel("Cold attempt").isChecked()) && (await wait.getByLabel("Metronome while playing").isDisabled()), "and it turns the cold attempt and the metronome off");
 await wait.getByRole("button", { name: "Record" }).click();
 await wait.waitForSelector("#score g.note.n-expected", { timeout: 15000 });
 const expectedKeys = () => wait.$$eval("#keyboard .pkey.expected", (ks) => ks.map((k) => Number(k.dataset.pitch)));
@@ -626,7 +627,7 @@ check(glided > onsets / 2, `the cursor moved on along the lines (${glided} of ${
 await wait.waitForFunction(() => !document.querySelector(".recbar .rec-dot"), null, { timeout: 15000 });
 check((await wait.locator("#score .wait-cursor, #score g.note.n-expected, #keyboard .pkey.expected").count()) === 0, "after the last onset the take ends and nothing is lit");
 const asked = await wait.evaluate(() => window.lastTake);
-check(asked.wait === true && asked.count_in === 0 && asked.metronome === false, `the take was asked for in wait mode (${JSON.stringify(asked)})`);
+check(asked.wait === true && asked.count_in === 0 && asked.metronome === false && asked.cold === false, `the take was asked for in wait mode (${JSON.stringify(asked)})`);
 await wait.close();
 
 const lines = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: shots ? 2 : 1 });

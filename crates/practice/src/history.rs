@@ -526,8 +526,10 @@ mod log_tests {
         );
         assert!(!wait.cold_review);
         assert_eq!(wait.cold_note, Some("played in wait mode"));
+        // A timed take with slips: in wait mode it stops at an onset whose
+        // keys never all came, so it reached bars without completing them.
         assert!(!wait.evaluation.passages.is_empty());
-        assert!(wait.evaluation.metrics.reached_end);
+        assert!(!wait.evaluation.metrics.reached_end);
         assert_eq!(st.take_row(wait.take_id).unwrap().guidance, Guidance::Wait);
 
         // The bars it played are warm: an unguided cold take is not the
@@ -549,7 +551,7 @@ mod log_tests {
         assert!(history.iter().all(|h| !h.cold_review));
         assert_eq!(
             (history[0].guidance, history[0].reached_end),
-            (Guidance::Wait, true)
+            (Guidance::Wait, false)
         );
     }
 
@@ -648,16 +650,19 @@ mod log_tests {
         );
     }
 
-    #[test]
-    fn a_wait_mode_take_played_through_slowly_plays_every_bar() {
+    /// A wait-mode take of frère-jacques bars 1–4 playing its first
+    /// `upto` onsets (all for `None`), seconds apart and unevenly, a
+    /// chord's keys from the top, with a wrong key now and then: nothing
+    /// like the tempo. The segment and the take saved.
+    fn slow_wait_take(
+        upto: Option<usize>,
+    ) -> (Store, crate::pipeline::Loaded, crate::pipeline::SavedTake) {
         let mut st = Store::open_in_memory().unwrap();
         let p = &repertoire::pick(&["frere-jacques".into()], false).unwrap()[0];
         let added = repertoire::add_piece(&st, p).unwrap();
         let id = added.iter().find(|a| a.bars == "1-4").unwrap().id;
         let l = crate::pipeline::load_segment(&st, id).unwrap();
         let cue = crate::cue::cue(&l, l.row.target_bpm, 0);
-        // Onset by onset, seconds apart and unevenly, a chord's keys from
-        // the top, with a wrong key now and then: nothing like the tempo.
         let mut messages = Vec::new();
         let mut t = 1_000_000u64;
         let mut press = |t: u64, p: u8| {
@@ -670,7 +675,8 @@ mod log_tests {
                 bytes: vec![0x80, p, 0],
             });
         };
-        for (i, o) in cue.onsets.iter().enumerate() {
+        let n = upto.unwrap_or(cue.onsets.len());
+        for (i, o) in cue.onsets.iter().take(n).enumerate() {
             if i % 3 == 1 {
                 press(t, o.pitches[0] + 1);
                 t += 700_000;
@@ -694,6 +700,12 @@ mod log_tests {
             ..Default::default()
         };
         let saved = save_take(&mut st, id, raw, &settings).unwrap();
+        (st, l, saved)
+    }
+
+    #[test]
+    fn a_wait_mode_take_played_through_slowly_plays_every_bar() {
+        let (st, l, saved) = slow_wait_take(None);
         let e = &saved.evaluation;
         assert!(e.outcome.rating().is_none());
         assert!(e.metrics.reached_end);
@@ -705,5 +717,36 @@ mod log_tests {
         assert_eq!(e.passages[0].from, expected[0].position);
         assert_eq!(e.passages[0].to, expected.last().unwrap().position);
         assert!(rebuild(&st).unwrap()[0].reached_end, "the log keeps it");
+    }
+
+    #[test]
+    fn a_wait_mode_take_stopped_early_plays_only_the_bars_it_reached() {
+        let (st, l, saved) = slow_wait_take(Some(7));
+        let e = &saved.evaluation;
+        assert!(e.outcome.rating().is_none());
+        assert!(!e.metrics.reached_end);
+        // The passage ends at the seventh onset played.
+        let expected = l.segment.expected_notes(&l.score);
+        let mut onsets: Vec<_> = expected.iter().map(|n| n.onset).collect();
+        onsets.dedup();
+        let seventh = expected.iter().rfind(|n| n.onset == onsets[6]).unwrap();
+        assert_eq!(e.passages.len(), 1);
+        assert_eq!(e.passages[0].from, expected[0].position);
+        assert_eq!(e.passages[0].to, seventh.position);
+        let mut measures: Vec<usize> = expected
+            .iter()
+            .filter(|n| n.onset <= onsets[6])
+            .map(|n| n.measure)
+            .collect();
+        measures.dedup();
+        assert_eq!(e.passages[0].written_measures, measures);
+        assert!(measures.len() < 4, "{measures:?}");
+        let history = rebuild(&st).unwrap();
+        assert!(!history[0].reached_end);
+
+        // Stopped before the first onset: nothing reached.
+        let (_, _, none) = slow_wait_take(Some(0));
+        assert!(none.evaluation.passages.is_empty());
+        assert!(!none.evaluation.metrics.reached_end);
     }
 }
