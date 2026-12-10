@@ -219,3 +219,83 @@ fn a_week_replays_the_same_way() {
     };
     assert_eq!(run(), run());
 }
+
+/// Daily sessions of `minutes` on days `1..=days`; per day, the steps and
+/// the seconds spent.
+fn run(sim: &mut Sim, days: i64, minutes: f64) -> Vec<(Vec<planner::PlanStep>, f64)> {
+    let mut grade = player();
+    (1..=days)
+        .map(|d| {
+            sim.go_to_day(d);
+            let start = sim.now;
+            let steps = sim.session(minutes, &mut grade);
+            (steps, (sim.now - start).num_seconds() as f64)
+        })
+        .collect()
+}
+
+#[test]
+fn three_active_pieces_each_get_their_turn() {
+    let mut sim = Sim::new();
+    for name in ["a", "b", "c"] {
+        sim.piece(name, PieceStatus::Active, 8, true);
+    }
+    let days = run(&mut sim, 7, MINUTES);
+    for (i, p) in sim.pieces.iter().enumerate() {
+        let practised: Vec<usize> = days
+            .iter()
+            .enumerate()
+            .filter(|(_, (steps, _))| steps.iter().any(|s| sim.piece_of(s.base_id) == i))
+            .map(|(d, _)| d + 1)
+            .collect();
+        assert!(
+            practised.len() >= 5,
+            "{} practised on days {practised:?}",
+            p.name
+        );
+        assert!(
+            practised[0] <= 2,
+            "{} first practised on day {}",
+            p.name,
+            practised[0]
+        );
+    }
+}
+
+#[test]
+fn an_unlocked_whole_piece_is_reviewed_soon() {
+    let mut sim = Sim::new();
+    sim.piece("a", PieceStatus::Active, 10, true);
+    sim.piece("b", PieceStatus::Active, 10, true);
+    let mut grade = player();
+    let mut unlocked: BTreeMap<i64, i64> = BTreeMap::new();
+    for d in 1..=21 {
+        sim.go_to_day(d);
+        let l = sim.learner();
+        for p in &sim.pieces {
+            let chain = p.chain.unwrap();
+            if l.item(chain).unwrap().unlocked {
+                unlocked.entry(chain).or_insert(d);
+            }
+        }
+        sim.session(MINUTES, &mut grade);
+    }
+    assert_eq!(unlocked.len(), 2, "both pieces learnt in three weeks");
+    let l = sim.learner();
+    for (chain, d) in unlocked {
+        let first = sim
+            .log
+            .iter()
+            .find(|(_, s, t)| s.base_id == chain && t.cold_review)
+            .map(|(day, _, _)| (*day - day_of(d)).num_days());
+        assert!(
+            first.is_some_and(|n| n <= 2),
+            "chain {chain} unlocked on day {d}, first reviewed {first:?} days later"
+        );
+        assert!(l.item(chain).unwrap().memory.is_some());
+    }
+}
+
+fn day_of(d: i64) -> chrono::NaiveDate {
+    day(d)
+}

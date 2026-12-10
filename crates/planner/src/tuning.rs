@@ -20,14 +20,20 @@ pub const WAIT_MODE_SLOWDOWN: f64 = 1.5;
 /// Below this many seconds left, the session ends.
 pub const MIN_STEP_SECS: f64 = 20.0;
 
-/// With this many seconds left, the core gives way to the play-through
-/// closer.
+/// With this many seconds left (or the preferred play-through's length, if
+/// longer), the core gives way to the play-through closer.
 pub const CLOSER_WINDOW_SECS: f64 = 150.0;
+
+/// The most of the budget a play-through closer may take.
+pub const CLOSER_MAX_SHARE: f64 = 0.3;
 
 // ---------------------------------------------------------------- mini-blocks
 
 /// Takes an acquisition or repair mini-block expects, for its estimate.
 pub const EXPECTED_BLOCK_TAKES: u32 = 3;
+
+/// A mini-block starts only with room for this many of its takes.
+pub const MIN_BLOCK_TAKES_ROOM: u32 = 2;
 
 /// The most takes in one acquisition or repair mini-block before rotating.
 pub const MAX_BLOCK_TAKES: u32 = 4;

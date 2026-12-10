@@ -233,7 +233,7 @@ fn the_first_review_after_graduating_falls_due_the_next_day() {
 fn indirect_credit_lowers_priority_without_touching_fsrs() {
     let mut sim = Sim::new();
     let a = sim.piece("a", PieceStatus::Maintaining, 2, true);
-    let b = sim.piece("b", PieceStatus::Maintaining, 2, true);
+    let b = sim.piece("b", PieceStatus::Maintaining, 2, false);
     let (sa, ca) = (sim.pieces[a].segments.clone(), sim.pieces[a].chain.unwrap());
     let sb = sim.pieces[b].segments.clone();
     // Both pieces' segments learnt the same day, cold.
@@ -241,9 +241,10 @@ fn indirect_credit_lowers_priority_without_touching_fsrs() {
     for &s in sa.iter().chain(&sb) {
         sim.take(s, Some(Good), true, Guidance::None);
     }
-    // Yesterday, a clean warm play of piece a as a whole.
+    // Yesterday, a clean play of piece a as a whole (its own first cold
+    // review, so it is not due itself today).
     sim.go_to_day(8);
-    sim.take(ca, Some(Good), false, Guidance::None);
+    sim.take(ca, Some(Good), true, Guidance::None);
     sim.go_to_day(9);
     let l = sim.learner();
     // FSRS history is the same for both pieces' segments.
@@ -662,4 +663,174 @@ fn steps_serialize_for_the_cli_and_the_desktop() {
     let saved = serde_json::to_string(&s).unwrap();
     let mut resumed: Session = serde_json::from_str(&saved).unwrap();
     assert_eq!(resumed.next(&sim.learner()), Some(step));
+}
+
+#[test]
+fn a_preview_never_offers_the_same_cold_pass_twice() {
+    // `piano plan`: record each step as if played, without a take in the
+    // log, and move the clock on by its estimate.
+    let mut sim = Sim::new();
+    let p = sim.piece("p", PieceStatus::Active, 3, true);
+    for &s in &sim.pieces[p].segments.clone() {
+        learnt(&mut sim, s, 1);
+    }
+    sim.piece("q", PieceStatus::Active, 4, false);
+    sim.go_to_day(9);
+    let mut s = Session::new(15.0, sim.now);
+    let mut cold = BTreeSet::new();
+    let mut steps = 0;
+    loop {
+        let l = learner::rebuild(&sim.input, sim.at());
+        let Some(step) = s.next(&l) else { break };
+        if step.cold {
+            assert!(cold.insert(step.base_id), "{step:?} offered cold twice");
+        }
+        s.record(
+            &l,
+            Played {
+                item_id: step.item_id,
+                rating: Some(Good),
+            },
+        );
+        sim.now += chrono::Duration::milliseconds((step.take_secs * 1000.0) as i64);
+        steps += 1;
+        assert!(steps < 200, "the preview never ended");
+    }
+    assert!(!cold.is_empty());
+    assert!(s.ended().is_some());
+}
+
+#[test]
+fn a_session_across_4_am_keeps_its_day() {
+    let mut sim = Sim::new();
+    sim.piece("a", PieceStatus::Active, 6, true);
+    sim.piece("b", PieceStatus::Active, 6, true);
+    // Yesterday's session took both segments to the top; today's (late at
+    // night) graduates them warm.
+    sim.session(15.0, player());
+    sim.now = day(1).and_hms_opt(3, 40, 0).unwrap().and_utc() + chrono::Duration::days(1);
+    assert_eq!(sim.at().today, day(1));
+    let start = sim.log.len();
+    let steps = sim.session(40.0, player());
+    assert!(sim.at().today == day(2), "the session crossed 4 a.m.");
+    // Nothing played in the session is offered cold later in it.
+    let mut seen = BTreeSet::new();
+    for (_, step, take) in &sim.log[start..] {
+        if step.cold {
+            assert!(
+                !seen.contains(&step.base_id),
+                "{step:?} after warm practice"
+            );
+        }
+        assert!(!(take.cold_review && seen.contains(&step.base_id)));
+        seen.insert(step.base_id);
+    }
+    // The caps hold for the session's day.
+    let probes = steps.iter().filter(|s| s.kind == Kind::Probe).count();
+    let started_day1 = sim
+        .learner()
+        .items()
+        .filter(|i| i.started_on == Some(day(1)))
+        .count();
+    assert!(
+        started_day1 <= tuning::NEW_PER_DAY,
+        "{started_day1} started on day 1"
+    );
+    assert_eq!(
+        probes, 0,
+        "the day's new segments were started yesterday evening"
+    );
+}
+
+#[test]
+fn replanning_mid_block_keeps_the_segment() {
+    let mut sim = Sim::new();
+    sim.piece("a", PieceStatus::Active, 3, false);
+    sim.piece("b", PieceStatus::Active, 3, false);
+    let mut s = Session::new(15.0, sim.now);
+    let first = loop {
+        let step = next(&sim, &mut s).unwrap();
+        if step.kind == Kind::Acquisition {
+            break step;
+        }
+        sim.play(&mut s, &step, Some(Again));
+    };
+    sim.play(&mut s, &first, Some(Hard));
+    // The target tempo changes inline: the block goes on.
+    s.replan();
+    let after = next(&sim, &mut s).unwrap();
+    assert_eq!(
+        (after.kind, after.base_id),
+        (Kind::Acquisition, first.base_id)
+    );
+    // A step offered but not played is dropped by a replan, and chosen
+    // afresh (the same, here).
+    s.skip(&sim.learner(), first.base_id);
+    let other = next(&sim, &mut s).unwrap();
+    s.replan();
+    assert_eq!(next(&sim, &mut s).unwrap().base_id, other.base_id);
+}
+
+#[test]
+fn skips_carry_into_the_days_next_session() {
+    let mut sim = Sim::new();
+    sim.piece("a", PieceStatus::Active, 3, false);
+    let mut s = Session::new(15.0, sim.now);
+    let first = next(&sim, &mut s).unwrap();
+    s.skip(&sim.learner(), first.item_id);
+    let mut later = Session::new(15.0, sim.now).with_skipped(s.skipped().iter().copied());
+    assert_ne!(next(&sim, &mut later).unwrap().base_id, first.base_id);
+}
+
+#[test]
+fn a_session_says_why_it_ended() {
+    let mut sim = Sim::new();
+    let mut s = Session::new(15.0, sim.now);
+    assert_eq!(next(&sim, &mut s), None);
+    assert_eq!(s.ended(), Some(planner::End::NothingToOffer));
+
+    sim.piece("a", PieceStatus::Active, 6, false);
+    let mut s = Session::new(5.0, sim.now);
+    while let Some(step) = s.next(&sim.learner()) {
+        sim.play(&mut s, &step, Some(Hard));
+    }
+    assert_eq!(s.ended(), Some(planner::End::BudgetSpent));
+
+    // With a graduated whole piece, the closer ends it.
+    let mut sim = Sim::new();
+    let p = sim.piece("p", PieceStatus::Active, 2, true);
+    for &seg in &sim.pieces[p].segments.clone() {
+        learnt(&mut sim, seg, 1);
+    }
+    sim.piece("q", PieceStatus::Active, 6, false);
+    sim.go_to_day(2);
+    let mut s = Session::new(10.0, sim.now);
+    let mut grade = player();
+    while let Some(step) = s.next(&sim.learner()) {
+        let r = grade(&sim.learner(), &step);
+        sim.play(&mut s, &step, r);
+    }
+    assert_eq!(s.ended(), Some(planner::End::Closed));
+}
+
+#[test]
+fn a_long_whole_piece_still_closes_the_session() {
+    let mut sim = Sim::new();
+    // 12 segments of 4 measures: the whole piece is ~3.4 minutes, longer
+    // than the closing window.
+    let p = sim.piece("p", PieceStatus::Active, 12, true);
+    for &seg in &sim.pieces[p].segments.clone() {
+        learnt(&mut sim, seg, 1);
+    }
+    let chain = sim.pieces[p].chain.unwrap();
+    sim.take(chain, Some(Good), true, Guidance::None);
+    sim.piece("q", PieceStatus::Active, 8, false);
+    // Nothing of the piece is due today.
+    sim.go_to_day(2);
+    let l = sim.learner();
+    let secs = l.item(chain).unwrap().take_secs.unwrap();
+    assert!(secs > tuning::CLOSER_WINDOW_SECS);
+    let steps = sim.session(15.0, player());
+    let last = steps.last().unwrap();
+    assert_eq!((last.kind, last.base_id), (Kind::PlayThrough, chain));
 }

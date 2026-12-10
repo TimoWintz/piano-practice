@@ -715,3 +715,12 @@ fn bar_spans_overlap() {
     assert!(Bars::new(0, 20).overlaps(Bars::new(4, 6)));
     assert_eq!(Bars::new(4, 7).measures(), 4);
 }
+
+#[test]
+fn an_unfinished_take_does_not_count_for_take_length() {
+    let mut cut = take(2, SEG, 2, 0, Some(Again)).unfinished();
+    cut.0.duration_ms = 3_000.0;
+    let s = state(vec![take(1, SEG, 1, 0, Some(Hard)).cold(), cut], 2);
+    assert!((s.take_secs.unwrap() - 30.0).abs() < 1e-9);
+    assert_eq!(s.last_day, Some(day(2)));
+}

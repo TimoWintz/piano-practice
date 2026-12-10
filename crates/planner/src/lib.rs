@@ -20,8 +20,9 @@
 //!    warm with the normal report, if one fits.
 //!
 //! A library with nothing graduated has no opener and no closer: the core
-//! fills the time. With nothing to offer at all, [`Session::next`] returns
-//! `None`.
+//! fills the time. The core leaves the preferred closer's length free (at
+//! most [`tuning::CLOSER_MAX_SHARE`] of the budget). When [`Session::next`]
+//! returns `None`, [`Session::ended`] says why ([`End`]).
 //!
 //! # Ranking
 //!
@@ -38,14 +39,25 @@
 //! - Cold reviews never overlap: of items sharing bars (a segment and its
 //!   whole-piece chain) only the one ranked higher is offered for a cold
 //!   review today, and a warm step on bars a wanted cold review covers
-//!   waits until that review has been played.
+//!   waits until that review has been played. Nothing played in the
+//!   session is offered cold again in it, whatever the learner says (a
+//!   preview that records steps without takes, a session crossing the
+//!   day boundary). A whole piece's review is worth its own benefit plus
+//!   that of the segments due with it (it covers them), and its first
+//!   review, once unlocked, comes before theirs.
+//! - The session's practice day is fixed at its first step: the caps on
+//!   new material and the first review after graduating hold for that
+//!   day even past 4 a.m.
 //! - Acquisition and repair run as mini-blocks of up to
 //!   [`tuning::MAX_BLOCK_TAKES`] takes, ending early on one ladder step
 //!   gained or [`tuning::MAX_AGAINS_IN_ROW`] `Again`s in a row; then the
 //!   planner rotates to another item, preferably of another piece.
 //! - New segments start in score order, at most
-//!   [`tuning::NEW_PER_PIECE_PER_DAY`] a day in each Active piece, and none
-//!   while [`tuning::MAX_ACQUIRING`] segments are being learnt.
+//!   [`tuning::NEW_PER_PIECE_PER_DAY`] a day in each Active piece and
+//!   [`tuning::NEW_PER_DAY`] in all, and none while
+//!   [`tuning::MAX_ACQUIRING`] segments are being learnt. The next one comes
+//!   from the Active piece with the least on its ladder, then the one that
+//!   started something longest ago, so every piece gets its turn.
 
 pub mod tuning;
 
@@ -116,6 +128,20 @@ pub struct PlanStep {
     pub reason: String,
 }
 
+/// Why a session ended: what [`Session::next`] returning `None` means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum End {
+    /// The time budget is spent: too little is left for anything on
+    /// offer.
+    BudgetSpent,
+    /// The play-through closer was the last step.
+    Closed,
+    /// Time is left, but nothing is worth offering: nothing due, nothing
+    /// to learn in Active pieces (or too little time for what is).
+    NothingToOffer,
+}
+
 /// A take of the session, as the planner needs it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Played {
@@ -155,10 +181,26 @@ pub struct Session {
     started: DateTime<Utc>,
     block: Option<Block>,
     done: Vec<Done>,
-    /// Base items skipped for today (`Next item`).
+    /// Base items skipped (`Next item`).
     skipped: BTreeSet<i64>,
     /// The closer has been offered: the session ends after it.
     closed: bool,
+    /// The practice day the session belongs to, fixed at its first step,
+    /// so a session crossing the day boundary keeps its caps and its cold
+    /// reviews.
+    day: Option<NaiveDate>,
+    /// The bars played in the session: never offered cold again in it,
+    /// whatever the learner passed in says.
+    played: Vec<Exposure>,
+    ended: Option<End>,
+}
+
+/// Bars played in the session.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Exposure {
+    base: i64,
+    piece: String,
+    bars: Bars,
 }
 
 /// A step the planner could offer.
@@ -202,7 +244,41 @@ impl Session {
             done: Vec::new(),
             skipped: BTreeSet::new(),
             closed: false,
+            day: None,
+            played: Vec::new(),
+            ended: None,
         }
+    }
+
+    /// Carry the items skipped in an earlier session of the same practice
+    /// day ([`Session::skipped`]) into this one: `Next item` is for today.
+    pub fn with_skipped(mut self, items: impl IntoIterator<Item = i64>) -> Session {
+        self.skipped.extend(items);
+        self
+    }
+
+    /// The base items skipped so far, to carry into a later session of the
+    /// same practice day.
+    pub fn skipped(&self) -> &BTreeSet<i64> {
+        &self.skipped
+    }
+
+    /// Why the session ended, once [`Session::next`] has returned `None`.
+    pub fn ended(&self) -> Option<End> {
+        self.ended
+    }
+
+    /// The practice day the session plans for: the learner's at its first
+    /// step, kept for the whole session.
+    fn today(&self, l: &Learner) -> NaiveDate {
+        self.day.unwrap_or(l.at().today)
+    }
+
+    /// Whether bars of `item` were played in this session.
+    fn exposed(&self, item: &ItemState) -> bool {
+        self.played
+            .iter()
+            .any(|p| p.base == item.id || (p.piece == item.piece && p.bars.overlaps(item.bars)))
     }
 
     /// Seconds of the budget left at `now`.
@@ -215,6 +291,7 @@ impl Session {
     /// [`Learner::at`] is the time now), or `None` when the session is
     /// over. Asking again before recording a take gives the same step.
     pub fn next(&mut self, l: &Learner) -> Option<PlanStep> {
+        self.day.get_or_insert(l.at().today);
         let remaining = self.remaining_secs(l.at().now);
         if let Some(b) = self.block.clone() {
             if let Some(c) = self.continue_block(l, &b, remaining) {
@@ -222,10 +299,27 @@ impl Session {
             }
             self.finish_block();
         }
-        if self.closed || remaining < MIN_STEP_SECS {
+        let end = if self.closed {
+            Some(End::Closed)
+        } else if remaining < MIN_STEP_SECS {
+            Some(End::BudgetSpent)
+        } else {
+            None
+        };
+        if end.is_some() {
+            self.ended = end;
             return None;
         }
-        let (c, phase) = self.choose(l, remaining)?;
+        let Some((c, phase)) = self.choose(l, remaining) else {
+            // Something to offer that no longer fits, or nothing at all.
+            self.ended = Some(if self.candidates(l).is_empty() {
+                End::NothingToOffer
+            } else {
+                End::BudgetSpent
+            });
+            return None;
+        };
+        self.ended = None;
         self.closed |= phase == Phase::Closer;
         self.block = Some(Block {
             base: c.base,
@@ -246,6 +340,13 @@ impl Session {
         let Some((base, _)) = l.base_of(played.item_id) else {
             return;
         };
+        if let Some(item) = l.item(base) {
+            self.played.push(Exposure {
+                base,
+                piece: item.piece.clone(),
+                bars: item.bars,
+            });
+        }
         match self.block.as_mut() {
             Some(b) if b.base == base => {
                 b.takes += 1;
@@ -259,10 +360,17 @@ impl Session {
                 // Off the plan: whatever was under way is over.
                 self.finish_block();
                 if let Some(item) = l.item(base) {
+                    let kind = if item.repair.is_some() {
+                        Kind::Repair
+                    } else if item.graduated() {
+                        Kind::ColdReview
+                    } else {
+                        Kind::Acquisition
+                    };
                     self.done.push(Done {
                         base,
                         piece: item.piece.clone(),
-                        kind: Kind::Acquisition,
+                        kind,
                     });
                 }
             }
@@ -270,7 +378,10 @@ impl Session {
     }
 
     /// `Next item`: leave an item (or the item a variant belongs to) for
-    /// today. Ends its block if it is under way.
+    /// the rest of the session, and ends its block if it is under way. To
+    /// keep it out for the rest of the practice day, carry
+    /// [`Session::skipped`] into the day's next session
+    /// ([`Session::with_skipped`]).
     pub fn skip(&mut self, l: &Learner, item_id: i64) {
         let Some((base, _)) = l.base_of(item_id) else {
             return;
@@ -336,11 +447,17 @@ impl Session {
         self.choose_step(l, down)
     }
 
-    /// Re-plan from the current state: drop the step under way (after the
-    /// target tempo changed, a segment was archived, or a piece's status
-    /// changed). The next [`Session::next`] looks at everything afresh.
+    /// Re-plan from the current state after the target tempo changed, a
+    /// segment was archived, or a piece's status changed. A step offered
+    /// but not yet played is dropped, so the next [`Session::next`] looks at
+    /// everything afresh. A mini-block under way goes on (a tempo change is
+    /// no reason to leave the segment), re-reading its step and timing from
+    /// the learner; it ends on its own if its item was archived or its
+    /// piece paused.
     pub fn replan(&mut self) {
-        self.finish_block();
+        if self.block.as_ref().is_some_and(|b| b.takes == 0) {
+            self.block = None;
+        }
     }
 
     fn current_step(&self, l: &Learner) -> Option<(Kind, Step)> {
@@ -376,16 +493,18 @@ impl Session {
         if b.takes >= max_takes(b.kind) || b.agains_in_row >= MAX_AGAINS_IN_ROW {
             return None;
         }
+        let today = self.today(l);
         let mut c = match b.kind {
             Kind::Acquisition if item.regime == Regime::Acquisition => {
-                acquisition(l, item, b.chosen)
+                acquisition(l, today, item, b.chosen)
             }
             Kind::Acquisition if item.regime == Regime::Unseen && b.takes == 0 => {
-                acquisition(l, item, b.chosen)
+                acquisition(l, today, item, b.chosen)
             }
             Kind::Repair => repair(item, b.chosen),
             _ if b.takes > 0 => None,
-            Kind::ColdReview => cold_review(l, item),
+            Kind::ColdReview | Kind::Probe if self.exposed(item) => None,
+            Kind::ColdReview => cold_review(l, today, item),
             Kind::Probe => probe(item),
             Kind::PlayThrough => Some(play_through(item)),
             Kind::Acquisition => None,
@@ -393,7 +512,7 @@ impl Session {
         if b.takes > 0 {
             // A clean take of the segment itself today is all graduation
             // wants of today.
-            if b.kind == Kind::Acquisition && item.clean_days.contains(&l.at().today) {
+            if b.kind == Kind::Acquisition && item.clean_days.contains(&today) {
                 return None;
             }
             // One ladder step gained ends the block.
@@ -405,7 +524,12 @@ impl Session {
                 return None;
             }
         }
-        if c.take_secs > remaining {
+        let room = if b.phase == Phase::Closer {
+            remaining
+        } else {
+            remaining - self.closer_reserve(l)
+        };
+        if c.take_secs > room {
             return None;
         }
         if matches!(b.kind, Kind::Acquisition | Kind::Repair) {
@@ -426,44 +550,90 @@ impl Session {
 
     /// Every step the planner could offer now.
     fn candidates(&self, l: &Learner) -> Vec<Candidate> {
-        let at = l.at();
-        let acquiring = l
-            .items()
-            .filter(|i| {
-                i.regime == Regime::Acquisition
-                    && !i.archived
-                    && l.piece_status(&i.piece) == PieceStatus::Active
-            })
-            .count();
-        let new_today = |piece: Option<&str>| {
+        let today = self.today(l);
+        let acquiring = |piece: Option<&str>| {
             l.items()
                 .filter(|i| {
-                    i.kind == ItemKind::Segment
-                        && i.started_on == Some(at.today)
+                    i.regime == Regime::Acquisition
+                        && !i.archived
                         && l.piece_status(&i.piece) == PieceStatus::Active
                         && piece.is_none_or(|p| i.piece == p)
                 })
                 .count()
         };
-        let may_start = acquiring < MAX_ACQUIRING && new_today(None) < NEW_PER_DAY;
+        let started = |piece: &str| {
+            l.items()
+                .filter(|i| i.kind == ItemKind::Segment && i.piece == piece)
+                .filter_map(|i| i.started_on)
+                .max()
+        };
+        let new_today = |piece: Option<&str>| {
+            l.items()
+                .filter(|i| {
+                    i.kind == ItemKind::Segment
+                        && i.started_on == Some(today)
+                        && l.piece_status(&i.piece) == PieceStatus::Active
+                        && piece.is_none_or(|p| i.piece == p)
+                })
+                .count()
+        };
+        // The new segment to start, if any: the next in score order of the
+        // Active piece with the least on its ladder, then the one that
+        // started something longest ago, so every piece gets its turn.
+        let new = if acquiring(None) < MAX_ACQUIRING && new_today(None) < NEW_PER_DAY {
+            let pieces: BTreeSet<&str> = l
+                .items()
+                .filter(|i| l.piece_status(&i.piece) == PieceStatus::Active)
+                .map(|i| i.piece.as_str())
+                .collect();
+            pieces
+                .into_iter()
+                .filter(|p| new_today(Some(p)) < NEW_PER_PIECE_PER_DAY)
+                .filter_map(|p| Some((p, self.first_new_of_piece(l, p)?)))
+                .min_by_key(|(p, _)| (acquiring(Some(p)), started(p), new_today(Some(p)), *p))
+                .map(|(_, id)| id)
+        } else {
+            None
+        };
 
         let mut out = Vec::new();
         for item in l.items().filter(|i| self.schedulable(l, i)) {
             let active = l.piece_status(&item.piece) == PieceStatus::Active;
+            let cold = !self.exposed(item);
             if item.repair.is_some() {
                 out.extend(repair(item, None));
             }
-            out.extend(cold_review(l, item));
-            if active && item.regime == Regime::Acquisition {
-                out.extend(acquisition(l, item, None));
+            if cold {
+                out.extend(cold_review(l, today, item));
             }
-            if active
-                && may_start
-                && item.probe_pending()
-                && new_today(Some(&item.piece)) < NEW_PER_PIECE_PER_DAY
-                && self.first_new_of_piece(l, &item.piece) == Some(item.id)
-            {
-                out.extend(probe(item).or_else(|| acquisition(l, item, None)));
+            if active && item.regime == Regime::Acquisition {
+                out.extend(acquisition(l, today, item, None));
+            }
+            if new == Some(item.id) {
+                let p = if cold { probe(item) } else { None };
+                out.extend(p.or_else(|| acquisition(l, today, item, None)));
+            }
+        }
+
+        // A whole piece's review covers the segments due with it (through
+        // indirect credit): it is worth their benefit as well as its own.
+        let segments: Vec<(String, Bars, f64)> = out
+            .iter()
+            .filter(|c| c.kind == Kind::ColdReview)
+            .filter(|c| l.item(c.base).is_some_and(|i| i.kind == ItemKind::Segment))
+            .map(|c| (c.piece.clone(), c.bars, c.benefit))
+            .collect();
+        for c in out.iter_mut().filter(|c| c.kind == Kind::ColdReview) {
+            if l.item(c.base).is_some_and(|i| i.kind == ItemKind::Chain) {
+                let covered: Vec<f64> = segments
+                    .iter()
+                    .filter(|(p, b, _)| *p == c.piece && b.overlaps(c.bars))
+                    .map(|(_, _, v)| *v)
+                    .collect();
+                if !covered.is_empty() {
+                    c.benefit += covered.iter().sum::<f64>();
+                    c.reason = format!("{} · covers {} due segments", c.reason, covered.len());
+                }
             }
         }
         out
@@ -481,9 +651,22 @@ impl Session {
     fn choose(&self, l: &Learner, remaining: f64) -> Option<(Candidate, Phase)> {
         let all = self.candidates(l);
 
-        // The cold reviews wanted today: never two sharing bars.
+        // The cold reviews wanted today: never two sharing bars. A whole
+        // piece's first review, once it is unlocked, comes before its
+        // segments'; otherwise the best per minute wins.
+        let first_of_chain = |c: &Candidate| {
+            l.item(c.base)
+                .is_some_and(|i| i.kind == ItemKind::Chain && i.regime == Regime::Unseen)
+        };
         let mut cold: Vec<&Candidate> = all.iter().filter(|c| c.cold()).collect();
-        cold.sort_by(|a, b| by_score(b.per_minute(), a.per_minute(), a.base, b.base));
+        cold.sort_by(|a, b| {
+            first_of_chain(b).cmp(&first_of_chain(a)).then(by_score(
+                b.per_minute(),
+                a.per_minute(),
+                a.base,
+                b.base,
+            ))
+        });
         let mut wanted: Vec<&Candidate> = Vec::new();
         for c in cold {
             if !wanted.iter().any(|w| w.overlaps(c)) {
@@ -504,20 +687,25 @@ impl Session {
             }
         }
 
-        if remaining <= CLOSER_WINDOW_SECS {
+        // Closer: once the time left is the closing window, or just what
+        // the preferred play-through needs, whichever is more. The core
+        // leaves that time free.
+        let reserve = self.closer_reserve(l);
+        if remaining <= CLOSER_WINDOW_SECS.max(reserve) {
             if let Some(c) = self.closer(l, remaining, &wanted) {
                 return Some((c, Phase::Closer));
             }
         }
+        let room = remaining - reserve;
 
         // Core.
-        let warm = all.iter().filter(|c| {
-            !c.cold() && c.take_secs * 2.0_f64.min(EXPECTED_BLOCK_TAKES as f64) <= remaining
-        });
+        let warm = all
+            .iter()
+            .filter(|c| !c.cold() && c.take_secs * MIN_BLOCK_TAKES_ROOM as f64 <= room);
         let mut pool: Vec<&Candidate> = wanted
             .iter()
             .copied()
-            .filter(|c| c.est_secs <= remaining)
+            .filter(|c| c.est_secs <= room)
             .chain(warm)
             .collect();
         let reviews_in_a_row = self
@@ -550,10 +738,22 @@ impl Session {
             wanted
                 .iter()
                 .copied()
-                .find(|w| w.overlaps(best) && w.est_secs <= remaining)
+                .find(|w| w.overlaps(best) && w.est_secs <= room)
                 .unwrap_or(best)
         };
         Some((first.clone(), Phase::Core))
+    }
+
+    /// The seconds the core leaves free for the closer: the length of the
+    /// play-through it would offer, if there is one and it has not been
+    /// offered yet.
+    fn closer_reserve(&self, l: &Learner) -> f64 {
+        if self.closed {
+            return 0.0;
+        }
+        self.closer(l, f64::INFINITY, &[])
+            .map(|c| c.take_secs)
+            .unwrap_or(0.0)
     }
 
     /// How rotation and interleaving scale a candidate's benefit.
@@ -578,15 +778,20 @@ impl Session {
         f
     }
 
-    /// The play-through closer: preferring one that warms no bars still
-    /// wanted for a cold review, then a whole piece over a segment, then a
-    /// piece played this session, then the one played longest ago.
+    /// The play-through closer: a graduated segment, or a whole piece once
+    /// unlocked, taking at most [`CLOSER_MAX_SHARE`] of the budget;
+    /// preferring one that warms no bars still wanted for a cold review,
+    /// then a whole piece over a segment, then a piece played this session,
+    /// then the one played longest ago.
     fn closer(&self, l: &Learner, remaining: f64, wanted: &[&Candidate]) -> Option<Candidate> {
         let played: BTreeSet<&str> = self.done.iter().map(|d| d.piece.as_str()).collect();
         l.items()
-            .filter(|i| self.schedulable(l, i) && i.graduated() && i.unlocked)
+            .filter(|i| self.schedulable(l, i) && i.unlocked)
+            .filter(|i| i.graduated() || i.kind == ItemKind::Chain)
             .map(play_through)
-            .filter(|c| c.take_secs <= remaining)
+            .filter(|c| {
+                c.take_secs <= remaining && c.take_secs <= CLOSER_MAX_SHARE * self.budget_secs
+            })
             .min_by_key(|c| {
                 let item = l.item(c.base).expect("candidates are items");
                 (
@@ -610,10 +815,18 @@ impl Session {
             None if phase == Phase::Opener => (c.step, c.kind, format!("Opener · {}", c.reason)),
             None => (c.step, c.kind, c.reason.clone()),
         };
-        let item_id = l
-            .variant(c.base, step)
-            .or_else(|| l.variant(c.base, l.ladder(c.base)?.resolve(step)))
-            .unwrap_or(c.base);
+        // The variant to play: the step's, or the nearest the segment has;
+        // the step said is always the one played.
+        let (step, item_id) = match l.variant(c.base, step) {
+            Some(id) => (step, id),
+            None => {
+                let resolved = l.ladder(c.base).map(|ld| ld.resolve(step));
+                match resolved.and_then(|s| Some((s, l.variant(c.base, s)?))) {
+                    Some(found) => found,
+                    None => (Step::TOP, c.base),
+                }
+            }
+        };
         let cold = matches!(kind, Kind::ColdReview | Kind::Probe);
         let wait_mode = c.wait && !cold;
         PlanStep {
@@ -731,7 +944,7 @@ fn block(item: &ItemState, kind: Kind, step: Step, benefit: f64, reason: String)
 }
 
 /// A cold review, if the item wants one today and can have one.
-fn cold_review(l: &Learner, item: &ItemState) -> Option<Candidate> {
+fn cold_review(l: &Learner, today: NaiveDate, item: &ItemState) -> Option<Candidate> {
     let at = l.at();
     if !item.unlocked || !item.cold_review_available() {
         return None;
@@ -745,10 +958,10 @@ fn cold_review(l: &Learner, item: &ItemState) -> Option<Candidate> {
         ));
     }
     if let Some(due) = item.first_review_due() {
-        if at.today < due {
+        if today < due {
             return None;
         }
-        let (benefit, note) = credited(l, item, FIRST_REVIEW_BENEFIT);
+        let (benefit, note) = credited(l, today, item, FIRST_REVIEW_BENEFIT);
         return Some(single(
             item,
             Kind::ColdReview,
@@ -770,15 +983,12 @@ fn cold_review(l: &Learner, item: &ItemState) -> Option<Candidate> {
         .map(|m| (m.stability as f64 / s).ln().max(0.0))
         .unwrap_or(0.0);
     let benefit = FORGET_WEIGHT * (1.0 - r) + GAIN_WEIGHT * r * gain;
-    let (benefit, note) = credited(l, item, benefit);
+    let (benefit, note) = credited(l, today, item, benefit);
     let mut c = single(
         item,
         Kind::ColdReview,
         benefit,
-        format!(
-            "Cold review · last reviewed {}{note}",
-            ago(at.today, last.day)
-        ),
+        format!("Cold review · last reviewed {}{note}", ago(today, last.day)),
     );
     c.retrievability = Some(r);
     Some(c)
@@ -786,24 +996,17 @@ fn cold_review(l: &Learner, item: &ItemState) -> Option<Candidate> {
 
 /// A review's benefit lowered by fresh indirect credit since its last
 /// review, and a note saying so.
-fn credited(l: &Learner, item: &ItemState, benefit: f64) -> (f64, String) {
-    let today = l.at().today;
+fn credited(l: &Learner, today: NaiveDate, item: &ItemState, benefit: f64) -> (f64, String) {
     let Some(c) = item.last_credit else {
         return (benefit, String::new());
     };
-    let since = item
-        .last_review
-        .map(|r| r.at)
-        .into_iter()
-        .chain(
-            item.graduated_on
-                .and_then(|d| d.and_hms_opt(0, 0, 0))
-                .map(|d| d.and_utc()),
-        )
-        .max();
+    // Only credit since the last review, or (in practice days) since it
+    // graduated, counts.
+    let old = item.last_review.is_some_and(|r| c.at <= r.at)
+        || item.graduated_on.is_some_and(|d| c.day <= d);
     let days = (today - c.day).num_days();
     let clean = matches!(c.rating, Some(Rating::Hard | Rating::Good | Rating::Easy));
-    if !clean || days >= CREDIT_DAYS || since.is_some_and(|s| c.at <= s) {
+    if !clean || days >= CREDIT_DAYS || old {
         return (benefit, String::new());
     }
     let fade = 1.0 - days.max(0) as f64 / CREDIT_DAYS as f64;
@@ -832,20 +1035,24 @@ fn probe(item: &ItemState) -> Option<Candidate> {
 }
 
 /// An acquisition mini-block at the item's ladder step (or `chosen`).
-fn acquisition(l: &Learner, item: &ItemState, chosen: Option<Step>) -> Option<Candidate> {
+fn acquisition(
+    l: &Learner,
+    today: NaiveDate,
+    item: &ItemState,
+    chosen: Option<Step>,
+) -> Option<Candidate> {
     if item.kind != ItemKind::Segment {
         return None;
     }
-    let at = l.at();
     let (step, benefit, reason) = match item.regime {
         Regime::Acquisition => {
             let step = chosen.or(item.step)?;
             let days = item
-                .last_played
-                .map(|p| (at.now - p).num_days().clamp(0, STALE_BOOST_MAX_DAYS))
+                .last_day
+                .map(|d| (today - d).num_days().clamp(0, STALE_BOOST_MAX_DAYS))
                 .unwrap_or(0);
             let mut benefit = ACQUISITION_BENEFIT * (1.0 + STALE_BOOST_PER_DAY * days as f64);
-            if item.clean_days.contains(&at.today) {
+            if item.clean_days.contains(&today) {
                 benefit *= CLEAN_TODAY;
             }
             let wait = if item.wait_suggested {

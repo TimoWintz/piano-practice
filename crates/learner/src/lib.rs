@@ -115,7 +115,9 @@ pub enum ItemKind {
 
 /// The unfolded measures an item covers, first and last inclusive (as
 /// `store::SegmentRow` holds them): where it sits in the score, and which
-/// items share bars.
+/// items share bars. Unfolded: two passes of one repeat are different
+/// measures here, though they play the same written bars (the same
+/// material, to `practice::history`, which decides what is cold).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Bars {
     pub start: usize,
@@ -329,11 +331,14 @@ pub struct ItemState {
     pub takes: u32,
     /// The latest take of it or its variants.
     pub last_played: Option<DateTime<Utc>>,
+    /// The practice day of that take.
+    pub last_day: Option<NaiveDate>,
     /// The practice day of the first take of it or its variants: when it
     /// was started.
     pub started_on: Option<NaiveDate>,
     /// How long a timed take of it lasts at full tempo, in seconds: the mean
-    /// of its timed takes and its variants', each scaled to full tempo.
+    /// of its timed takes and its variants' played to the end, each scaled
+    /// to full tempo.
     pub take_secs: Option<f64>,
     pub last_credit: Option<Credit>,
     /// Whether any of its material was played today, directly or as part
@@ -392,6 +397,7 @@ impl ItemState {
             wait_suggested: false,
             takes: 0,
             last_played: None,
+            last_day: None,
             started_on: None,
             take_secs: None,
             last_credit: None,
@@ -662,8 +668,13 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
         let item = items.get_mut(&base).expect("variants point at items");
         item.takes += 1;
         item.last_played = Some(t.at);
+        item.last_day = Some(t.day);
         item.started_on.get_or_insert(t.day);
-        if t.guidance != Guidance::Wait && t.duration_ms > 0.0 && step.tempo_percent > 0 {
+        if t.guidance != Guidance::Wait
+            && t.reached_end
+            && t.duration_ms > 0.0
+            && step.tempo_percent > 0
+        {
             let e = timed.entry(base).or_default();
             e.0 += t.duration_ms / 1000.0 * step.tempo_percent as f64 / 100.0;
             e.1 += 1;
