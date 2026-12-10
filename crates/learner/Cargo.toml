@@ -1,0 +1,20 @@
+[package]
+name = "learner"
+description = "Learning state rebuilt from the event log: FSRS memory, the acquisition ladder, lapse repair, repertoire health"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono = { workspace = true, features = ["serde"] }
+score.workspace = true
+eval.workspace = true
+store.workspace = true
+practice.workspace = true
+fsrs.workspace = true
+
+[dev-dependencies]
+midi_io = { workspace = true, default-features = false }

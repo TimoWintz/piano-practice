@@ -349,7 +349,7 @@
       "onset_q": 3.0,
       "pitch": 72,
       "staff": 1,
-      "tied": false
+      "tied": true
     },
     {
       "accompaniment": false,
