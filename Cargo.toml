@@ -6,6 +6,7 @@ members = [
     "crates/eval",
     "crates/store",
     "crates/practice",
+    "crates/learner",
     "apps/cli",
     "apps/desktop/src-tauri",
 ]
@@ -17,6 +18,7 @@ default-members = [
     "crates/eval",
     "crates/store",
     "crates/practice",
+    "crates/learner",
     "apps/cli",
 ]
 
@@ -31,6 +33,7 @@ midi_io = { path = "crates/midi_io", default-features = false }
 eval = { path = "crates/eval" }
 store = { path = "crates/store" }
 practice = { path = "crates/practice" }
+learner = { path = "crates/learner" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
@@ -46,6 +49,8 @@ clap = { version = "4", features = ["derive"] }
 crossterm = "0.29"
 midir = "0.10"
 chrono = "0.4"
+# FSRS 6, as used by Anki (docs/DESIGN.md, Technical architecture).
+fsrs = { version = "=6.6.2", default-features = false }
 dirs = "5"
 tempfile = "3"
 # TypeScript types for the desktop window, generated from the Rust ones.

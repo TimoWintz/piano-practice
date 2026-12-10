@@ -315,12 +315,12 @@
     {
       "accompaniment": false,
       "bar": "7",
-      "beat": 2.5,
+      "beat": 2.0,
       "element": 24,
       "hand": "right",
       "id": 24,
       "measure": 6,
-      "onset_q": 1.5,
+      "onset_q": 1.0,
       "pitch": 71,
       "staff": 1,
       "tied": false
