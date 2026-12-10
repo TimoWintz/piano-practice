@@ -7,6 +7,7 @@ members = [
     "crates/store",
     "crates/practice",
     "crates/learner",
+    "crates/planner",
     "apps/cli",
     "apps/desktop/src-tauri",
 ]
@@ -19,6 +20,7 @@ default-members = [
     "crates/store",
     "crates/practice",
     "crates/learner",
+    "crates/planner",
     "apps/cli",
 ]
 
@@ -34,6 +36,7 @@ eval = { path = "crates/eval" }
 store = { path = "crates/store" }
 practice = { path = "crates/practice" }
 learner = { path = "crates/learner" }
+planner = { path = "crates/planner" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

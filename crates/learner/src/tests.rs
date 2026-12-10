@@ -32,6 +32,7 @@ fn def(id: i64, kind: ItemKind, parent: Option<i64>, step: Step) -> ItemDef {
         piece: PIECE.into(),
         archived: false,
         prerequisites: Vec::new(),
+        bars: Bars::default(),
     }
 }
 
@@ -689,4 +690,28 @@ fn next_memory_is_what_a_cold_review_would_leave() {
     // Without a memory state, the state a first review would start.
     let fresh = state(vec![], 1);
     assert_eq!(fresh.next_memory(Good, at(1)), s.memory);
+}
+
+#[test]
+fn start_day_and_take_length_are_kept() {
+    let mut slow = take(2, v(SEG, B60), 2, 0, Some(Good));
+    slow.0.duration_ms = 50_000.0;
+    let s = state(vec![take(1, SEG, 1, 0, Some(Hard)).cold(), slow], 2);
+    assert_eq!(s.started_on, Some(day(1)));
+    // 30 s at full tempo, and 50 s at 60 % (30 s at full tempo).
+    assert!((s.take_secs.unwrap() - 30.0).abs() < 1e-9);
+    // A wait-mode pass is untimed and left out.
+    let mut wait = take(3, v(SEG, B60), 2, 1, None).guided(Guidance::Wait);
+    wait.0.duration_ms = 600_000.0;
+    let s = state(vec![take(1, SEG, 1, 0, Some(Hard)).cold(), wait], 2);
+    assert!((s.take_secs.unwrap() - 30.0).abs() < 1e-9);
+    assert_eq!(state(vec![], 1).take_secs, None);
+}
+
+#[test]
+fn bar_spans_overlap() {
+    assert!(Bars::new(0, 3).overlaps(Bars::new(3, 6)));
+    assert!(!Bars::new(0, 3).overlaps(Bars::new(4, 6)));
+    assert!(Bars::new(0, 20).overlaps(Bars::new(4, 6)));
+    assert_eq!(Bars::new(4, 7).measures(), 4);
 }
