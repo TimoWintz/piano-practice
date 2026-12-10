@@ -199,7 +199,10 @@ pub const WAIT_UNGRADED: &str = "played in wait mode";
 /// [`evaluate_take`] for a take played with `guidance`. A wait-mode take
 /// is untimed, so it is not graded; its alignment, metrics and the
 /// passages it reached are kept, so it still plays its bars and shows
-/// whether it got to the end (`Metrics::reached_end`).
+/// whether it got to the end (`Metrics::reached_end`). Its long waits
+/// can throw the timed alignment off, so whether it got to the end is
+/// told by playing its keys through the wait-mode follower again: a take
+/// that did reached the end and played the whole segment.
 pub fn evaluate_guided(
     l: &Loaded,
     raw: &RawTake,
@@ -208,12 +211,39 @@ pub fn evaluate_guided(
     guidance: Guidance,
 ) -> Evaluation {
     let mut e = evaluate_take(l, raw, target_bpm, th);
-    if guidance == Guidance::Wait && e.outcome.rating().is_some() {
+    if guidance != Guidance::Wait {
+        return e;
+    }
+    if e.outcome.rating().is_some() {
         e.outcome = Outcome::Ungraded {
             reason: WAIT_UNGRADED.into(),
         };
     }
+    let mut played = raw.notes_and_pedal().0;
+    played.sort_by_key(|n| n.on_us);
+    let cue = crate::cue::cue(l, target_bpm, 0);
+    if crate::wait::completes(&cue, played.iter().map(|n| n.pitch)) {
+        e.metrics.reached_end = true;
+        e.passages = whole_segment(l).into_iter().collect();
+    }
     e
+}
+
+/// The whole segment as one passage reached, from its first note to its
+/// last.
+fn whole_segment(l: &Loaded) -> Option<Passage> {
+    let expected = l.segment.expected_notes(&l.score);
+    let (first, last) = (expected.first()?, expected.last()?);
+    let mut written: Vec<usize> = expected.iter().map(|n| n.measure).collect();
+    written.sort_unstable();
+    written.dedup();
+    Some(Passage {
+        from: first.position.clone(),
+        to: last.position.clone(),
+        unfolded_from: first.position.unfolded_measure,
+        unfolded_to: last.position.unfolded_measure,
+        written_measures: written,
+    })
 }
 
 /// How a new take is to be saved.

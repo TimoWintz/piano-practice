@@ -19,6 +19,8 @@ export type Phase =
       notes: number;
       since: number;
       notices: string[];
+      /** In wait mode, the onset the score waits for: the `index`-th (0-based) of `of`. */
+      wait: { index: number; of: number } | null;
     }
   | { kind: "saving"; notices: string[] }
   | { kind: "report"; result: TakeResult; saved: Saved | null; review: ReviewState | null };
@@ -59,7 +61,7 @@ export function canRecord(p: Phase): boolean {
  * changes nothing. The first event of a take starts the recording; `end`
  * hands it over to grading, which still hears of what went wrong. */
 export function capture(p: Phase, e: CaptureEvent, now: number): Phase {
-  if (p.kind === "starting") p = { kind: "recording", count: null, playing: false, bar: null, notes: 0, since: now, notices: [] };
+  if (p.kind === "starting") p = { kind: "recording", count: null, playing: false, bar: null, notes: 0, since: now, notices: [], wait: null };
   const notice = noticeOf(e);
   if (p.kind === "saving") return notice ? { ...p, notices: [...p.notices, notice] } : p;
   if (p.kind !== "recording") return p;
@@ -73,6 +75,10 @@ export function capture(p: Phase, e: CaptureEvent, now: number): Phase {
       return { ...p, playing: true, bar: e.index };
     case "note":
       return p.notes === e.count ? p : { ...p, notes: e.count };
+    case "wait_for":
+      return p.playing && p.wait?.index === e.index && p.wait.of === e.of ? p : { ...p, playing: true, wait: { index: e.index, of: e.of } };
+    case "completed":
+      return p.wait && p.wait.index !== p.wait.of ? { ...p, wait: { index: p.wait.of, of: p.wait.of } } : p;
     case "end":
       return { kind: "saving", notices: p.notices };
   }

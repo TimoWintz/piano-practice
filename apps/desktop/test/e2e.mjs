@@ -574,6 +574,61 @@ const labels = fixtures.scores[long.title].score_bars.map((b) => b.label);
 long.bars = labels.slice(0, 16).map((bar, measure) => ({ bar, measure, passes: [1] }));
 long.cue.bars = labels.slice(0, 16).map((bar, measure) => ({ bar, beat_type: 8, beats: 6, measure, pass: 1, start: measure * 1.8 }));
 long.cue.length = 16 * 1.8;
+// Wait mode, on the window's piano: the notes waited for are lit on the
+// score and the keys, a wrong key flashes red and changes nothing, each
+// onset's keys move it on, and the last ends the take.
+const wait = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: shots ? 2 : 1 });
+wait.on("pageerror", (e) => errors.push(String(e)));
+await wait.addInitScript(() => localStorage.setItem("settings", JSON.stringify({ keyboard: true })));
+await wait.goto(url);
+await openSegment(wait, "The Reaper", "Bars 5–8");
+await wait.getByText("Take options").click();
+await wait.getByLabel("Wait mode").check();
+check((await wait.locator("#options-summary").textContent()).includes("wait mode"), "wait mode shows in the take's options");
+await wait.getByRole("button", { name: "Record" }).click();
+await wait.waitForSelector("#score g.note.n-expected", { timeout: 15000 });
+const expectedKeys = () => wait.$$eval("#keyboard .pkey.expected", (ks) => ks.map((k) => Number(k.dataset.pitch)));
+const lit = () => wait.$$eval("#score g.note.n-expected", (ns) => ns.map((n) => n.id).sort().join());
+const cursorAt = () => wait.$eval("#score .wait-cursor", (c) => Number(c.getAttribute("x")));
+check((await wait.locator("#score .wait-cursor").count()) === 1, "a cursor marks the onset waited for");
+const firstKeys = await expectedKeys();
+check(firstKeys.length > 0 && firstKeys.length === (await wait.locator("#score g.note.n-expected").count()), `its notes are lit on the score and the piano (${firstKeys})`);
+check((await wait.locator(".bar-of").textContent()).includes("wait · 1 of"), "the strip counts the onsets");
+await shot("16-wait", wait);
+// A wrong key: red, briefly, and still the same onset.
+const before = await lit();
+const wrong = Math.max(...firstKeys) + 1;
+await wait.locator(`#keyboard .pkey[data-pitch="${wrong}"]`).click();
+await wait.waitForSelector("#score g.note.n-wait-wrong");
+check((await wait.locator(`#keyboard .pkey.wrong[data-pitch="${wrong}"]`).count()) === 1, "a wrong key flashes red on the piano");
+await shot("17-wait-wrong", wait);
+await wait.waitForFunction(() => !document.querySelector("#score .n-wait-wrong"));
+check((await lit()) === before && (await wait.locator(".bar-of").textContent()).includes("wait · 1 of"), "and the score still waits for the same notes");
+// Every onset's keys, one by one, to the end.
+let onsets = 0;
+let glided = 0;
+let x = await cursorAt();
+for (;;) {
+  const keys = await expectedKeys();
+  if (!keys.length) break;
+  const id = await lit();
+  for (const k of keys) await wait.locator(`#keyboard .pkey[data-pitch="${k}"]`).click();
+  onsets++;
+  if (!(await wait.locator("#score .wait-cursor").count())) break;
+  await wait.waitForFunction((was) => [...document.querySelectorAll("#score g.note.n-expected")].map((n) => n.id).sort().join() !== was, id);
+  const nx = await cursorAt();
+  if (nx > x) glided++;
+  x = nx;
+  if (onsets === 4) await shot("18-wait-later", wait);
+}
+check(onsets > 10, `the take went through ${onsets} onsets`);
+check(glided > onsets / 2, `the cursor moved on along the lines (${glided} of ${onsets})`);
+await wait.waitForFunction(() => !document.querySelector(".recbar .rec-dot"), null, { timeout: 15000 });
+check((await wait.locator("#score .wait-cursor, #score g.note.n-expected, #keyboard .pkey.expected").count()) === 0, "after the last onset the take ends and nothing is lit");
+const asked = await wait.evaluate(() => window.lastTake);
+check(asked.wait === true && asked.count_in === 0 && asked.metronome === false, `the take was asked for in wait mode (${JSON.stringify(asked)})`);
+await wait.close();
+
 const lines = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: shots ? 2 : 1 });
 lines.on("pageerror", (e) => errors.push(String(e)));
 lines.on("console", (m) => m.type() === "error" && errors.push(m.text()));

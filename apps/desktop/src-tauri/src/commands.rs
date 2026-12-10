@@ -395,11 +395,8 @@ fn record_and_save(
         cold: req.cold,
         tempo: Some(target),
         thresholds: Default::default(),
-        guidance: if req.capture.metronome {
-            store::Guidance::Metronome
-        } else {
-            store::Guidance::None
-        },
+        // Wait mode (`req.capture.wait`) saves an ungraded wait take.
+        guidance: req.capture.guidance(),
         source: source.into(),
     };
     // Evaluated before the log is taken, so the window can read it

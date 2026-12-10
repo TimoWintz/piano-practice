@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canRecord, capture, isFocus, saved, type Phase, type Recording } from "../src/phase";
-import type { PieceView, TakeResult } from "../src/types";
+import type { CaptureEvent, PieceView, TakeResult } from "../src/types";
 
 const recording = (patch: Partial<Recording> = {}): Recording => ({
   kind: "recording",
@@ -10,6 +10,7 @@ const recording = (patch: Partial<Recording> = {}): Recording => ({
   notes: 0,
   since: 1000,
   notices: [],
+  wait: null,
   ...patch,
 });
 
@@ -28,6 +29,25 @@ describe("capture", () => {
     expect(p).toMatchObject({ playing: true, bar: 2 });
     p = capture(p, { event: "note", count: 7 }, 0);
     expect(p).toMatchObject({ notes: 7 });
+  });
+
+  it("follows a wait-mode take onset by onset, through wrong keys, to the end", () => {
+    let p: Phase = { kind: "starting" };
+    p = capture(p, { event: "ready" }, 0);
+    p = capture(p, { event: "bar", index: 0, measure: 4, pass: 1 }, 0);
+    const first: CaptureEvent = { event: "wait_for", index: 0, of: 3, bar: 0, notes: [7, 9], pitches: [48, 64], heard: [] };
+    p = capture(p, first, 0);
+    expect(p).toMatchObject({ playing: true, bar: 0, wait: { index: 0, of: 3 } });
+    // A wrong key, and a key of the chord, change nothing shown on the strip.
+    const before = p;
+    expect(capture(p, { event: "wrong_key", pitch: 50, index: 0 }, 0)).toBe(before);
+    expect(capture(p, { ...first, heard: [64] }, 0)).toBe(before);
+    p = capture(p, { ...first, index: 1, notes: [11], pitches: [67] }, 0);
+    expect(p).toMatchObject({ wait: { index: 1, of: 3 } });
+    p = capture(p, { event: "completed" }, 0);
+    expect(p).toMatchObject({ kind: "recording", wait: { index: 3, of: 3 } });
+    expect(capture(p, { event: "completed" }, 0)).toBe(p);
+    expect(capture(p, { event: "end" }, 0)).toEqual({ kind: "saving", notices: [] });
   });
 
   it("changes nothing for events that show nothing", () => {

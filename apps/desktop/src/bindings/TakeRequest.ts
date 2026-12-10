@@ -39,4 +39,9 @@ metronome: boolean, click: ClickSound,
 /**
  * MIDI output for the clicks (default: the one named like the input).
  */
-click_port: string | null, };
+click_port: string | null, 
+/**
+ * Wait mode: no count-in, metronome or silence timeout; the score
+ * waits for each onset's keys, untimed, and the take is not graded.
+ */
+wait: boolean, };

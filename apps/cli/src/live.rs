@@ -40,6 +40,11 @@ pub struct RecordArgs {
     /// Keep clicking while you play (guidance: the take is then not a cold review)
     #[arg(long)]
     pub metronome: bool,
+    /// Wait mode: no count-in or tempo; the notes of each onset are named
+    /// and awaited in turn, wrong keys are told, and the take is saved
+    /// ungraded (guidance: not a cold review)
+    #[arg(long, conflicts_with = "metronome")]
+    pub wait: bool,
     /// Click sound sent to the piano
     #[arg(long, value_enum, default_value = "piano")]
     pub click: Click,
@@ -63,12 +68,28 @@ impl RecordArgs {
                 Click::Off => ClickSound::Off,
             },
             click_port: self.click_port.clone(),
+            wait: self.wait,
+        }
+    }
+
+    /// Bars of count-in: none in wait mode.
+    pub fn count_in(&self) -> u32 {
+        if self.wait {
+            0
+        } else {
+            self.count_in
         }
     }
 
     /// `Recording starts now. …`, with the ways the take ends; `keys` names
     /// the keys that end it.
     pub fn starts_now(&self, keys: &str) -> String {
+        if self.wait {
+            return format!(
+                "Wait mode: play each onset's keys as they are named, at your own pace. \
+                 It ends after the last one; press {keys} to end it sooner."
+            );
+        }
         let silence = if self.silence > 0.0 {
             format!(", or stop playing for {} s", self.silence)
         } else {
@@ -107,6 +128,13 @@ mod capture {
             | CaptureEvent::Tick { .. }
             | CaptureEvent::Bar { .. }
             | CaptureEvent::Note { .. } => {}
+            CaptureEvent::WaitFor { .. }
+            | CaptureEvent::WrongKey { .. }
+            | CaptureEvent::Completed => {
+                if let Some(l) = e.wait_line() {
+                    eprintln!("{l}");
+                }
+            }
             CaptureEvent::End => eprintln!("End of the segment."),
             CaptureEvent::NoClickOutput { reason } => {
                 eprintln!("({reason}: counting on screen only. See `piano ports`.)")

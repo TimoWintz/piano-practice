@@ -79,6 +79,16 @@ export function playNote(msg: number[]) {
   if (state.keyTake) void state.api.playKey(msg);
 }
 
+/** In wait mode, the keys the score waits for, marked on the drawn piano. */
+export function showExpectedKeys(pitches: number[]) {
+  pianoView?.setExpected(pitches);
+}
+
+/** In wait mode, a wrong key flashes red on the drawn piano. */
+export function flashWrongKey(pitch: number) {
+  pianoView?.flashWrong(pitch);
+}
+
 export function releaseKeys() {
   for (const m of state.piano?.releaseAll() ?? []) playNote(m);
 }

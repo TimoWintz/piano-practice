@@ -179,7 +179,8 @@ export function optionsSummary(target: number): string {
     `${t} bpm${state.tempo !== null ? ` (target ${target})` : ""}`,
     s.countIn ? `${s.countIn}-bar count-in` : "no count-in",
     s.cold ? "cold" : "practice",
-    s.metronome ? "metronome" : null,
+    s.wait ? "wait mode" : null,
+    s.metronome && !s.wait ? "metronome" : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -219,6 +220,17 @@ export function takeOptions(target: number): HTMLElement {
       { class: "toggle" },
       h("input", { type: "checkbox", checked: s.metronome, onchange: (e: Event) => set({ metronome: (e.target as HTMLInputElement).checked }) }),
       h("span", {}, "Metronome while playing", h("small", {}, "Guidance: such a take is not a cold review.")),
+    ),
+    h(
+      "label",
+      { class: "toggle" },
+      h("input", { type: "checkbox", checked: s.wait, onchange: (e: Event) => set({ wait: (e.target as HTMLInputElement).checked }) }),
+      h(
+        "span",
+        {},
+        "Wait mode",
+        h("small", {}, "For learning new notes: the score waits for each note or chord, at your own pace, and wrong keys flash red. No count-in or metronome; the take is not graded or a cold review."),
+      ),
     ),
   );
   return d;

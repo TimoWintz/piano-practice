@@ -3,7 +3,7 @@
 // capture events that move it on.
 
 import { h } from "./dom";
-import { releaseKeys, windowSound } from "./keyboard";
+import { flashWrongKey, releaseKeys, showExpectedKeys, windowSound } from "./keyboard";
 import { type Phase, type Recording, canRecord, capture } from "./phase";
 import { showReport } from "./review";
 import { fail, score, setPhase, state, synth } from "./state";
@@ -59,7 +59,7 @@ export function updateRecording(p: Recording): boolean {
   const secs = Math.floor((Date.now() - p.since) / 1000);
   setText(strip.clock, `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`);
   setText(strip.notes, `${p.notes} note${p.notes === 1 ? "" : "s"}`);
-  const key = JSON.stringify([p.playing, p.count, p.bar]);
+  const key = JSON.stringify([p.playing, p.count, p.bar, p.wait]);
   if (key !== strip.shown.counter) {
     strip.counter.replaceChildren(...counterOf(p));
     strip.shown.counter = key;
@@ -93,6 +93,12 @@ function counterOf(p: Recording): Node[] {
   const at = p.bar;
   const b = bars[at];
   const repeated = bars.some((o) => o.measure === b.measure && o.pass !== b.pass);
+  // In wait mode, how far through the segment's notes and chords.
+  const where = p.wait
+    ? p.wait.index >= p.wait.of
+      ? "played through"
+      : `wait · ${p.wait.index + 1} of ${p.wait.of}`
+    : `${at + 1} of ${bars.length}`;
   return [
     h(
       "div",
@@ -101,7 +107,7 @@ function counterOf(p: Recording): Node[] {
       h(
         "span",
         { class: "bar-side" },
-        h("span", { class: "bar-of" }, [repeated ? `pass ${b.pass}` : null, `${at + 1} of ${bars.length}`].filter(Boolean).join(" · ")),
+        h("span", { class: "bar-of" }, [repeated ? `pass ${b.pass}` : null, where].filter(Boolean).join(" · ")),
         h("span", { class: "bar-track" }, ...bars.map((_, i) => h("span", { class: i === at ? "now" : i < at ? "past" : "" }))),
       ),
     ),
@@ -133,14 +139,16 @@ export async function startTake() {
       keyboard: s.keyboard,
       cold: s.cold,
       tempo: state.tempo,
-      count_in: s.countIn,
+      // Wait mode has no count-in, metronome or silence timeout.
+      count_in: s.wait ? 0 : s.countIn,
       port: s.port,
       click_port: s.clickPort,
       click: s.click,
-      metronome: s.metronome,
+      metronome: s.metronome && !s.wait,
       silence: 4,
       seconds: null,
       stop_at_end: true,
+      wait: s.wait,
     });
   } catch (e) {
     setPhase({ kind: "ready" });
@@ -156,10 +164,34 @@ export function onCaptureEvent(e: CaptureEvent) {
     // Without the metronome the count-in ends unheard, matching MIDI capture.
     else if (e.event === "play" && state.settings.metronome && e.beat != null) synth.click(e.beat === 1);
   }
+  if (before.kind === "starting" || before.kind === "recording") showWait(e);
   const next = capture(before, e, Date.now());
   if (next === before) return;
   if (e.event === "bar" && next.kind === "recording") score.setNow(e.measure);
   setPhase(next);
+}
+
+/** Wait mode on the score and the drawn piano: the notes waited for, and a
+ * wrong key flashing red. Nothing fails or starts again. */
+function showWait(e: CaptureEvent) {
+  if (e.event === "wait_for") {
+    score.setExpected(
+      e.notes,
+      e.notes.filter((_, i) => e.heard.includes(e.pitches[i])),
+    );
+    showExpectedKeys(e.pitches.filter((p) => !e.heard.includes(p)));
+  } else if (e.event === "wrong_key") {
+    score.flashWrong();
+    flashWrongKey(e.pitch);
+  } else if (e.event === "completed") {
+    clearWait();
+  }
+}
+
+/** The take is over: nothing is waited for. */
+export function clearWait() {
+  score.setExpected([]);
+  showExpectedKeys([]);
 }
 
 export function onSaved(s: Saved) {

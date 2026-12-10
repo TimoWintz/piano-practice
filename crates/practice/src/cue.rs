@@ -2,7 +2,7 @@
 //! notes come first, and the count-in's rhythm.
 
 use crate::pipeline::Loaded;
-use score::{pitch_name, Hand, Q};
+use score::{pitch_name, Hand, NoteId, Q};
 use serde::Serialize;
 use std::time::Duration;
 use ts_rs::TS;
@@ -50,6 +50,11 @@ pub struct CueOnset {
     /// After the segment's first beat, at the target tempo.
     pub at: Duration,
     pub pitches: Vec<u8>,
+    /// The written notes struck, `notes[i]` with `pitches[i]`: what the
+    /// score highlights in wait mode.
+    pub notes: Vec<NoteId>,
+    /// The bar it is in: an index into the cue's bars.
+    pub bar: usize,
 }
 
 /// Times in a segment at its target tempo, which holds at the segment's
@@ -330,7 +335,7 @@ pub fn cue(l: &Loaded, target_bpm: f64, count_in_bars: u32) -> Cue {
         bars,
         length,
         first_onset: expected.first().map_or(Duration::ZERO, |n| at(n.onset)),
-        onsets: onsets(&expected, at),
+        onsets: onsets(&expected, l.segment.start, at),
         clicks,
         after: (
             Duration::from_secs_f64(map.last_spq() * score::q_to_f64(meter.beat_len())),
@@ -350,16 +355,26 @@ fn pickup(m: &score::Measure) -> Q {
 }
 
 /// The expected notes grouped by onset, in order.
-fn onsets(expected: &[score::ExpectedNote], at: impl Fn(Q) -> Duration) -> Vec<CueOnset> {
+/// `first` is the segment's first unfolded measure.
+fn onsets(
+    expected: &[score::ExpectedNote],
+    first: usize,
+    at: impl Fn(Q) -> Duration,
+) -> Vec<CueOnset> {
     let mut out: Vec<(Q, CueOnset)> = Vec::new();
     for n in expected {
         match out.last_mut() {
-            Some((q, o)) if *q == n.onset => o.pitches.push(n.pitch),
+            Some((q, o)) if *q == n.onset => {
+                o.pitches.push(n.pitch);
+                o.notes.push(n.occurrence.note);
+            }
             _ => out.push((
                 n.onset,
                 CueOnset {
                     at: at(n.onset),
                     pitches: vec![n.pitch],
+                    notes: vec![n.occurrence.note],
+                    bar: n.position.unfolded_measure.saturating_sub(first),
                 },
             )),
         }
