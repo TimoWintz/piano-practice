@@ -1519,6 +1519,44 @@ impl Store {
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+
+    /// Per take, what its latest evaluation found and how long it lasted:
+    /// what the learner needs, besides the cold-review decisions, to move a
+    /// segment's acquisition ladder and count practice time. In the order
+    /// the takes were saved.
+    pub fn take_outcomes(&self) -> Result<Vec<TakeOutcome>> {
+        let mut st = self.conn.prepare(
+            "SELECT t.id, e.findings, t.end_us,
+                    COALESCE(json_extract(e.metrics, '$.notes_expected'), 0),
+                    COALESCE(json_extract(e.metrics, '$.notes_correct'), 0)
+             FROM takes t
+             JOIN evaluations e ON e.id = (SELECT MAX(id) FROM evaluations WHERE take_id = t.id)
+             ORDER BY t.id",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(TakeOutcome {
+                take_id: r.get(0)?,
+                findings: r.get(1)?,
+                duration_ms: r.get::<_, i64>(2)? as f64 / 1000.0,
+                notes_expected: r.get(3)?,
+                notes_correct: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+/// What a take's latest evaluation found, and how long the take lasted
+/// (see [`Store::take_outcomes`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TakeOutcome {
+    pub take_id: i64,
+    /// JSON: the latest evaluation's findings (`eval::Finding`s).
+    pub findings: String,
+    /// From the start of the take to its end.
+    pub duration_ms: f64,
+    pub notes_expected: u32,
+    pub notes_correct: u32,
 }
 
 /// A take as the cold-review rules see it.

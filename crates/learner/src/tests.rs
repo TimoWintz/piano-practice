@@ -1,0 +1,531 @@
+use super::*;
+use score::Hands;
+
+const SEG: i64 = 1;
+const SEG2: i64 = 2;
+const CHAIN: i64 = 3;
+const PIECE: &str = "piece";
+
+const RH60: Step = Step::new(Hands::Right, 60);
+const LH60: Step = Step::new(Hands::Left, 60);
+const RH80: Step = Step::new(Hands::Right, 80);
+const LH80: Step = Step::new(Hands::Left, 80);
+const B60: Step = Step::new(Hands::Both, 60);
+const B80: Step = Step::new(Hands::Both, 80);
+const LH100: Step = Step::new(Hands::Left, 100);
+const TOP: Step = Step::TOP;
+
+/// The variant id of `step` of segment `seg`.
+fn v(seg: i64, step: Step) -> i64 {
+    if step == TOP {
+        return seg;
+    }
+    seg * 100 + ladder::ORDER.iter().position(|&s| s == step).unwrap() as i64
+}
+
+fn def(id: i64, kind: ItemKind, parent: Option<i64>, step: Step) -> ItemDef {
+    ItemDef {
+        id,
+        kind,
+        parent,
+        step,
+        piece: PIECE.into(),
+        archived: false,
+        prerequisites: Vec::new(),
+    }
+}
+
+/// Two segments with every variant, and the whole piece as a chain of
+/// them.
+fn items() -> Vec<ItemDef> {
+    let mut out = Vec::new();
+    for seg in [SEG, SEG2] {
+        out.push(def(seg, ItemKind::Segment, None, TOP));
+        for step in ladder::ORDER.into_iter().filter(|&s| s != TOP) {
+            out.push(def(v(seg, step), ItemKind::Segment, Some(seg), step));
+        }
+    }
+    out.push(ItemDef {
+        prerequisites: vec![SEG, SEG2],
+        ..def(CHAIN, ItemKind::Chain, None, TOP)
+    });
+    out
+}
+
+fn day(d: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 12, d).unwrap()
+}
+
+/// A take on day `d`, `minute` minutes past 10 a.m.
+struct T(TakeRecord);
+
+fn take(id: i64, item: i64, d: u32, minute: i64, rating: Option<Rating>) -> T {
+    T(TakeRecord {
+        take_id: id,
+        item_id: item,
+        at: day(d).and_hms_opt(10, 0, 0).unwrap().and_utc() + Duration::minutes(minute),
+        day: day(d),
+        rating,
+        guidance: Guidance::None,
+        reached_end: true,
+        cold_review: false,
+        credit: Vec::new(),
+        right_errors: 0,
+        left_errors: 0,
+        accuracy: Some(1.0),
+        duration_ms: 30_000.0,
+    })
+}
+
+impl T {
+    fn cold(mut self) -> T {
+        self.0.cold_review = true;
+        self
+    }
+    fn guided(mut self, g: Guidance) -> T {
+        self.0.guidance = g;
+        self
+    }
+    fn left_errors(mut self, n: u32) -> T {
+        self.0.left_errors = n;
+        self.0.accuracy = Some(0.8);
+        self
+    }
+    fn fell_apart(mut self) -> T {
+        self.0.accuracy = Some(0.2);
+        self
+    }
+    fn unfinished(mut self) -> T {
+        self.0.reached_end = false;
+        self
+    }
+    fn credit(mut self, item: i64, share: f64) -> T {
+        self.0.credit.push(IndirectCredit {
+            item_id: item,
+            share,
+        });
+        self
+    }
+}
+
+use Rating::{Again, Easy, Good, Hard};
+
+fn input(takes: Vec<T>) -> Input {
+    Input {
+        items: items(),
+        pieces: [(PIECE.to_string(), PieceStatus::Active)].into(),
+        takes: takes.into_iter().map(|t| t.0).collect(),
+    }
+}
+
+/// Rebuilt at the end of day `d`.
+fn at(d: u32) -> At {
+    At::new(day(d).and_hms_opt(23, 0, 0).unwrap().and_utc(), day(d))
+}
+
+fn state(takes: Vec<T>, d: u32) -> ItemState {
+    rebuild(&input(takes), at(d)).item(SEG).unwrap().clone()
+}
+
+#[test]
+fn an_unplayed_segment_waits_for_its_probe() {
+    let s = state(vec![], 1);
+    assert_eq!(s.regime, Regime::Unseen);
+    assert!(s.probe_pending());
+    assert!(s.cold_review_available());
+    assert_eq!(s.memory, None);
+}
+
+#[test]
+fn a_clean_cold_probe_enters_retention() {
+    for rating in [Good, Easy] {
+        let s = state(vec![take(1, SEG, 1, 0, Some(rating)).cold()], 1);
+        assert_eq!(s.regime, Regime::Retention);
+        assert_eq!(s.graduated_on, Some(day(1)));
+        assert_eq!(s.reviews, 1);
+        assert_eq!(s.lapses, 0);
+        assert!(s.memory.unwrap().stability > 1.0);
+        assert_eq!(s.step, None);
+    }
+}
+
+#[test]
+fn a_probe_that_is_not_clean_enters_the_ladder_where_its_findings_point() {
+    let s = state(vec![take(1, SEG, 1, 0, Some(Hard)).cold()], 1);
+    assert_eq!((s.regime, s.step), (Regime::Acquisition, Some(B80)));
+    assert_eq!(s.memory, None, "a probe that fails does not start FSRS");
+    let s = state(
+        vec![take(1, SEG, 1, 0, Some(Again)).cold().left_errors(4)],
+        1,
+    );
+    assert_eq!(s.step, Some(LH60));
+    let s = state(vec![take(1, SEG, 1, 0, Some(Again)).cold().fell_apart()], 1);
+    assert_eq!(s.step, Some(RH60));
+}
+
+#[test]
+fn skipping_the_probe_starts_at_the_bottom() {
+    // The first take is on a variant: the player jumped onto the ladder.
+    let s = state(vec![take(1, v(SEG, RH60), 1, 0, Some(Hard))], 1);
+    assert_eq!((s.regime, s.step), (Regime::Acquisition, Some(RH60)));
+    // A clean take of the segment that is not a cold review (warm, or in
+    // practice mode) is not a probe: it counts towards graduation.
+    let s = state(vec![take(1, SEG, 1, 0, Some(Good))], 1);
+    assert_eq!((s.regime, s.step), (Regime::Acquisition, Some(TOP)));
+    assert_eq!(s.clean_days, [day(1)]);
+    // A capture failure says nothing.
+    let s = state(vec![take(1, SEG, 1, 0, None)], 1);
+    assert_eq!(s.regime, Regime::Unseen);
+}
+
+#[test]
+fn the_ladder_moves_with_each_take() {
+    let takes = vec![
+        take(1, v(SEG, RH60), 1, 0, Some(Good)),
+        take(2, v(SEG, LH60), 1, 1, Some(Hard)),
+        take(3, v(SEG, LH60), 1, 2, Some(Easy)),
+        take(4, v(SEG, RH80), 1, 3, Some(Good)),
+        take(5, v(SEG, LH80), 1, 4, Some(Good)),
+        take(6, v(SEG, B60), 1, 5, Some(Good)),
+        take(7, v(SEG, B80), 1, 6, Some(Again)),
+    ];
+    let s = state(takes, 1);
+    assert_eq!(s.step, Some(B60));
+    assert_eq!(s.takes, 7);
+}
+
+#[test]
+fn again_at_60_suggests_wait_mode_and_a_wait_pass_returns_to_timed_60() {
+    let base = || {
+        vec![
+            take(1, v(SEG, RH60), 1, 0, Some(Good)),
+            take(2, v(SEG, LH60), 1, 1, Some(Again)),
+        ]
+    };
+    let s = state(base(), 1);
+    assert_eq!(s.step, Some(LH60));
+    assert!(s.wait_suggested);
+
+    // An unfinished wait-mode pass changes nothing.
+    let mut takes = base();
+    takes.push(
+        take(3, v(SEG, LH60), 1, 2, None)
+            .guided(Guidance::Wait)
+            .unfinished(),
+    );
+    assert!(state(takes, 1).wait_suggested);
+
+    // A completed one clears the suggestion, at timed 60 %, wherever in
+    // the variants it was played.
+    let mut takes = base();
+    takes.push(take(3, v(SEG, LH80), 1, 2, None).guided(Guidance::Wait));
+    let s = state(takes, 1);
+    assert!(!s.wait_suggested);
+    assert_eq!(s.step, Some(LH60));
+
+    // A timed pass clears it too.
+    let mut takes = base();
+    takes.push(take(3, v(SEG, LH60), 1, 2, Some(Good)));
+    let s = state(takes, 1);
+    assert!(!s.wait_suggested);
+    assert_eq!(s.step, Some(RH80));
+}
+
+#[test]
+fn a_wait_pass_without_a_suggestion_leaves_the_ladder() {
+    let takes = vec![
+        take(1, SEG, 1, 0, Some(Hard)).cold(),
+        take(2, v(SEG, RH60), 1, 1, None).guided(Guidance::Wait),
+    ];
+    assert_eq!(state(takes, 1).step, Some(B80));
+}
+
+#[test]
+fn graduation_needs_clean_unguided_takes_on_two_days() {
+    let day_one = || {
+        vec![
+            take(1, SEG, 1, 0, Some(Hard)).cold(),
+            take(2, SEG, 1, 1, Some(Good)),
+            take(3, SEG, 1, 2, Some(Easy)),
+        ]
+    };
+    let s = state(day_one(), 1);
+    assert_eq!((s.regime, s.step), (Regime::Acquisition, Some(TOP)));
+    assert_eq!(s.clean_days, [day(1)]);
+
+    // A guided take on day 2 does not count, nor does a clean variant.
+    let mut takes = day_one();
+    takes.push(take(4, SEG, 2, 0, Some(Good)).guided(Guidance::Metronome));
+    takes.push(take(5, v(SEG, B80), 2, 1, Some(Easy)));
+    assert_eq!(state(takes, 2).regime, Regime::Acquisition);
+
+    let mut takes = day_one();
+    takes.push(take(4, SEG, 3, 0, Some(Good)));
+    let s = state(takes, 3);
+    assert_eq!(s.regime, Regime::Retention);
+    assert_eq!(s.graduated_on, Some(day(3)));
+    assert_eq!(s.last_review.unwrap().take_id, 4);
+    assert_eq!((s.reviews, s.step), (1, None));
+}
+
+/// A segment that graduated from its probe on day 1.
+fn graduated() -> Vec<T> {
+    vec![take(1, SEG, 1, 0, Some(Good)).cold()]
+}
+
+#[test]
+fn only_cold_reviews_of_the_segment_update_its_memory() {
+    let mut takes = graduated();
+    takes.push(take(2, SEG, 2, 0, Some(Again))); // warm
+    takes.push(take(3, v(SEG, B80), 3, 0, Some(Again)).cold());
+    takes.push(take(4, SEG, 4, 0, Some(Good)).guided(Guidance::Metronome));
+    let before = state(graduated(), 1).memory;
+    let s = state(takes, 4);
+    assert_eq!(s.memory, before);
+    assert_eq!((s.reviews, s.lapses), (1, 0));
+
+    let mut takes = graduated();
+    takes.push(take(2, SEG, 4, 0, Some(Good)).cold());
+    let s = state(takes, 4);
+    assert_eq!(s.reviews, 2);
+    assert!(s.memory.unwrap().stability > before.unwrap().stability);
+    assert_eq!(s.last_review.unwrap().day, day(4));
+}
+
+#[test]
+fn a_lapse_is_recorded_and_repaired_from_its_findings() {
+    let mut takes = graduated();
+    takes.push(take(2, SEG, 5, 0, Some(Again)).cold().left_errors(3));
+    let before = state(graduated(), 1).memory.unwrap();
+    let s = state(takes, 5);
+    assert_eq!(s.regime, Regime::Retention, "a lapse stays in retention");
+    assert_eq!(s.lapses, 1);
+    assert!(s.memory.unwrap().stability < before.stability);
+    let repair = s.repair.unwrap();
+    assert_eq!(
+        (repair.step, repair.take_id, repair.day),
+        (LH100, 2, day(5))
+    );
+
+    // Without errors in one hand, both hands a step down; only a review
+    // that fell apart starts at the bottom.
+    let mut takes = graduated();
+    takes.push(take(2, SEG, 5, 0, Some(Again)).cold());
+    assert_eq!(state(takes, 5).repair.unwrap().step, B80);
+    let mut takes = graduated();
+    takes.push(take(2, SEG, 5, 0, Some(Again)).cold().fell_apart());
+    assert_eq!(state(takes, 5).repair.unwrap().step, RH60);
+}
+
+#[test]
+fn the_repair_moves_like_the_ladder_and_ends_with_the_day() {
+    let lapse = || {
+        let mut takes = graduated();
+        takes.push(take(2, SEG, 5, 0, Some(Again)).cold().left_errors(3));
+        takes
+    };
+    let mut takes = lapse();
+    takes.push(take(3, v(SEG, LH100), 5, 1, Some(Again)));
+    let s = state(takes, 5);
+    assert_eq!(s.repair.unwrap().step, LH80);
+
+    let mut takes = lapse();
+    takes.push(take(3, v(SEG, LH100), 5, 1, Some(Good)));
+    assert_eq!(state(takes, 5).repair.unwrap().step, TOP);
+
+    // A clean take of the segment ends it; it was not a cold review, so
+    // the memory state is the lapse's.
+    let mut takes = lapse();
+    takes.push(take(3, v(SEG, LH100), 5, 1, Some(Good)));
+    takes.push(take(4, SEG, 5, 2, Some(Good)));
+    let s = state(takes, 5);
+    assert_eq!(s.repair, None);
+    assert_eq!(s.reviews, 2);
+
+    // The next day, it is gone: tomorrow's cold review tests it.
+    let s = state(lapse(), 6);
+    assert_eq!(s.repair, None);
+    assert_eq!(s.lapses, 1);
+}
+
+#[test]
+fn a_hand_that_keeps_failing_at_full_tempo_gets_its_repair_step() {
+    let takes = vec![
+        take(1, SEG, 1, 0, Some(Hard)).cold(),
+        take(2, SEG, 1, 1, Some(Good)),
+        take(3, SEG, 1, 2, Some(Again)).left_errors(3),
+    ];
+    assert_eq!(state(takes, 1).step, Some(B80));
+    let takes = vec![
+        take(1, SEG, 1, 0, Some(Hard)).cold(),
+        take(2, v(SEG, B80), 1, 1, Some(Good)),
+        take(3, SEG, 1, 2, Some(Again)).left_errors(3),
+        take(4, v(SEG, B80), 1, 3, Some(Good)),
+        take(5, SEG, 1, 4, Some(Again)).left_errors(2),
+    ];
+    assert_eq!(state(takes, 1).step, Some(LH100));
+    // Back up from the repair step, and clean at the top: not a repeat.
+    let takes = vec![
+        take(1, SEG, 1, 0, Some(Hard)).cold(),
+        take(2, SEG, 1, 1, Some(Again)).left_errors(3),
+        take(3, SEG, 1, 2, Some(Hard)),
+        take(4, SEG, 1, 3, Some(Again)).left_errors(2),
+    ];
+    assert_eq!(state(takes, 1).step, Some(B80));
+}
+
+#[test]
+fn cold_review_availability_follows_todays_material() {
+    // Played yesterday: available today.
+    let s = state(graduated(), 2);
+    assert!(s.cold_review_available());
+    // A variant today warms the segment up.
+    let mut takes = graduated();
+    takes.push(take(2, v(SEG, RH60), 2, 0, Some(Good)));
+    assert!(!state(takes, 2).cold_review_available());
+    // So does another item's take that played part of its bars, which is
+    // kept as indirect credit.
+    let mut takes = graduated();
+    takes.push(take(2, CHAIN, 2, 0, Some(Good)).credit(SEG, 0.5));
+    let s = state(takes, 2);
+    assert!(!s.cold_review_available());
+    let c = s.last_credit.unwrap();
+    assert_eq!((c.take_id, c.via, c.share), (2, CHAIN, 0.5));
+    assert_eq!(s.takes, 1, "credit is not a take of its own");
+}
+
+#[test]
+fn a_chain_unlocks_once_its_parts_that_are_not_archived_graduate() {
+    let learner = |takes: Vec<T>, archive_seg2: bool| {
+        let mut input = input(takes);
+        if archive_seg2 {
+            input
+                .items
+                .iter_mut()
+                .find(|i| i.id == SEG2)
+                .unwrap()
+                .archived = true;
+        }
+        rebuild(&input, at(3))
+    };
+    let l = learner(graduated(), false);
+    assert!(!l.item(CHAIN).unwrap().unlocked);
+    assert!(l.item(SEG).unwrap().unlocked);
+    let l = learner(graduated(), true);
+    assert!(l.item(CHAIN).unwrap().unlocked);
+    let mut takes = graduated();
+    takes.push(take(2, SEG2, 2, 0, Some(Easy)).cold());
+    let l = learner(takes, false);
+    let chain = l.item(CHAIN).unwrap();
+    assert!(chain.unlocked);
+    assert_eq!(chain.regime, Regime::Unseen);
+
+    // Its cold reviews give it a memory state, with no ladder.
+    let mut takes = graduated();
+    takes.push(take(2, SEG2, 2, 0, Some(Easy)).cold());
+    takes.push(take(3, CHAIN, 3, 0, Some(Hard)).cold());
+    let chain = learner(takes, false).item(CHAIN).unwrap().clone();
+    assert_eq!(
+        (chain.regime, chain.step, chain.reviews),
+        (Regime::Retention, None, 1)
+    );
+}
+
+#[test]
+fn retrievability_falls_with_time() {
+    let l = rebuild(&input(graduated()), at(1));
+    let s = l.item(SEG).unwrap();
+    let reviewed = s.last_review.unwrap().at;
+    assert!((s.retrievability(reviewed).unwrap() - 1.0).abs() < 1e-6);
+    let stability = s.memory.unwrap().stability as f64;
+    let at_s = reviewed + Duration::seconds((stability * 86_400.0) as i64);
+    assert!((s.retrievability(at_s).unwrap() - 0.9).abs() < 1e-3);
+    let later = s.retrievability(reviewed + Duration::days(60)).unwrap();
+    assert!(later < 0.9 && later > 0.0);
+    assert_eq!(state(vec![], 1).retrievability(reviewed), None);
+}
+
+#[test]
+fn health_and_weekly_minutes() {
+    let takes = vec![
+        take(1, SEG, 1, 0, Some(Good)).cold(),
+        take(2, v(SEG2, RH60), 1, 1, Some(Good)),
+        take(3, v(SEG2, RH60), 9, 0, Some(Good)),
+    ];
+    let l = rebuild(&input(takes), at(1));
+    assert_eq!(
+        l.health(),
+        HealthSummary {
+            not_started: 1, // the chain
+            learning: 1,
+            solid: 1,
+            needs_refresh: 0
+        }
+    );
+    // Two months on, the graduated segment needs a refresh.
+    let input2 = input(vec![
+        take(1, SEG, 1, 0, Some(Good)).cold(),
+        take(2, v(SEG2, RH60), 1, 1, Some(Good)),
+    ]);
+    let later = At::new(at(1).now + Duration::days(60), day(1) + Duration::days(60));
+    assert_eq!(rebuild(&input2, later).health().needs_refresh, 1);
+
+    // A paused piece is left out of the repertoire's health, not its own.
+    let mut paused = input(graduated());
+    paused.pieces.clear();
+    let l = rebuild(&paused, at(1));
+    assert_eq!(l.health(), HealthSummary::default());
+    assert_eq!(l.piece_health(PIECE).solid, 1);
+
+    // Minutes: 30 s takes, in the seven practice days ending today.
+    let l = rebuild(
+        &input(vec![
+            take(1, SEG, 1, 0, Some(Good)),
+            take(2, SEG, 3, 0, Some(Good)),
+            take(3, SEG, 9, 0, None),
+            take(4, SEG, 9, 1, Some(Good)),
+        ]),
+        at(9),
+    );
+    assert_eq!(l.weekly_minutes(), 1.5);
+    assert_eq!(l.minutes_by_day()[&day(1)], 0.5);
+}
+
+#[test]
+fn the_rebuild_is_deterministic_and_reads_no_clock() {
+    let takes = || {
+        vec![
+            take(1, SEG, 1, 0, Some(Hard)).cold(),
+            take(2, v(SEG, B80), 1, 1, Some(Good)),
+            take(3, SEG, 1, 2, Some(Good)),
+            take(4, SEG, 2, 0, Some(Easy)).cold(),
+            take(5, CHAIN, 3, 0, Some(Good)).cold().credit(SEG, 0.5),
+            take(6, SEG, 4, 0, Some(Again)).cold().left_errors(2),
+            take(7, v(SEG2, RH60), 4, 1, Some(Again)),
+        ]
+    };
+    let a = rebuild(&input(takes()), at(4));
+    let mut shuffled = takes();
+    shuffled.reverse();
+    shuffled.swap(1, 4);
+    let b = rebuild(&input(shuffled), at(4));
+    assert_eq!(a, b);
+    assert_eq!(a, rebuild(&input(takes()), at(4)));
+    assert_eq!(a.item(SEG).unwrap().lapses, 1);
+
+    // Rebuilt earlier, later takes are left out.
+    let early = rebuild(&input(takes()), at(1));
+    let s = early.item(SEG).unwrap();
+    assert_eq!((s.regime, s.takes), (Regime::Acquisition, 3));
+}
+
+#[test]
+fn variants_resolve_to_their_segment_and_step() {
+    let l = rebuild(&input(vec![]), at(1));
+    assert_eq!(l.base_of(v(SEG, LH80)), Some((SEG, LH80)));
+    assert_eq!(l.base_of(SEG), Some((SEG, TOP)));
+    assert_eq!(l.variant(SEG, LH80), Some(v(SEG, LH80)));
+    assert_eq!(l.variant(SEG, TOP), Some(SEG));
+    assert_eq!(l.ladder(SEG).unwrap().bottom(), RH60);
+    assert!(l.ladder(CHAIN).is_none());
+}
