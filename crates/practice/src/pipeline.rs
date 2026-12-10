@@ -197,9 +197,9 @@ pub fn evaluate_take(l: &Loaded, raw: &RawTake, target_bpm: f64, th: &Thresholds
 pub const WAIT_UNGRADED: &str = "played in wait mode";
 
 /// [`evaluate_take`] for a take played with `guidance`. A wait-mode take
-/// is untimed, so it is not graded; its alignment and the passages it
-/// reached are kept, so it still plays its bars and shows whether it got to
-/// the end (see [`crate::history::completed`]).
+/// is untimed, so it is not graded; its alignment, metrics and the
+/// passages it reached are kept, so it still plays its bars and shows
+/// whether it got to the end (`Metrics::reached_end`).
 pub fn evaluate_guided(
     l: &Loaded,
     raw: &RawTake,
@@ -327,6 +327,7 @@ pub fn record_evaluated(st: &mut Store, t: EvaluatedTake, s: &TakeSettings) -> R
         hands: l.row.hands,
         passages: serde_json::to_string(&e.passages)?,
         rating: e.outcome.rating().map(|r| r.to_string().to_lowercase()),
+        reached_end: e.metrics.reached_end,
     });
     let Assessment {
         cold_review,
@@ -411,8 +412,7 @@ pub fn reproduce(st: &Store, take_id: i64) -> Result<Reproduced> {
         );
     }
     let th: Thresholds = serde_json::from_str(&stored.record.thresholds)?;
-    let guidance: Guidance = row.guidance.parse().map_err(|e: String| anyhow!(e))?;
-    let evaluation = evaluate_guided(&loaded, &raw, row.target_bpm, &th, guidance);
+    let evaluation = evaluate_guided(&loaded, &raw, row.target_bpm, &th, row.guidance);
     // Whether it was a cold review, and its credit, worked out again from
     // the log as it is now, with the passages this evaluation reached.
     let mut day = st.take_exposures(Some((&row.score_revision, &row.practice_day)))?;
@@ -422,6 +422,7 @@ pub fn reproduce(st: &Store, take_id: i64) -> Result<Reproduced> {
             .outcome
             .rating()
             .map(|r| r.to_string().to_lowercase());
+        t.reached_end = evaluation.metrics.reached_end;
     }
     let a = history::assess(st, &loaded.score, &day, take_id)?;
     let record = to_record(

@@ -419,7 +419,7 @@ pub fn take_summary(st: &Store, t: &store::TakeRow) -> Result<TakeSummary> {
         recorded_at: t.recorded_at.clone(),
         practice_day: t.practice_day.clone(),
         mode: t.mode.clone(),
-        guidance: t.guidance.clone(),
+        guidance: t.guidance.to_string(),
         target_bpm: t.target_bpm,
         grade: latest.map(|e| e.record.rating.clone().unwrap_or_else(|| "ungraded".into())),
         cold_review: latest.is_some_and(|e| e.record.cold_review),

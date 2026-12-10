@@ -585,6 +585,16 @@ impl RawSegment {
     }
 }
 
+/// A text column parsed into one of the log's enums.
+fn parse_column<T: std::str::FromStr<Err = String>>(
+    r: &rusqlite::Row,
+    i: usize,
+) -> rusqlite::Result<T> {
+    r.get::<_, String>(i)?.parse().map_err(|e: String| {
+        rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, e.into())
+    })
+}
+
 fn parse_setting<T: std::str::FromStr>(v: &str) -> rusqlite::Result<T>
 where
     T::Err: std::fmt::Display,
@@ -607,7 +617,7 @@ pub struct TakeRow {
     pub recorded_at: String,
     pub practice_day: String,
     pub mode: String,
-    pub guidance: String,
+    pub guidance: Guidance,
     pub target_bpm: f64,
     pub source: String,
 }
@@ -1131,6 +1141,10 @@ impl Store {
     /// prerequisites. That is a whole piece added before chains existed:
     /// its item stays a segment, so its takes stay where they are, and its
     /// parts were added later.
+    ///
+    /// Like [`Store::segments`], this includes archived chains and archived
+    /// parts: a chain unlocks once its parts that are not archived are
+    /// learnt, so filter on [`SegmentRow::archived`] where that matters.
     pub fn chains(&self) -> Result<std::collections::BTreeMap<i64, Vec<i64>>> {
         let mut out = std::collections::BTreeMap::new();
         let mut st = self.conn.prepare(
@@ -1337,7 +1351,7 @@ impl Store {
             recorded_at: r.get(4)?,
             practice_day: r.get(5)?,
             mode: r.get(6)?,
-            guidance: r.get(7)?,
+            guidance: parse_column(r, 7)?,
             target_bpm: r.get(8)?,
             source: r.get(9)?,
         })
@@ -1474,7 +1488,8 @@ impl Store {
         let (rev, d) = day.unzip();
         let mut st = self.conn.prepare(
             "SELECT t.id, t.segment_id, t.score_revision, t.practice_day, t.recorded_at, t.mode, t.guidance,
-                    s.hands, e.passages, e.rating
+                    s.hands, e.passages, e.rating,
+                    COALESCE(json_extract(e.metrics, '$.reached_end'), 0)
              FROM takes t
              JOIN segments s ON s.id = t.segment_id
              JOIN evaluations e ON e.id = (SELECT MAX(id) FROM evaluations WHERE take_id = t.id)
@@ -1489,13 +1504,7 @@ impl Store {
                 practice_day: r.get(3)?,
                 recorded_at: r.get(4)?,
                 mode: r.get(5)?,
-                guidance: r.get::<_, String>(6)?.parse().map_err(|e: String| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        6,
-                        rusqlite::types::Type::Text,
-                        e.into(),
-                    )
-                })?,
+                guidance: parse_column(r, 6)?,
                 hands: r.get::<_, String>(7)?.parse().map_err(|e: String| {
                     rusqlite::Error::FromSqlConversionFailure(
                         7,
@@ -1505,6 +1514,7 @@ impl Store {
                 })?,
                 passages: r.get(8)?,
                 rating: r.get(9)?,
+                reached_end: r.get(10)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1527,6 +1537,10 @@ pub struct TakeExposure {
     pub passages: String,
     /// Its latest evaluation's grade, `None` if ungraded.
     pub rating: Option<String>,
+    /// Whether its latest evaluation found it played to the end of its
+    /// item (`eval::Metrics::reached_end`): how an ungraded wait-mode take
+    /// shows it was completed.
+    pub reached_end: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2715,7 +2729,13 @@ mod items {
         let (id, _) = s
             .insert_take_with_evaluation(&take("practice", Guidance::Wait), &raw, &record)
             .unwrap();
-        assert_eq!(s.take_row(id).unwrap().guidance, "wait");
+        assert_eq!(s.take_row(id).unwrap().guidance, Guidance::Wait);
+        assert!(!s.take_exposures(None).unwrap()[0].reached_end);
+        // Whether a take reached its end is read from its latest metrics.
+        let mut finished = tests::eval_record();
+        finished.metrics = r#"{"reached_end":true,"notes_expected":3}"#.into();
+        s.insert_evaluation(id, &finished).unwrap();
+        assert!(s.take_exposures(None).unwrap()[0].reached_end);
         assert_eq!(s.take_exposures(None).unwrap()[0].guidance, Guidance::Wait);
         assert!(s
             .insert_take_with_evaluation(&take("warm", Guidance::None), &raw, &record)
