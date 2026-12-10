@@ -757,12 +757,12 @@
     {
       "accompaniment": false,
       "bar": "13",
-      "beat": 4.0,
+      "beat": 4.5,
       "element": 58,
       "hand": "right",
       "id": 58,
       "measure": 12,
-      "onset_q": 3.0,
+      "onset_q": 3.5,
       "pitch": 65,
       "staff": 1,
       "tied": false

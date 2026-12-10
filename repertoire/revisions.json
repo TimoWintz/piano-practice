@@ -36,10 +36,15 @@
       "a289dbc33773ce21511212c3c24659af74f29b7b8e34e0ed5ccda87b7ec0572e"
     ],
     "jingle-bells": [
-      "c713d1b607ffbb299a43925fa85af065e800466ef9edc4c7c6a9f3ec11d7d7e1"
+      "c713d1b607ffbb299a43925fa85af065e800466ef9edc4c7c6a9f3ec11d7d7e1",
+      "94d61a00371bf7baf8dfa56e97b16d0bae25ebbdafa29a4ff9b2419796e57966"
     ],
     "joy-to-the-world": [
-      "e9fc707ff7ea41f04955d59774f2f03451ca5d990e633953f239ec7361f39928"
+      "e9fc707ff7ea41f04955d59774f2f03451ca5d990e633953f239ec7361f39928",
+      "13924b94fb647b6d7d84d5d65cd8cd72919f1d82cb1a0631385bfb6aabae8cd4"
+    ],
+    "new-world-largo": [
+      "8a3290e0d99d2886e7fad111af404d603b69615dfdfc05fa3b8bf6991c4c4ca0"
     ],
     "o-christmas-tree": [
       "3d2eaa630aa010d7138e0bc5b51fdd1091c68161243eea0de18f3935dcf72064"
@@ -103,6 +108,9 @@
     ],
     "we-wish-you": [
       "afa60521a1604151dcd784ca2562f326e4e5e2eb2b07c2ce39a2f0a7afa23cc5"
+    ],
+    "when-the-saints": [
+      "13e8c5fc2b955d5676021c91227c36177d2de02d02fa3f33431673a39a8c2a69"
     ]
   }
 }
