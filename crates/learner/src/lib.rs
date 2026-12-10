@@ -28,10 +28,11 @@
 //! completed wait-mode pass clears the suggestion and returns the ladder to
 //! timed 60 %. Unguided `Good` or `Easy` takes of the segment itself on
 //! [`GRADUATION_DAYS`] different practice days graduate it into retention.
-//! The graduating take, on the last of those days, must be a cold review:
-//! FSRS is initialised from it, and FSRS only ever learns from cold
-//! reviews. Warm clean takes count towards the days; until a cold one
-//! comes, the segment stays at the top of the ladder.
+//! FSRS only ever learns from cold reviews: if the graduating take was
+//! one, FSRS is initialised from it; if it was warm, the segment graduates
+//! without a memory state, [awaiting its first cold
+//! review](ItemState::awaiting_first_review), which falls due
+//! [`FIRST_REVIEW_AFTER_DAYS`] after graduation and initialises FSRS.
 //!
 //! In retention, only cold reviews of the segment itself update FSRS. An
 //! `Again` is a lapse: FSRS records it, and a repair mini-block is offered
@@ -66,6 +67,10 @@ pub const DESIRED_RETENTION: f32 = 0.9;
 /// How many different practice days need a clean, unguided take of the
 /// segment itself before it graduates.
 pub const GRADUATION_DAYS: usize = 2;
+
+/// A segment that graduated on a warm take awaits its first cold review,
+/// due this many practice days after it graduated.
+pub const FIRST_REVIEW_AFTER_DAYS: i64 = 1;
 
 /// A take fell apart when fewer than this share of its expected notes were
 /// played right: only then does a probe or a lapse start at the bottom.
@@ -362,6 +367,23 @@ impl ItemState {
         self.regime == Regime::Retention
     }
 
+    /// Whether it graduated on a warm take and has had no cold review
+    /// since: in retention, with no memory state yet. Its first cold review
+    /// initialises FSRS.
+    pub fn awaiting_first_review(&self) -> bool {
+        self.regime == Regime::Retention && self.memory.is_none()
+    }
+
+    /// When the first cold review of an item [awaiting
+    /// one](Self::awaiting_first_review) falls due: the practice day
+    /// [`FIRST_REVIEW_AFTER_DAYS`] after it graduated.
+    pub fn first_review_due(&self) -> Option<NaiveDate> {
+        if !self.awaiting_first_review() {
+            return None;
+        }
+        Some(self.graduated_on? + Duration::days(FIRST_REVIEW_AFTER_DAYS))
+    }
+
     /// Whether a segment waits for its cold probe.
     pub fn probe_pending(&self) -> bool {
         self.kind == ItemKind::Segment && self.regime == Regime::Unseen
@@ -399,12 +421,20 @@ impl ItemState {
     }
 
     /// Where it stands at `at`: in retention, solid while its
-    /// retrievability is at least [`DESIRED_RETENTION`].
-    pub fn health(&self, at: DateTime<Utc>) -> Health {
+    /// retrievability is at least [`DESIRED_RETENTION`]; awaiting its first
+    /// cold review, solid until that review falls due.
+    pub fn health(&self, at: At) -> Health {
+        if let Some(due) = self.first_review_due() {
+            return if at.today < due {
+                Health::Solid
+            } else {
+                Health::NeedsRefresh
+            };
+        }
         match self.regime {
             Regime::Unseen => Health::NotStarted,
             Regime::Acquisition => Health::Learning,
-            Regime::Retention => match self.retrievability(at) {
+            Regime::Retention => match self.retrievability(at.now) {
                 Some(r) if r >= DESIRED_RETENTION as f64 => Health::Solid,
                 _ => Health::NeedsRefresh,
             },
@@ -486,7 +516,7 @@ impl Learner {
     fn summary(&self, keep: impl Fn(&ItemState) -> bool) -> HealthSummary {
         let mut out = HealthSummary::default();
         for i in self.items.values().filter(|i| !i.archived && keep(i)) {
-            out.add(i.health(self.at.now));
+            out.add(i.health(self.at));
         }
         out
     }
@@ -672,12 +702,17 @@ fn review(fsrs: &FSRS, item: &mut ItemState, t: &TakeRecord) {
     });
     item.reviews += 1;
     if item.regime != Regime::Retention {
-        item.regime = Regime::Retention;
-        item.graduated_on = Some(t.day);
-        item.step = None;
-        item.clean_days.clear();
-        item.wait_suggested = false;
+        graduate(item, t.day);
     }
+}
+
+/// Move an item into retention.
+fn graduate(item: &mut ItemState, day: NaiveDate) {
+    item.regime = Regime::Retention;
+    item.graduated_on = Some(day);
+    item.step = None;
+    item.clean_days.clear();
+    item.wait_suggested = false;
 }
 
 fn clean(rating: Option<Rating>) -> bool {
@@ -778,8 +813,12 @@ fn segment_take(
             if !item.clean_days.contains(&t.day) {
                 item.clean_days.push(t.day);
             }
-            if item.clean_days.len() >= GRADUATION_DAYS && t.cold_review {
-                review(fsrs, item, t);
+            if item.clean_days.len() >= GRADUATION_DAYS {
+                if t.cold_review {
+                    review(fsrs, item, t);
+                } else {
+                    graduate(item, t.day);
+                }
                 scratch.top_again_hand = None;
                 return;
             }

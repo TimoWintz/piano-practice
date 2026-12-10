@@ -282,29 +282,58 @@ fn graduation_needs_clean_unguided_takes_on_two_days() {
     assert_eq!(s.last_review.unwrap().take_id, 4);
     assert_eq!((s.reviews, s.step), (1, None));
 
-    // A warm clean take counts as a day, but FSRS starts only from a cold
-    // review: the segment waits at the top for one.
+    // A cold graduating take starts FSRS at once.
+    assert!(!state(
+        {
+            let mut t = day_one();
+            t.push(take(4, SEG, 3, 0, Some(Good)).cold());
+            t
+        },
+        3
+    )
+    .awaiting_first_review());
+
+    // A warm one graduates without a memory state: FSRS learns only from
+    // cold reviews, and the first one falls due the next practice day.
     let mut takes = day_one();
     takes.push(take(4, SEG, 3, 0, Some(Good)));
     let s = state(takes, 3);
     assert_eq!(
-        (s.regime, s.step, s.memory),
-        (Regime::Acquisition, Some(TOP), None)
+        (s.regime, s.step, s.memory, s.graduated_on),
+        (Regime::Retention, None, None, Some(day(3)))
     );
-    assert_eq!(s.clean_days, [day(1), day(3)]);
+    assert!(s.awaiting_first_review());
+    assert_eq!(s.first_review_due(), Some(day(4)));
+    assert_eq!((s.reviews, s.last_review), (0, None));
+    assert_eq!(s.retrievability(at(3).now), None);
+    assert_eq!(s.health(at(3)), Health::Solid);
+    assert_eq!(s.health(at(4)), Health::NeedsRefresh);
+
+    // Warm takes after it leave it waiting; its first cold review starts
+    // FSRS, whatever the rating.
     let mut takes = day_one();
     takes.push(take(4, SEG, 3, 0, Some(Good)));
-    takes.push(take(5, SEG, 4, 0, Some(Hard)).cold());
-    assert_eq!(state(takes, 4).regime, Regime::Acquisition, "not clean");
-    let mut takes = day_one();
-    takes.push(take(4, SEG, 3, 0, Some(Good)));
-    takes.push(take(5, SEG, 4, 0, Some(Easy)).cold());
-    let s = state(takes, 4);
+    takes.push(take(5, SEG, 3, 1, Some(Good)));
+    takes.push(take(6, SEG, 5, 0, Some(Hard)).cold());
+    let s = state(takes, 5);
+    assert!(!s.awaiting_first_review());
+    assert_eq!(s.first_review_due(), None);
+    assert_eq!((s.reviews, s.lapses), (1, 0));
+    assert_eq!(s.last_review.unwrap().take_id, 6);
     assert_eq!(
-        (s.regime, s.graduated_on),
-        (Regime::Retention, Some(day(4)))
+        s.graduated_on,
+        Some(day(3)),
+        "graduation stays where it was"
     );
-    assert_eq!(s.last_review.unwrap().rating, Easy);
+
+    // An Again there is a lapse, with its repair.
+    let mut takes = day_one();
+    takes.push(take(4, SEG, 3, 0, Some(Good)));
+    takes.push(take(5, SEG, 4, 0, Some(Again)).cold().left_errors(2));
+    let s = state(takes, 4);
+    assert_eq!((s.reviews, s.lapses), (1, 1));
+    assert!(s.memory.is_some());
+    assert_eq!(s.repair.unwrap().step, LH100);
 }
 
 /// A segment that graduated from its probe on day 1.
