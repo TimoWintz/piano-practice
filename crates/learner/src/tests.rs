@@ -223,7 +223,22 @@ fn again_at_60_suggests_wait_mode_and_a_wait_pass_returns_to_timed_60() {
     assert!(!s.wait_suggested);
     assert_eq!(s.step, Some(LH60));
 
-    // A timed pass clears it too.
+    // Played on another hand, or on the segment itself, a completed pass
+    // still returns to the step it was suggested at, neither up nor down.
+    for item in [SEG, v(SEG, RH60), v(SEG, B80)] {
+        let mut takes = base();
+        takes.push(take(3, item, 1, 2, None).guided(Guidance::Wait));
+        let s = state(takes, 1);
+        assert_eq!((s.step, s.wait_suggested), (Some(LH60), false), "{item}");
+    }
+
+    // A timed pass on an easier step does not clear it.
+    let mut takes = base();
+    takes.push(take(3, v(SEG, RH60), 1, 2, Some(Good)));
+    let s = state(takes, 1);
+    assert_eq!((s.step, s.wait_suggested), (Some(LH60), true));
+
+    // A timed pass at the step clears it.
     let mut takes = base();
     takes.push(take(3, v(SEG, LH60), 1, 2, Some(Good)));
     let s = state(takes, 1);
@@ -260,12 +275,36 @@ fn graduation_needs_clean_unguided_takes_on_two_days() {
     assert_eq!(state(takes, 2).regime, Regime::Acquisition);
 
     let mut takes = day_one();
-    takes.push(take(4, SEG, 3, 0, Some(Good)));
+    takes.push(take(4, SEG, 3, 0, Some(Good)).cold());
     let s = state(takes, 3);
     assert_eq!(s.regime, Regime::Retention);
     assert_eq!(s.graduated_on, Some(day(3)));
     assert_eq!(s.last_review.unwrap().take_id, 4);
     assert_eq!((s.reviews, s.step), (1, None));
+
+    // A warm clean take counts as a day, but FSRS starts only from a cold
+    // review: the segment waits at the top for one.
+    let mut takes = day_one();
+    takes.push(take(4, SEG, 3, 0, Some(Good)));
+    let s = state(takes, 3);
+    assert_eq!(
+        (s.regime, s.step, s.memory),
+        (Regime::Acquisition, Some(TOP), None)
+    );
+    assert_eq!(s.clean_days, [day(1), day(3)]);
+    let mut takes = day_one();
+    takes.push(take(4, SEG, 3, 0, Some(Good)));
+    takes.push(take(5, SEG, 4, 0, Some(Hard)).cold());
+    assert_eq!(state(takes, 4).regime, Regime::Acquisition, "not clean");
+    let mut takes = day_one();
+    takes.push(take(4, SEG, 3, 0, Some(Good)));
+    takes.push(take(5, SEG, 4, 0, Some(Easy)).cold());
+    let s = state(takes, 4);
+    assert_eq!(
+        (s.regime, s.graduated_on),
+        (Regime::Retention, Some(day(4)))
+    );
+    assert_eq!(s.last_review.unwrap().rating, Easy);
 }
 
 /// A segment that graduated from its probe on day 1.
@@ -429,6 +468,28 @@ fn a_chain_unlocks_once_its_parts_that_are_not_archived_graduate() {
         (chain.regime, chain.step, chain.reviews),
         (Regime::Retention, None, 1)
     );
+
+    // A part added later does not lock a chain that has been reviewed,
+    // but does lock one that has not.
+    let with_new_part = |takes: Vec<T>| {
+        let mut input = input(takes);
+        input.items.push(def(4, ItemKind::Segment, None, TOP));
+        input
+            .items
+            .iter_mut()
+            .find(|i| i.id == CHAIN)
+            .unwrap()
+            .prerequisites
+            .push(4);
+        rebuild(&input, at(3))
+    };
+    let mut takes = graduated();
+    takes.push(take(2, SEG2, 2, 0, Some(Easy)).cold());
+    takes.push(take(3, CHAIN, 3, 0, Some(Hard)).cold());
+    assert!(with_new_part(takes).item(CHAIN).unwrap().unlocked);
+    let mut takes = graduated();
+    takes.push(take(2, SEG2, 2, 0, Some(Easy)).cold());
+    assert!(!with_new_part(takes).item(CHAIN).unwrap().unlocked);
 }
 
 #[test]
@@ -528,4 +589,75 @@ fn variants_resolve_to_their_segment_and_step() {
     assert_eq!(l.variant(SEG, TOP), Some(SEG));
     assert_eq!(l.ladder(SEG).unwrap().bottom(), RH60);
     assert!(l.ladder(CHAIN).is_none());
+}
+
+#[test]
+fn the_practice_day_rolls_over_at_4am_local() {
+    use chrono::TimeZone;
+    let before = Local.with_ymd_and_hms(2026, 12, 10, 3, 59, 0).unwrap();
+    let after = Local.with_ymd_and_hms(2026, 12, 10, 4, 0, 0).unwrap();
+    assert_eq!(At::local(before).today, day(9));
+    assert_eq!(At::local(after).today, day(10));
+    assert_eq!(At::local(after).now, after.with_timezone(&Utc));
+}
+
+#[test]
+fn a_segment_without_variants_climbs_only_itself() {
+    let input = Input {
+        items: vec![def(SEG, ItemKind::Segment, None, TOP)],
+        pieces: [(PIECE.to_string(), PieceStatus::Active)].into(),
+        takes: vec![
+            take(1, SEG, 1, 0, Some(Again)).cold().left_errors(3).0,
+            take(2, SEG, 1, 1, Some(Good)).0,
+            take(3, SEG, 2, 0, Some(Good)).cold().0,
+        ],
+    };
+    let l = rebuild(&input, at(1));
+    assert_eq!(l.item(SEG).unwrap().step, Some(TOP));
+    assert_eq!(l.ladder(SEG).unwrap().steps().collect::<Vec<_>>(), [TOP]);
+    assert_eq!(
+        rebuild(&input, at(2)).item(SEG).unwrap().regime,
+        Regime::Retention
+    );
+}
+
+#[test]
+fn archived_variants_are_not_offered() {
+    let mut input = input(vec![]);
+    input
+        .items
+        .iter_mut()
+        .find(|i| i.id == v(SEG, LH60))
+        .unwrap()
+        .archived = true;
+    let l = rebuild(&input, at(1));
+    assert_eq!(l.variant(SEG, LH60), None);
+    assert!(!l.ladder(SEG).unwrap().has(LH60));
+    // Its takes still count for its segment.
+    assert_eq!(l.base_of(v(SEG, LH60)), Some((SEG, LH60)));
+}
+
+#[test]
+fn takes_of_unknown_items_count_only_as_minutes() {
+    let l = rebuild(&input(vec![take(1, 999, 1, 0, Some(Good))]), at(1));
+    assert_eq!(l.weekly_minutes(), 0.5);
+    assert!(l.items().all(|i| i.takes == 0));
+}
+
+#[test]
+fn next_memory_is_what_a_cold_review_would_leave() {
+    let l = rebuild(&input(graduated()), at(1));
+    let s = l.item(SEG).unwrap();
+    let later = at(10);
+    let good = s.next_memory(Good, later).unwrap();
+    let again = s.next_memory(Again, later).unwrap();
+    assert!(good.stability > s.memory.unwrap().stability);
+    assert!(again.stability < s.memory.unwrap().stability);
+    // It is what the review then does.
+    let mut takes = graduated();
+    takes.push(take(2, SEG, 10, 0, Some(Good)).cold());
+    assert_eq!(state(takes, 10).memory, Some(good));
+    // Without a memory state, the state a first review would start.
+    let fresh = state(vec![], 1);
+    assert_eq!(fresh.next_memory(Good, at(1)), s.memory);
 }

@@ -1522,15 +1522,16 @@ impl Store {
 
     /// Per take, what its latest evaluation found and how long it lasted:
     /// what the learner needs, besides the cold-review decisions, to move a
-    /// segment's acquisition ladder and count practice time. In the order
+    /// segment's acquisition ladder and count practice time. A take without
+    /// an evaluation still has its duration, with no findings. In the order
     /// the takes were saved.
     pub fn take_outcomes(&self) -> Result<Vec<TakeOutcome>> {
         let mut st = self.conn.prepare(
-            "SELECT t.id, e.findings, t.end_us,
+            "SELECT t.id, COALESCE(e.findings, '[]'), t.end_us,
                     COALESCE(json_extract(e.metrics, '$.notes_expected'), 0),
                     COALESCE(json_extract(e.metrics, '$.notes_correct'), 0)
              FROM takes t
-             JOIN evaluations e ON e.id = (SELECT MAX(id) FROM evaluations WHERE take_id = t.id)
+             LEFT JOIN evaluations e ON e.id = (SELECT MAX(id) FROM evaluations WHERE take_id = t.id)
              ORDER BY t.id",
         )?;
         let rows = st.query_map([], |r| {

@@ -33,6 +33,10 @@ impl Step {
     /// Both hands at 100 %: the segment itself, the top of the ladder.
     pub const TOP: Step = Step::new(Hands::Both, 100);
 
+    /// The least and greatest steps by `Ord`, for ranges.
+    pub(crate) const MIN: Step = Step::new(Hands::Both, 0);
+    pub(crate) const MAX: Step = Step::new(Hands::Left, u32::MAX);
+
     /// Whether this is a repair step: one hand alone at full tempo.
     pub fn is_repair(self) -> bool {
         self.hands != Hands::Both && self.tempo_percent == 100
@@ -62,7 +66,7 @@ impl std::fmt::Display for Step {
 
 /// Every step in order of difficulty, repair steps included just below the
 /// top: what "higher" and "lower" mean when two steps are compared.
-pub const ORDER: [Step; 9] = [
+pub(crate) const ORDER: [Step; 9] = [
     Step::new(Hands::Right, 60),
     Step::new(Hands::Left, 60),
     Step::new(Hands::Right, 80),
@@ -93,7 +97,7 @@ impl Default for Ladder {
 
 /// A graded take as the ladder sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Outcome {
+pub(crate) struct Outcome {
     pub rating: Rating,
     /// The hand the take's note errors sit in, if they sit in one.
     pub failing_hand: Option<Hand>,
@@ -104,7 +108,7 @@ pub struct Outcome {
 
 /// Where a take leaves the ladder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Move {
+pub(crate) struct Move {
     pub step: Step,
     /// `Some(true)` when the take suggests wait mode (an `Again` at 60 %),
     /// `Some(false)` when it clears that suggestion, `None` to leave it.
@@ -167,8 +171,16 @@ impl Ladder {
     /// the failing hand at the same tempo when the errors sit in one hand.
     /// At full tempo that is a repair step, only for a hand that keeps
     /// failing (`persistent`). At 60 % there is nowhere useful to drop to:
-    /// the step stays, and wait mode is suggested.
-    pub fn after_again(&self, played: Step, failing: Option<Hand>, persistent: bool) -> Step {
+    /// the step stays, and wait mode is suggested. That includes both
+    /// hands at 60 % with no failing hand: rather than back to a hand alone
+    /// at 80 %, which it has passed, it stays and suggests wait mode (the
+    /// two rules of docs/DESIGN.md meet there, and wait mode wins).
+    pub(crate) fn after_again(
+        &self,
+        played: Step,
+        failing: Option<Hand>,
+        persistent: bool,
+    ) -> Step {
         let target = match (played.hands, played.tempo_percent, failing) {
             (Hands::Both, 100, Some(h)) if persistent => Step::hand(h, 100),
             (Hands::Both, 100, _) => Step::new(Hands::Both, 80),
@@ -186,8 +198,15 @@ impl Ladder {
     /// up to it, `Again` down from it; a take never moves the ladder the
     /// other way, so practising an easier step does not undo progress and
     /// a failed reach above the current step does not drop it. A repair
-    /// step played while not on it leaves the ladder alone.
-    pub fn after_take(&self, current: Step, played: Step, take: Outcome, persistent: bool) -> Move {
+    /// step played while not on it leaves the ladder alone. A pass clears
+    /// a wait-mode suggestion only at or above the current step.
+    pub(crate) fn after_take(
+        &self,
+        current: Step,
+        played: Step,
+        take: Outcome,
+        persistent: bool,
+    ) -> Move {
         if played.is_repair() && played != current {
             return Move {
                 step: current,
@@ -196,14 +215,15 @@ impl Ladder {
         }
         let higher = |a: Step, b: Step| if rank(b) > rank(a) { b } else { a };
         let lower = |a: Step, b: Step| if rank(b) < rank(a) { b } else { a };
+        let clears = (rank(played) >= rank(current)).then_some(false);
         match take.rating {
             Rating::Good | Rating::Easy => Move {
                 step: higher(current, self.up(played)),
-                wait: Some(false),
+                wait: clears,
             },
             Rating::Hard => Move {
                 step: higher(current, self.resolve(played)),
-                wait: Some(false),
+                wait: clears,
             },
             Rating::Again => Move {
                 step: lower(
@@ -218,7 +238,7 @@ impl Ladder {
     /// The step a cold probe that was not clean points to: the bottom if it
     /// fell apart, else the failing hand, or both hands, a step or two
     /// below the top.
-    pub fn entry(&self, probe: Outcome) -> Step {
+    pub(crate) fn entry(&self, probe: Outcome) -> Step {
         if probe.severe {
             return self.bottom();
         }
@@ -235,8 +255,10 @@ impl Ladder {
 
     /// The first step of the repair mini-block after a lapse: the failing
     /// hand alone at full tempo, else both hands at 80 %; the bottom only
-    /// if the review fell apart.
-    pub fn repair(&self, lapse: Outcome) -> Step {
+    /// if the review fell apart. Unlike on the ladder, the hand's repair
+    /// step comes on the first failure: the segment had graduated, so a
+    /// hand failing it cold is a hand that keeps failing.
+    pub(crate) fn repair(&self, lapse: Outcome) -> Step {
         if lapse.severe {
             return self.bottom();
         }
@@ -379,6 +401,11 @@ mod tests {
                 step: RH60,
                 wait: Some(true)
             }
+        );
+        // A pass on an easier step leaves the suggestion.
+        assert_eq!(
+            l.after_take(LH60, RH60, take(Rating::Good), false).wait,
+            None
         );
         // Higher up it does not, and a pass clears the suggestion.
         assert_eq!(

@@ -65,9 +65,11 @@ pub fn gather(st: &Store) -> Result<Input> {
         let Ok(day) = h.practice_day.parse::<NaiveDate>() else {
             continue;
         };
+        // A time that cannot be read sorts first, as `practice::history`
+        // orders it, so both rebuilds take the takes in the same order.
         let at = DateTime::parse_from_rfc3339(&h.recorded_at)
             .map(|d| d.with_timezone(&Utc))
-            .unwrap_or_else(|_| day.and_hms_opt(12, 0, 0).unwrap().and_utc());
+            .unwrap_or(DateTime::<Utc>::MIN_UTC);
         let outcome = outcomes.get(&h.take_id);
         let (right_errors, left_errors) = outcome
             .map(|o| hand_errors(&o.findings))

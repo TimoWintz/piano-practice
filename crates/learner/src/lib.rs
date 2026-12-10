@@ -27,8 +27,11 @@
 //! ([`Ladder::after_take`]); an `Again` at 60 % suggests wait mode, and a
 //! completed wait-mode pass clears the suggestion and returns the ladder to
 //! timed 60 %. Unguided `Good` or `Easy` takes of the segment itself on
-//! [`GRADUATION_DAYS`] different practice days graduate it into retention,
-//! with FSRS initialised from the graduating take.
+//! [`GRADUATION_DAYS`] different practice days graduate it into retention.
+//! The graduating take, on the last of those days, must be a cold review:
+//! FSRS is initialised from it, and FSRS only ever learns from cold
+//! reviews. Warm clean takes count towards the days; until a cold one
+//! comes, the segment stays at the top of the ladder.
 //!
 //! In retention, only cold reviews of the segment itself update FSRS. An
 //! `Again` is a lapse: FSRS records it, and a repair mini-block is offered
@@ -38,7 +41,8 @@
 //!
 //! A chain (a piece's whole-piece item) has no ladder: its cold reviews
 //! update FSRS, and it is unlocked for scheduling once every part that is
-//! not archived has graduated.
+//! not archived has graduated. Once it has a memory state it stays
+//! unlocked, even if a part is added to it later.
 
 pub mod ladder;
 mod load;
@@ -279,7 +283,8 @@ pub struct ItemState {
     /// When it entered retention.
     pub graduated_on: Option<NaiveDate>,
     /// Whether Auto schedule may offer it: always for a segment; for a
-    /// chain, once its parts that are not archived have graduated.
+    /// chain, once its parts that are not archived have graduated, or once
+    /// it has a memory state.
     pub unlocked: bool,
     /// After a lapse today, where its repair stands.
     pub repair: Option<Repair>,
@@ -378,6 +383,21 @@ impl ItemState {
         Some(fsrs::current_retrievability(memory.into(), days, fsrs::FSRS6_DEFAULT_DECAY) as f64)
     }
 
+    /// The memory state a cold review graded `rating` would leave at `at`
+    /// (in practice days since the last review): what the planner weighs
+    /// as the expected stability gain. For an item without a memory state,
+    /// the state that review would start.
+    pub fn next_memory(&self, rating: Rating, at: At) -> Option<Memory> {
+        let days = self
+            .last_review
+            .map(|r| (at.today - r.day).num_days().max(0) as u32)
+            .unwrap_or(0);
+        let next = FSRS::default()
+            .next_states(self.memory.map(Into::into), DESIRED_RETENTION, days)
+            .ok()?;
+        Some(rated(next, rating).memory.into())
+    }
+
     /// Where it stands at `at`: in retention, solid while its
     /// retrievability is at least [`DESIRED_RETENTION`].
     pub fn health(&self, at: DateTime<Utc>) -> Health {
@@ -400,6 +420,9 @@ pub struct Learner {
     ladders: BTreeMap<i64, Ladder>,
     /// Each variant's base item and step.
     variants: BTreeMap<i64, (i64, Step)>,
+    /// The variant to play for each step of each base item: those that
+    /// are not archived, the first defined where two share a step.
+    playable: BTreeMap<(i64, Step), i64>,
     pieces: BTreeMap<String, PieceStatus>,
     minutes: BTreeMap<NaiveDate, f64>,
 }
@@ -429,7 +452,8 @@ impl Learner {
         self.variants.get(&item_id).copied()
     }
 
-    /// A segment's ladder: the steps it has variants for.
+    /// A segment's ladder: the steps it has variants for that are not
+    /// archived.
     pub fn ladder(&self, segment: i64) -> Option<&Ladder> {
         self.ladders.get(&segment)
     }
@@ -439,10 +463,7 @@ impl Learner {
         if step == Step::TOP && self.items.contains_key(&base) {
             return Some(base);
         }
-        self.variants
-            .iter()
-            .find(|(_, &(b, s))| b == base && s == step)
-            .map(|(&id, _)| id)
+        self.playable.get(&(base, step)).copied()
     }
 
     /// A piece's practice status; paused unless set.
@@ -498,12 +519,13 @@ struct Scratch {
 
 /// The learning state at `at`, from `input`. Takes are taken in the order
 /// they were played (then by id), whatever order `input` holds them in;
-/// takes played after `at.now`, and takes of items `input` does not
-/// define, are left out.
+/// takes played after `at.now` are left out, and takes of items `input`
+/// does not define count only towards the practice minutes.
 pub fn rebuild(input: &Input, at: At) -> Learner {
     let fsrs = FSRS::default();
     let mut items: BTreeMap<i64, ItemState> = BTreeMap::new();
     let mut variants = BTreeMap::new();
+    let mut archived = Vec::new();
     let mut prerequisites = BTreeMap::new();
     for def in &input.items {
         match def.parent {
@@ -515,14 +537,23 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
             }
             Some(p) => {
                 variants.insert(def.id, (p, def.step));
+                if def.archived {
+                    archived.push(def.id);
+                }
             }
         }
     }
     variants.retain(|_, (p, _)| items.contains_key(p));
+    let mut playable: BTreeMap<(i64, Step), i64> = BTreeMap::new();
+    for (&id, &(p, step)) in variants.iter().filter(|(id, _)| !archived.contains(id)) {
+        playable.entry((p, step)).or_insert(id);
+    }
     let mut ladders: BTreeMap<i64, Ladder> = BTreeMap::new();
     for (&id, item) in &items {
         if item.kind == ItemKind::Segment {
-            let steps = variants.values().filter(|(p, _)| *p == id).map(|(_, s)| *s);
+            let steps = playable
+                .range((id, Step::MIN)..=(id, Step::MAX))
+                .map(|(&(_, s), _)| s);
             ladders.insert(id, Ladder::new(steps));
         }
     }
@@ -592,7 +623,8 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
         let ready = parts
             .iter()
             .all(|p| graduated.get(p).copied().unwrap_or(true));
-        items.get_mut(&id).expect("chains are items").unlocked = ready;
+        let chain = items.get_mut(&id).expect("chains are items");
+        chain.unlocked = ready || chain.memory.is_some();
     }
 
     Learner {
@@ -600,8 +632,18 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
         items,
         ladders,
         variants,
+        playable,
         pieces: input.pieces.clone(),
         minutes,
+    }
+}
+
+fn rated(next: fsrs::NextStates, rating: Rating) -> fsrs::ItemState {
+    match rating {
+        Rating::Again => next.again,
+        Rating::Hard => next.hard,
+        Rating::Good => next.good,
+        Rating::Easy => next.easy,
     }
 }
 
@@ -617,12 +659,7 @@ fn review(fsrs: &FSRS, item: &mut ItemState, t: &TakeRecord) {
     let Ok(next) = fsrs.next_states(item.memory.map(Into::into), DESIRED_RETENTION, days) else {
         return;
     };
-    let state = match rating {
-        Rating::Again => next.again,
-        Rating::Hard => next.hard,
-        Rating::Good => next.good,
-        Rating::Easy => next.easy,
-    };
+    let state = rated(next, rating);
     if item.regime == Regime::Retention && rating == Rating::Again {
         item.lapses += 1;
     }
@@ -705,13 +742,10 @@ fn segment_take(
         if !t.reached_end {
             return;
         }
-        let back = if item.wait_suggested {
-            ladder.resolve(Step::new(step.hands, 60))
-        } else {
-            current
-        };
+        // Wait mode is suggested only at a 60 % step: a completed pass,
+        // on whichever variant, returns to that step, timed.
         item.wait_suggested = false;
-        back
+        current
     } else {
         let Some(o) = t.outcome() else {
             return;
@@ -744,7 +778,7 @@ fn segment_take(
             if !item.clean_days.contains(&t.day) {
                 item.clean_days.push(t.day);
             }
-            if item.clean_days.len() >= GRADUATION_DAYS {
+            if item.clean_days.len() >= GRADUATION_DAYS && t.cold_review {
                 review(fsrs, item, t);
                 scratch.top_again_hand = None;
                 return;
