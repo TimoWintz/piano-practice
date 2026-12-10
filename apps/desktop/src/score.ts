@@ -2,9 +2,12 @@
 // the segment's bars are shaded, the hand a one-hand segment leaves out is
 // greyed, the bar being played is marked during a take, and a take's
 // results are drawn on the notes. During a take only the segment's bars
-// are shown, engraved large; each size is engraved once (the take's ahead
-// of time) and kept, and the shading and marks are redrawn on it. Tapping a note or a bar reports where, for
-// labelling; tapping a coloured note or a marker reports which, for the report.
+// are shown, engraved large, two lines at a time: the one being played and
+// the next, in two places that take turns, so the score never scrolls while
+// playing. Each size is engraved once (the take's ahead of time) and kept,
+// and the shading and marks are redrawn on it. Tapping a note or a bar
+// reports where, for labelling; tapping a coloured note or a marker reports
+// which, for the report.
 
 import createVerovioModule from "verovio/wasm";
 import { VerovioToolkit } from "verovio/esm";
@@ -34,6 +37,22 @@ interface Layer {
   /** Written index of its first bar: a take's has only the segment's bars. */
   first: number;
   measures: SVGGElement[];
+  /** A take's layer: where its lines are, measured once it is in the pane. */
+  rows?: Rows;
+}
+
+/** The lines of a take's layer, and the two places they take turns in:
+ * even lines above, odd ones below. In the page's units. */
+interface Rows {
+  svg: SVGSVGElement;
+  lines: { g: SVGGElement; y: number; height: number }[];
+  /** Where a line goes: the bottom of the upper place, the top of the
+   * lower one, so the two lines in view are always as far apart. */
+  bottom: number;
+  top: number;
+  /** The page cut to the two places: its viewBox and height in pixels. */
+  viewBox: string;
+  height: number;
 }
 
 type Size = "normal" | "large";
@@ -56,6 +75,8 @@ export class ScoreView {
   private markers: Marker[] = [];
   /** Written measure the take is at, if one is running. */
   private now: number | null = null;
+  /** The line of the take's layer the take is at, kept once it ends. */
+  private line = 0;
   private resizeTimer = 0;
   private prepareTimer = 0;
   /** Called with the bar (and beat, for a note) the player clicked. */
@@ -104,6 +125,7 @@ export class ScoreView {
   setLarge(on: boolean): Promise<void> {
     if (on === this.large) return this.layout;
     this.large = on;
+    if (on) this.line = 0;
     this.layout = this.view
       ? this.render().then(
           () => (this.now === null ? this.scrollToSegment() : this.drawNow(true)),
@@ -127,6 +149,7 @@ export class ScoreView {
     this.marks = [];
     this.markers = [];
     this.now = null;
+    this.line = 0;
     if (newScore) this.status("Engraving the score…");
     try {
       await this.render();
@@ -235,6 +258,7 @@ export class ScoreView {
     const pages = document.createElement("div");
     pages.className = `pages ${size}`;
     pages.innerHTML = svg;
+    if (size === "large") onePage(pages);
     const layer: Layer = {
       pages,
       key: layerKey(this.loads, size, range),
@@ -253,6 +277,10 @@ export class ScoreView {
     if (!pages) return;
     pages.querySelectorAll(".band, .now-bar").forEach((r) => r.remove());
     pages.querySelectorAll(".other-hand").forEach((g) => g.classList.remove("other-hand"));
+    // A take's layer kept from the last take still hides the lines it was
+    // not at, and a hidden line has no box to shade (WebKit and Firefox):
+    // all are shown to be measured, and arranged again just after.
+    pages.querySelectorAll("g.system.off").forEach((g) => g.classList.remove("off"));
     this.shade();
     this.dimOtherHand();
     this.drawMarks();
@@ -298,8 +326,8 @@ export class ScoreView {
 
   private drawNow(scroll: boolean) {
     this.el.querySelectorAll(".now-bar").forEach((r) => r.remove());
-    if (this.now === null) return;
-    const m = this.measure(this.now);
+    const m = this.now === null ? undefined : this.measure(this.now);
+    if (this.large) this.arrange(m);
     if (!m) return;
     const box = staffBox(m);
     const pad = box.height * 0.12;
@@ -312,21 +340,39 @@ export class ScoreView {
     // Above the segment's shading, below the notes.
     m.insertBefore(r, m.querySelector(":scope > .band")?.nextSibling ?? m.firstChild);
     if (!scroll) return;
-    const s = m.getBoundingClientRect();
+    // While playing, the two lines in view do not move. Only a pane too
+    // short for both scrolls, to keep the line being played in it.
+    const target = this.large ? (m.closest("g.system") ?? m) : m;
+    const s = target.getBoundingClientRect();
     const v = this.el.getBoundingClientRect();
-    if (this.large) {
-      // While playing, the line being played stays at the top, with the
-      // next one below it to read ahead. By the line, not the bar, whose
-      // top moves with its highest note: no scrolling within a line.
-      const line = m.closest("g.system") ?? m;
-      const top = line.getBoundingClientRect().top;
-      if (top < v.top || top - v.top > v.height * 0.3) this.scrollToTop(line, "smooth");
-    } else if (s.top < v.top || s.bottom > v.bottom) m.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (s.top < v.top || s.bottom > v.bottom) target.scrollIntoView({ block: this.large ? "nearest" : "center", behavior: "smooth" });
   }
 
-  private scrollToTop(m: Element, behavior: ScrollBehavior) {
-    const top = this.el.scrollTop + m.getBoundingClientRect().top - this.el.getBoundingClientRect().top - 16;
-    this.el.scrollTo({ top: Math.max(0, top), behavior });
+  /** Show, on a take's layer, the line the bar being played is on and the
+   * next one, each in its place: even lines above, odd ones below. When the
+   * take moves on to the lower line, the one after it replaces the upper,
+   * finished one, and so on: the eye goes down, then back up, and nothing
+   * scrolls. With two lines or fewer, they are simply shown. The line is
+   * kept once the take ends, so the score stays as it was. */
+  private arrange(m: SVGGElement | undefined) {
+    const layer = this.shown;
+    if (!layer) return;
+    const rows = (layer.rows ??= measureRows(layer.pages));
+    if (!rows) return;
+    if (m) {
+      const at = rows.lines.findIndex((l) => l.g.contains(m));
+      if (at >= 0) this.line = at;
+    }
+    // On the last line, the one before it stays where it was.
+    const k = Math.max(0, Math.min(this.line, rows.lines.length - 2));
+    rows.lines.forEach((l, i) => {
+      const on = i === k || i === k + 1;
+      l.g.classList.toggle("off", !on);
+      const y = i % 2 ? rows.top : rows.bottom - l.height;
+      if (on) l.g.setAttribute("transform", `translate(0, ${y - l.y})`);
+    });
+    rows.svg.setAttribute("height", `${rows.height}px`);
+    rows.svg.querySelector(":scope > svg")?.setAttribute("viewBox", rows.viewBox);
   }
 
   /** Grey the notes the player does not play: an accompaniment part's,
@@ -347,7 +393,8 @@ export class ScoreView {
   private scrollToSegment() {
     const first = this.view && this.measure(this.view.bars[0]?.measure ?? -1);
     if (!first) return;
-    if (this.large) this.scrollToTop(first.closest("g.system") ?? first, "auto");
+    // A take's layer shows its first two lines, cut to them.
+    if (this.large) this.el.scrollTop = 0;
     else first.scrollIntoView({ block: "center" });
   }
 
@@ -516,6 +563,58 @@ function barRange(view: Engraving): [number, number] | null {
   if (!view.bars.length) return null;
   const ms = view.bars.map((b) => b.measure);
   return [Math.min(...ms), Math.max(...ms)];
+}
+
+/** Put a take's layer on one page: Verovio starts a new page after so
+ * many lines, and the lines are laid out anew during the take anyway. Each
+ * page's glyphs are named after it, so they move without a clash. */
+function onePage(pages: HTMLDivElement) {
+  const [first, ...rest] = pages.querySelectorAll<SVGSVGElement>(":scope > svg");
+  const defs = first?.querySelector("defs");
+  const margin = first?.querySelector("g.page-margin");
+  if (!defs || !margin) return;
+  for (const page of rest) {
+    defs.append(...(page.querySelector("defs")?.children ?? []));
+    margin.append(...page.querySelectorAll("g.system"));
+    page.remove();
+  }
+}
+
+/** Measure the lines of a take's layer and the two places they take turns
+ * in. Needs the layer in the pane, laid out as engraved. */
+function measureRows(pages: HTMLDivElement): Rows | undefined {
+  const svg = pages.querySelector<SVGSVGElement>(":scope > svg");
+  const inner = svg?.querySelector<SVGSVGElement>(":scope > svg");
+  const margin = inner?.querySelector<SVGGElement>("g.page-margin");
+  if (!svg || !inner || !margin || !pages.isConnected) return undefined;
+  // A line's box leaves out its own transform, the place it is moved to.
+  const boxes = [...margin.querySelectorAll<SVGGElement>(":scope > g.system")].map((g) => ({ g, box: g.getBBox() }));
+  if (!boxes.length || !boxes[0].box.height) return undefined;
+  const tallest = (parity: number) => Math.max(0, ...boxes.filter((_, i) => i % 2 === parity).map((b) => b.box.height));
+  const [a, b] = boxes;
+  const above = tallest(0);
+  // Between the two places, the gap Verovio leaves between lines.
+  const gap = b ? Math.max(b.box.y - (a.box.y + a.box.height), above * 0.08) : 0;
+  const start = a.box.y;
+  const lower = start + above + gap;
+  const end = b ? lower + tallest(1) : start + above;
+  // In the page's own units: the page margin moves the lines down, and a
+  // little paper is left around them.
+  const shift = margin.transform.baseVal.consolidate()?.matrix.f ?? 0;
+  const [, , width, height] = (inner.getAttribute("viewBox") ?? "").split(/\s+/).map(Number);
+  const pixels = parseFloat(svg.getAttribute("height") ?? "") / height;
+  if (!width || !Number.isFinite(pixels)) return undefined;
+  const pad = shift / 2;
+  const top = shift + start - pad;
+  const tall = end - start + 2 * pad;
+  return {
+    svg,
+    lines: boxes.map(({ g, box }) => ({ g, y: box.y, height: box.height })),
+    bottom: start + above,
+    top: lower,
+    viewBox: `0 ${top} ${width} ${tall}`,
+    height: Math.round(tall * pixels),
+  };
 }
 
 /** The box of a bar's staff lines, leaving out what sticks out of them. */

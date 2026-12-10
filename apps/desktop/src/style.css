@@ -730,6 +730,16 @@ input[type="checkbox"]:checked::after {
   animation: now-in 0.15s ease-out;
 }
 
+/* During a take, only the line being played and the next are shown; a
+   line coming into its place fades in, and a finished one goes. */
+#score .pages.large g.system.off {
+  display: none;
+}
+
+#score .pages.large g.system {
+  animation: now-in 0.25s ease-out;
+}
+
 @keyframes now-in {
   from {
     opacity: 0;

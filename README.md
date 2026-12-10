@@ -76,8 +76,10 @@ its first notes, then:
 
 1. **Record** (or Space) counts in one bar, on screen and with clicks sent
    to the piano, and records while you play. For the take the score fills
-   the window, engraved larger, with the line you are on kept at the top
-   and the next one below it; a strip above it shows the count, the bar you
+   the window, engraved larger, showing two lines that never scroll: the
+   one you are on and the next. Once you reach the lower one, the line
+   after it takes the finished line's place above, so your eye goes down,
+   then back up. A strip above the score shows the count, the bar you
    are at (also marked on the score) and Stop. It follows your playing at your own
    speed, without stalling on a wrong note, waiting while you pause and
    going back with you when you replay a passage after a slip; with the
