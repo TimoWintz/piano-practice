@@ -18,6 +18,8 @@ upper = {
   \key g \major
   \time 4/4
   b'4.-3 d''8-5 d''2 | b'4.-3 a'8 g'2-1 | a'4.-2 b'8 d''4. b'8 | a'1-2 |
+  %% The closing bars are at twice Dvorak's values: he writes bes8 c bes8. aes16
+  %% aes2 in one bar, so the A and B are even, as quarters here.
   b'4.-3 d''8-5 d''2 | b'4.-3 a'8 g'2-1 | a'4-2 b' a'4. g'8 | g'1-1 |
   \bar "|."
 }
