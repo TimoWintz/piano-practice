@@ -96,9 +96,22 @@ its first notes, then:
    marker to find its finding. Timing and the full report are folded below.
    Earlier takes reopen from the panel.
 3. **Anything wrong?** If the evaluator got something wrong, correct it in
-   the report: *Not the right grade?*, **✗** beside a finding that was not
-   a mistake, or *Missed a slip?* and a tap on the note (or the bar). Each
-   correction is saved at once; a report left alone saves nothing.
+   the report: **✗** beside a finding that was not a mistake, or *Missed a
+   slip?* and a tap on the note (or the bar). Each correction is saved at
+   once; a report left alone saves nothing.
+4. **Report** saves the take for a closer look: pick the grade you would
+   give (optional, saved at once as a correction), write a comment, and
+   **Save report**. It writes one text file to `reports/` in the data
+   directory (beside the log `$PIANO_DB` names, if set), and the window
+   shows where, with **Open folder**. The file holds the piece, segment,
+   hands, tempo and take settings; your comment and grade; the full report,
+   every finding with its bar, beat and pass, and the evaluation with its
+   metrics as JSON; and the captured MIDI, listed in words and as a
+   `piano-take/1` take file. The score is saved once in `reports/scores/`,
+   so a report replays as it is: the command is in the file, for example
+   `piano check scores/3a3f9c2ce113beca.musicxml 5-8 take-12-default-20261210-101500.txt --tempo 100 --hands both`
+   from the reports folder. Any command that reads a take file reads a
+   report.
 
 **Profiles** let several people practise on one computer. The button with
 the open profile's name, beside the gear on the pieces screen, opens them:
@@ -355,7 +368,7 @@ How the takes were reviewed:
    take.
 2. When something in the report is wrong, correct it there. Each change is
    saved at once.
-   - **Not the right grade?** Pick the grade you would give.
+   - **Report**, then pick the grade you would give.
    - **✗** beside a finding means it was not a mistake.
    - **Missed a slip?** Choose what happened, then tap the note, or the bar,
      on the score.

@@ -2,7 +2,7 @@
 // on: ready → starting → recording → saving → report. Pure, and tested
 // (test/phase.test.ts); setPhase (state.ts) applies a phase to the window.
 
-import type { CaptureEvent, PieceView, Rating, Saved, Slip, SlipKind, TakeResult } from "./types";
+import type { CaptureEvent, PieceView, Rating, ReportSaved, Saved, Slip, SlipKind, TakeResult } from "./types";
 
 export type Phase =
   | { kind: "empty" }
@@ -21,7 +21,16 @@ export type Phase =
       notices: string[];
     }
   | { kind: "saving"; notices: string[] }
-  | { kind: "report"; result: TakeResult; saved: Saved | null; review: ReviewState | null };
+  | { kind: "report"; result: TakeResult; saved: Saved | null; review: ReviewState | null; draft: ReportDraft };
+
+/** The Report dialog of a take's report: the player's comment, and where
+ * the report was last saved. */
+export interface ReportDraft {
+  open: boolean;
+  comment: string;
+  saving: boolean;
+  saved: ReportSaved | null;
+}
 
 /** The player's corrections of a graded take's report, saved as they are made. */
 export interface ReviewState {
@@ -29,7 +38,6 @@ export interface ReviewState {
   rating: Rating | null;
   disputed: number[];
   missed: Slip[];
-  gradeOpen: boolean;
   /** Whether taps on the score add missed slips. */
   picking: boolean;
   slipKind: SlipKind;

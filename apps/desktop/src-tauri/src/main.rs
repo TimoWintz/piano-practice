@@ -58,6 +58,8 @@ fn main() -> Result<()> {
             commands::takes,
             commands::take_result,
             commands::review_take,
+            commands::report_take,
+            commands::open_reports,
             commands::profiles,
             commands::switch_profile,
             commands::create_profile,

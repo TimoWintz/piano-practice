@@ -106,7 +106,7 @@ check(!(await page.locator("#score .now-bar").count()), "the mark is gone once t
 check(await page.locator("#topbar").isVisible(), "and the top bar is back");
 check((await staffHeight()) < normalStaff * 1.05 && (await page.locator("#score g.measure").count()) > 8, "with the whole score at its usual size");
 check((await page.locator('#score .pages[data-before="take"]').count()) === 1, "as engraved before the take, not engraved again");
-await page.waitForSelector("text=Anything wrong? Correct the grade or a finding below.");
+await page.waitForSelector("text=Anything wrong? Correct a finding below, or report the take.");
 check((await page.evaluate(() => window.mockReviews.calls.length)) === 0, "a report left alone saves no review");
 check(!(await page.locator("#score.picking").count()), "the score takes no slips until asked");
 
@@ -126,10 +126,21 @@ await page.locator(".finding-hesitation").click();
 
 // Corrections, each saved at once: the grade, a finding that was not a
 // mistake, and a slip the evaluator missed.
-await page.getByRole("button", { name: "Not the right grade?" }).click();
+await page.getByRole("button", { name: "Report", exact: true }).click();
 await page.getByRole("radio", { name: /Hard/ }).click();
 await page.waitForSelector("text=you would give it Hard");
-check(true, "a corrected grade is saved");
+check(true, "a grade given in the report is saved as a correction");
+await page.getByLabel("Comment").fill("The pause in bar 4 was a page turn.");
+await page.getByRole("button", { name: "Save report" }).click();
+await page.waitForSelector(".report-saved");
+check(
+  await page.evaluate(() => window.mockReports?.length === 1 && window.mockReports[0].comment === "The pause in bar 4 was a page turn."),
+  "the report is saved with the comment",
+);
+check(await page.locator(".report-saved code").textContent().then((t) => t.includes("/reports/take-")), "and the window says where");
+check(await page.getByRole("button", { name: "Open folder" }).isVisible(), "with a way to open its folder");
+await shot("3a-report-dialog");
+await page.getByRole("button", { name: "Close", exact: true }).click();
 await page.locator("#panel li:has(.finding-hesitation) .dispute").click();
 await page.waitForSelector("#panel li.disputed .finding-hesitation");
 check((await page.locator("#panel li:has(.finding-hesitation) .dispute").getAttribute("aria-pressed")) === "true", "a finding can be marked as not a mistake");

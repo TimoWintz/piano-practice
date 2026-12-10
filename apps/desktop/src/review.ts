@@ -1,12 +1,14 @@
 // A take's report beside the score, as the backend words it
 // (practice::report::ReportView), and the player's corrections of it: the
 // grade, findings that were not mistakes, and slips the evaluator missed.
+// Report writes the take, its report, the player's grade and a comment to
+// a text file for further analysis (practice::take_report).
 
 import { GRADE_LABEL, capitalize, h } from "./dom";
 import { RATINGS, SLIP_KINDS, type ScoreSpot, addSlip, describeSlip, hasRepeats, slipAt } from "./label";
 import { refreshLibrary } from "./library";
 import { renderPanel } from "./panel";
-import type { Phase, ReviewState } from "./phase";
+import type { Phase, ReportDraft, ReviewState } from "./phase";
 import { refreshTakes, selectSegment } from "./practice";
 import type { ScoreTarget } from "./score";
 import { fail, nav, navIs, navNow, score, setPhase, state } from "./state";
@@ -28,7 +30,7 @@ export async function showReport(takeId: number, saved: Saved | null) {
       gen = navNow();
     }
     score.setResults(result.view.marks, result.view.markers);
-    setPhase({ kind: "report", result, saved, review: reviewState(result) });
+    setPhase({ kind: "report", result, saved, review: reviewState(result), draft: reportDraft() });
     await refreshTakes();
     if (!navIs(gen)) return;
     await refreshLibrary();
@@ -68,7 +70,8 @@ export function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
     );
   }
   const rv = p.review;
-  if (rv) out.push(...gradeReview(p, rv, grade as Rating));
+  if (rv) out.push(reviewStatus(rv));
+  out.push(...reportSection(p, grade));
   out.push(
     h(
       "div",
@@ -173,7 +176,6 @@ export function reviewState(r: TakeResult): ReviewState | null {
     disputed: v?.disputed ?? [],
     // The backend takes only these kinds (practice::labels::KINDS).
     missed: (v?.missed ?? []) as Slip[],
-    gradeOpen: false,
     picking: false,
     slipKind: "pitch",
     pass: 1,
@@ -230,45 +232,117 @@ export async function saveReview(p: Extract<Phase, { kind: "report" }>) {
   if (pendingReview === run) pendingReview = null;
 }
 
-/** Whether the player agrees with the grade, and a way to say they do not. */
-export function gradeReview(p: Extract<Phase, { kind: "report" }>, rv: ReviewState, grade: Rating): Node[] {
+/** Whether the player has corrected the report, and that they can. */
+export function reviewStatus(rv: ReviewState): Node {
   const corrected = rv.rating !== null || rv.disputed.length > 0 || rv.missed.length > 0;
   const status = rv.saving
     ? "Saving your corrections…"
     : corrected
       ? `Your corrections are saved${rv.rating ? `: you would give it ${GRADE_LABEL[rv.rating]}` : ""}.`
-      : "Anything wrong? Correct the grade or a finding below.";
-  const out: Node[] = [h("p", { class: "muted small review-status" }, status)];
-  if (!rv.gradeOpen && rv.rating === null) {
-    out.push(h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => ((rv.gradeOpen = true), renderPanel()) }, "Not the right grade?")));
-    return out;
+      : "Anything wrong? Correct a finding below, or report the take.";
+  return h("p", { class: "muted small review-status" }, status);
+}
+
+export function reportDraft(): ReportDraft {
+  return { open: false, comment: "", saving: false, saved: null };
+}
+
+/**
+ * Report: the grade the player would give (saved at once as a correction,
+ * as `piano validate` reads them), a comment, and a button that writes the
+ * take, its report and both to a text file.
+ */
+export function reportSection(p: Extract<Phase, { kind: "report" }>, grade: string): Node[] {
+  const d = p.draft;
+  const rv = p.review;
+  if (!d.open) {
+    return [
+      h(
+        "div",
+        { class: "row" },
+        h("button", { class: "ghost", onclick: () => ((d.open = true), renderPanel()) }, "Report"),
+        d.saved ? h("span", { class: "muted small" }, "Report saved.") : null,
+      ),
+    ];
   }
-  const chosen = rv.rating ?? grade;
-  out.push(
-    h("p", { class: "small" }, "What would you give it?"),
-    h(
-      "div",
-      { class: "ratings", role: "radiogroup", "aria-label": "Your grade" },
-      ...RATINGS.map((x) =>
-        h(
-          "button",
-          {
-            class: `rating grade-${x.rating}${chosen === x.rating ? " chosen" : ""}`,
-            role: "radio",
-            "aria-checked": String(chosen === x.rating),
-            onclick: () => {
-              rv.rating = x.rating === grade ? null : x.rating;
-              rv.gradeOpen = rv.rating !== null;
-              void saveReview(p);
+  const out: Node[] = [
+    h("h3", { id: "report-title" }, "Report this take"),
+    h("p", { class: "muted small" }, "Saves the recording, this report and your comment to a text file, to look into later."),
+  ];
+  if (rv) {
+    const chosen = rv.rating ?? (grade as Rating);
+    out.push(
+      h("p", { class: "small" }, "What grade would you give it? (optional)"),
+      h(
+        "div",
+        { class: "ratings", role: "radiogroup", "aria-label": "Your grade" },
+        ...RATINGS.map((x) =>
+          h(
+            "button",
+            {
+              class: `rating grade-${x.rating}${chosen === x.rating ? " chosen" : ""}`,
+              role: "radio",
+              "aria-checked": String(chosen === x.rating),
+              onclick: () => {
+                rv.rating = x.rating === grade ? null : x.rating;
+                void saveReview(p);
+              },
             },
-          },
-          h("strong", {}, x.label),
-          h("small", {}, x.hint),
+            h("strong", {}, x.label),
+            h("small", {}, x.hint),
+          ),
         ),
       ),
+    );
+  }
+  out.push(
+    h("label", { class: "small report-label", for: "report-comment" }, "Comment"),
+    h(
+      "textarea",
+      {
+        id: "report-comment",
+        class: "report-comment",
+        rows: 4,
+        placeholder: "What went wrong, or what the evaluator got wrong",
+        oninput: (e: Event) => (d.comment = (e.target as HTMLTextAreaElement).value),
+      },
+      d.comment,
+    ),
+    h(
+      "div",
+      { class: "row" },
+      h("button", { class: "primary", disabled: d.saving, onclick: () => void saveReport(p) }, d.saving ? "Saving…" : "Save report"),
+      h("button", { class: "ghost", onclick: () => ((d.open = false), renderPanel()) }, "Close"),
     ),
   );
+  if (d.saved) {
+    out.push(
+      h(
+        "div",
+        { class: "notice with-action report-saved" },
+        h("span", {}, "Saved to ", h("code", {}, d.saved.path)),
+        h("button", { class: "ghost", onclick: () => void state.api.openReports().catch(fail) }, "Open folder"),
+      ),
+    );
+  }
   return out;
+}
+
+/** Write the report, once the grade being saved is in the log. */
+export async function saveReport(p: Extract<Phase, { kind: "report" }>) {
+  const d = p.draft;
+  if (d.saving) return;
+  d.saving = true;
+  renderPanel();
+  try {
+    await reviewSaving();
+    d.saved = await state.api.reportTake(p.result.take.id, d.comment);
+  } catch (e) {
+    fail(e);
+  } finally {
+    d.saving = false;
+    if (state.phase === p) renderPanel();
+  }
 }
 
 /** Slips the evaluator did not find, placed by tapping the score. */

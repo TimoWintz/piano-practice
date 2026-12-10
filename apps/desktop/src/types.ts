@@ -38,6 +38,7 @@ export type { Profile } from "./bindings/Profile";
 export type { Profiles } from "./bindings/Profiles";
 export type { Query } from "./bindings/Query";
 export type { Rating } from "./bindings/Rating";
+export type { ReportSaved } from "./bindings/ReportSaved";
 export type { ReportView } from "./bindings/ReportView";
 export type { Review } from "./bindings/Review";
 export type { Saved } from "./bindings/Saved";
