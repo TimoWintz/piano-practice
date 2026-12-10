@@ -81,8 +81,9 @@ its first notes, then:
    after it takes the finished line's place above, so your eye goes down,
    then back up. A strip above the score shows the count, the bar you
    are at (also marked on the score) and Stop. It follows your playing at your own
-   speed, without stalling on a wrong note and waiting while you pause; with
-   the metronome on, it keeps to the tempo instead. The take ends by itself
+   speed, without stalling on a wrong note, waiting while you pause and
+   going back with you when you replay a passage after a slip; with the
+   metronome on, it keeps to the tempo instead. The take ends by itself
    one beat after the segment's last bar, at your speed, or sooner when you
    press Stop (or Space) or stop playing for 4 s. The tempo (− and +,
    held to step on), the count-in, *Cold attempt* and a metronome are

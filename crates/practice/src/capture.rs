@@ -364,8 +364,8 @@ fn follow(
             let f = follower.lock().unwrap();
             (f.bar(now), f.ended(now))
         };
-        // The bar only moves on: say the latest one reached.
-        if let Some(b) = at.filter(|&b| shown.is_none_or(|s| b > s)) {
+        // Say each bar reached, also going back with a replay.
+        if let Some(b) = at.filter(|&b| shown != Some(b)) {
             bar(b);
             shown = Some(b);
         }
@@ -768,6 +768,22 @@ mod tests {
     /// the first; returns the events, how long after the first note the
     /// take ended, and the cue.
     fn take(metronome: bool, stretch: Option<f64>) -> (Vec<CaptureEvent>, Duration, Cue) {
+        take_played(metronome, |cue| {
+            stretch.map_or_else(Vec::new, |stretch| {
+                cue.onsets
+                    .iter()
+                    .map(|o| (o.at.mul_f64(stretch), o.pitches.clone()))
+                    .collect()
+            })
+        })
+    }
+
+    /// Record such a take, playing the chords `play` gives for the cue, at
+    /// their times after the first.
+    fn take_played(
+        metronome: bool,
+        play: impl FnOnce(&Cue) -> Vec<(Duration, Vec<u8>)>,
+    ) -> (Vec<CaptureEvent>, Duration, Cue) {
         let xml = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../corpus/scores/five_finger_c.musicxml"
@@ -791,13 +807,11 @@ mod tests {
             move || record_virtual(&cue, &args, "keys", false, rx, stop, sink)
         });
         let played = Instant::now();
-        if let Some(stretch) = stretch {
-            for o in &cue.onsets {
-                let at = played + o.at.mul_f64(stretch);
-                std::thread::sleep(at.saturating_duration_since(Instant::now()));
-                for &p in &o.pitches {
-                    tx.send((at, vec![0x90, p, 80])).unwrap();
-                }
+        for (at, pitches) in play(&cue) {
+            let at = played + at;
+            std::thread::sleep(at.saturating_duration_since(Instant::now()));
+            for p in pitches {
+                tx.send((at, vec![0x90, p, 80])).unwrap();
             }
         }
         t.join().unwrap().unwrap();
@@ -815,6 +829,22 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn the_bar_marked_goes_back_with_a_replay() {
+        // The first bar, a slip on the second's first chord, a pause, then
+        // both bars again from the start.
+        let (events, _, _) = take_played(false, |cue| {
+            let on = |i: usize| (cue.onsets[i].at, cue.onsets[i].pitches.clone());
+            let mut played: Vec<_> = (0..4).map(on).collect();
+            played.push((cue.onsets[4].at, vec![70]));
+            let back = cue.onsets[4].at + Duration::from_millis(800);
+            played.extend(cue.onsets.iter().map(|o| (back + o.at, o.pitches.clone())));
+            played
+        });
+        assert_eq!(bars(&events), [0, 1, 0, 1]);
+        assert_ends_once(&events);
     }
 
     #[test]
