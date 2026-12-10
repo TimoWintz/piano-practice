@@ -3,7 +3,8 @@ import type { Hands } from "./Hands";
 
 export type SegmentSummary = { id: number, 
 /**
- * `segment`, or another kind of item.
+ * `segment`, or another kind of item, as it is scheduled: a whole
+ * piece added before chains existed is a `chain` too.
  */
 item_type: string, 
 /**

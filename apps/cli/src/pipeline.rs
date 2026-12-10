@@ -236,31 +236,10 @@ pub fn segment_list(st: &Store, all: bool) -> Result<()> {
 /// Change a segment's name, its target tempo or whether it is offered. Its
 /// takes stay as they were; a variant follows its segment's name and tempo.
 pub fn segment_set(st: &Store, id: i64, setting: Setting) -> Result<()> {
-    let before = st.segment(id)?;
-    st.set_item(id, &setting, SettingSource::Player, &now())?;
-    let s = st.segment(id)?;
-    let variants = st
-        .segments()?
-        .iter()
-        .filter(|v| v.parent_id == Some(id))
-        .count();
-    let with = if variants > 0 {
-        format!(", with its {variants} variants")
-    } else {
-        String::new()
-    };
-    match setting {
-        Setting::Name(_) => println!("Segment {id} \"{}\" is now \"{}\"{with}.", before.name, s.name),
-        Setting::TargetBpm(_) => println!(
-            "Segment {id} \"{}\" now has a target of {} bpm (was {}){with}.",
-            s.name, s.target_bpm, before.target_bpm
-        ),
-        Setting::Archived(true) => println!(
-            "Segment {id} \"{}\" is archived{with}: its takes are kept, and `piano segment restore {id}` brings it back.",
-            s.name
-        ),
-        Setting::Archived(false) => println!("Segment {id} \"{}\" is back{with}.", s.name),
-    }
+    println!(
+        "{}",
+        practice::items::change_item(st, id, setting)?.message()
+    );
     Ok(())
 }
 
@@ -269,7 +248,7 @@ pub fn save_and_report(
     segment_id: i64,
     raw: RawTake,
     source: &str,
-    guidance: &str,
+    guidance: store::Guidance,
     opts: &TakeOpts,
 ) -> Result<()> {
     let saved = save_take(
@@ -280,7 +259,7 @@ pub fn save_and_report(
             cold: opts.cold,
             tempo: opts.tempo,
             thresholds: load_thresholds(opts.thresholds.as_deref())?,
-            guidance: guidance.to_string(),
+            guidance,
             source: source.to_string(),
         },
     )?;

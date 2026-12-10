@@ -134,7 +134,7 @@ fn round_trip(l: &Loaded, c: &Case, e: &Evaluation) -> Result<Vec<&'static str>>
                 recorded_at: "corpus",
                 practice_day: "corpus",
                 mode: "cold",
-                guidance: "none",
+                guidance: store::Guidance::None,
                 target_bpm: c.target_bpm,
                 source: "corpus",
             },

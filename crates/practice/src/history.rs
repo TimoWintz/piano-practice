@@ -10,6 +10,9 @@
 //! when they reached the log, so a take imported late still counts where it
 //! was played.
 //!
+//! Guidance keeps a take from being a cold review, but not from playing its
+//! bars: a take with a metronome, or in wait mode, still warms them up.
+//!
 //! The decisions stored with each evaluation are the ones made when it was
 //! saved. [`rebuild`] makes them again from the whole log: that is the
 //! history a memory model is fitted on.
@@ -21,7 +24,7 @@ use eval::Passage;
 use score::{Hand, Hands, Score, Segment};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use store::{SegmentRow, Store, TakeExposure};
+use store::{Guidance, SegmentRow, Store, TakeExposure};
 
 /// Written bars (measure indices), each in one hand.
 pub type Material = BTreeSet<(usize, Hand)>;
@@ -50,6 +53,30 @@ pub fn exposure(passages: &[Passage], hands: Hands, playable: &Material) -> Mate
         .flat_map(|&m| hands.iter().map(move |&h| (m, h)))
         .filter(|bar| playable.contains(bar))
         .collect()
+}
+
+/// Whether a take's passages reached every bar of the item it was played
+/// on, from its first unfolded bar to its last: how a wait-mode take shows
+/// it was played to the end, since it has no grade.
+pub fn completed(passages: &[Passage], item: &SegmentRow) -> bool {
+    let mut reached: Vec<(usize, usize)> = passages
+        .iter()
+        .map(|p| {
+            (
+                p.unfolded_from.min(p.unfolded_to),
+                p.unfolded_from.max(p.unfolded_to),
+            )
+        })
+        .collect();
+    reached.sort();
+    let mut next = item.unfolded_start;
+    for (from, to) in reached {
+        if from > next {
+            break;
+        }
+        next = next.max(to + 1);
+    }
+    next > item.unfolded_end
 }
 
 /// The material an item asks for: every written bar where its hands have
@@ -113,11 +140,12 @@ fn decide_day(day: &[&TakeExposure], playable: &Material) -> Result<HashMap<i64,
         let mine = exposure(&passages, t.hands, playable);
         let first_contact = mine.is_disjoint(&seen);
         let cold = t.mode == "cold";
-        let guided = t.guidance != "none";
+        let guided = t.guidance != Guidance::None;
         let graded = t.rating.is_some();
         // A cold review is unguided, graded, and the first contact of the day.
         let cold_review = cold && !guided && graded && first_contact;
         let note = match (cold, cold_review) {
+            (true, false) if t.guidance == Guidance::Wait => Some("played in wait mode"),
             (true, false) if !graded => Some("the take is ungraded"),
             (true, false) if guided => Some("played with a metronome"),
             (true, false) => Some("these bars were already played today"),
@@ -264,7 +292,7 @@ mod tests {
             practice_day: "2026-12-07".into(),
             recorded_at: at.into(),
             mode: mode.into(),
-            guidance: "none".into(),
+            guidance: Guidance::None,
             hands,
             passages: passage(measures),
             rating: Some("good".into()),
@@ -342,7 +370,7 @@ mod tests {
     #[test]
     fn guided_and_ungraded_takes_still_warm_bars_up() {
         let mut metronome = take(1, "2026-12-07T10:00:00Z", "cold", Hands::Both, &[0]);
-        metronome.guidance = "metronome".into();
+        metronome.guidance = Guidance::Metronome;
         let mut failed = take(2, "2026-12-07T10:01:00Z", "cold", Hands::Both, &[1]);
         failed.rating = None;
         let day = [
@@ -357,6 +385,64 @@ mod tests {
         assert_eq!(d[&1].1, Some("played with a metronome"));
         assert_eq!(d[&2].1, Some("the take is ungraded"));
         assert_eq!(d[&3].1, Some("these bars were already played today"));
+    }
+
+    #[test]
+    fn a_wait_mode_take_is_never_a_cold_review_but_plays_its_bars() {
+        // Ungraded, as wait mode is, or graded by mistake: never cold.
+        let mut ungraded = take(1, "2026-12-07T10:00:00Z", "cold", Hands::Both, &[0, 1]);
+        ungraded.guidance = Guidance::Wait;
+        ungraded.rating = None;
+        let mut graded = take(2, "2026-12-07T10:01:00Z", "cold", Hands::Right, &[2]);
+        graded.guidance = Guidance::Wait;
+        let day = [
+            ungraded,
+            graded,
+            take(3, "2026-12-07T10:02:00Z", "cold", Hands::Both, &[1]),
+            take(4, "2026-12-07T10:03:00Z", "cold", Hands::Left, &[2]),
+        ];
+        // Bar 1 was warmed up by the wait-mode take; bar 2's left hand was
+        // not, since only the right hand played it.
+        assert_eq!(cold(&day), [(1, false), (2, false), (3, false), (4, true)]);
+        let refs: Vec<_> = day.iter().collect();
+        let d = decide_day(&refs, &everywhere()).unwrap();
+        assert_eq!(d[&1].1, Some("played in wait mode"));
+        assert_eq!(d[&2].1, Some("played in wait mode"));
+        assert_eq!(d[&1].2.len(), 4, "both hands of bars 0 and 1");
+    }
+
+    #[test]
+    fn a_take_is_complete_when_its_passages_cover_the_item() {
+        let item = SegmentRow {
+            id: 1,
+            item_type: store::ItemType::Segment,
+            parent_id: None,
+            revision: "r".into(),
+            score_revision: "abc".into(),
+            spec: "3-6".into(),
+            unfolded_start: 2,
+            unfolded_end: 5,
+            created_at: "now".into(),
+            hands: Hands::Both,
+            tempo_percent: 100,
+            name: "x".into(),
+            target_bpm: 90.0,
+            archived: false,
+            parser_version: score::PARSER_VERSION,
+            unfolded_bars: None,
+        };
+        let passages = |ranges: &[&[usize]]| -> Vec<Passage> {
+            ranges
+                .iter()
+                .flat_map(|m| serde_json::from_str::<Vec<Passage>>(&passage(m)).unwrap())
+                .collect()
+        };
+        assert!(completed(&passages(&[&[2, 3, 4, 5]]), &item));
+        // Two passages, after a restart, that meet.
+        assert!(completed(&passages(&[&[4, 5], &[2, 3, 4]]), &item));
+        assert!(!completed(&passages(&[&[2, 3, 4]]), &item));
+        assert!(!completed(&passages(&[&[2, 3], &[5]]), &item));
+        assert!(!completed(&[], &item));
     }
 
     #[test]
@@ -405,7 +491,7 @@ mod log_tests {
         let (rh, lh) = (variant(Hands::Right), variant(Hands::Left));
         let settings = |cold| TakeSettings {
             cold,
-            guidance: "none".into(),
+            guidance: Guidance::None,
             source: "test".into(),
             ..Default::default()
         };
@@ -461,5 +547,56 @@ mod log_tests {
         // Replaying a take works the decision out again, the same way.
         let again = crate::pipeline::reproduce(&st, second.take_id).unwrap();
         assert!(again.record.cold_review);
+    }
+
+    #[test]
+    fn a_wait_mode_take_is_saved_ungraded_and_warms_its_bars_up() {
+        let mut st = Store::open_in_memory().unwrap();
+        let p = &repertoire::pick(&["schumann-op68-18".into()], false).unwrap()[0];
+        let added = repertoire::add_piece(&st, p).unwrap();
+        let base = st
+            .segment(added.iter().find(|a| a.bars == "5-8").unwrap().id)
+            .unwrap();
+        let settings = |cold, guidance| TakeSettings {
+            cold,
+            guidance,
+            source: "test".into(),
+            ..Default::default()
+        };
+        let wait = save_take(
+            &mut st,
+            base.id,
+            take_file(),
+            &settings(true, Guidance::Wait),
+        )
+        .unwrap();
+        assert_eq!(
+            wait.evaluation.outcome,
+            eval::Outcome::Ungraded {
+                reason: crate::pipeline::WAIT_UNGRADED.into()
+            }
+        );
+        assert!(!wait.cold_review);
+        assert_eq!(wait.cold_note, Some("played in wait mode"));
+        assert!(!wait.evaluation.passages.is_empty());
+        assert!(completed(&wait.evaluation.passages, &base));
+        assert_eq!(st.take_row(wait.take_id).unwrap().guidance, "wait");
+
+        // The bars it played are warm: an unguided cold take is not the
+        // day's cold review.
+        let after = save_take(
+            &mut st,
+            base.id,
+            take_file(),
+            &settings(true, Guidance::None),
+        )
+        .unwrap();
+        assert!(after.evaluation.outcome.rating().is_some());
+        assert!(!after.cold_review);
+
+        // Its replay reproduces it, ungraded.
+        let again = crate::pipeline::reproduce(&st, wait.take_id).unwrap();
+        assert!(again.diff.is_empty(), "{:?}", again.diff);
+        assert!(rebuild(&st).unwrap().iter().all(|h| !h.cold_review));
     }
 }

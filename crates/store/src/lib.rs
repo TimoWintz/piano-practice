@@ -12,6 +12,7 @@
 //! settings (`item_settings`), appended like everything else: the latest
 //! row of each field wins, and before any, the values the item was defined
 //! with. A hand or tempo variant takes its name and tempo from its segment.
+//! A piece's practice status (`piece_settings`) is kept the same way.
 
 use anyhow::{anyhow, bail, Context, Result};
 use midi_io::{CaptureFailure, RawTake, TimedMessage};
@@ -21,7 +22,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
@@ -56,7 +57,9 @@ CREATE TABLE IF NOT EXISTS items (
 );
 
 -- Items to be practised before another: a seam's two segments, a chain's
--- parts.
+-- parts. A repertoire piece's whole-piece item is a chain of its phrase
+-- segments; in logs from before version 7 it is a segment, and its parts
+-- were added here later (see `Store::chains`).
 CREATE TABLE IF NOT EXISTS item_prerequisites (
     item_id     INTEGER NOT NULL REFERENCES items(id),
     requires_id INTEGER NOT NULL REFERENCES items(id),
@@ -100,6 +103,20 @@ CREATE TABLE IF NOT EXISTS item_settings (
 
 CREATE INDEX IF NOT EXISTS settings_by_item ON item_settings(item_id, field);
 
+-- What the player set about a piece in their library: whether Auto schedule
+-- brings new segments of it, only reviews, or nothing. The latest row of
+-- each field is the current value; a piece with none is paused.
+CREATE TABLE IF NOT EXISTS piece_settings (
+    id         INTEGER PRIMARY KEY,
+    piece_id   INTEGER NOT NULL REFERENCES pieces(id),
+    created_at TEXT NOT NULL,
+    field      TEXT NOT NULL,   -- status
+    value      TEXT NOT NULL,   -- active, maintaining or paused
+    source     TEXT NOT NULL    -- player or repertoire
+);
+
+CREATE INDEX IF NOT EXISTS settings_by_piece ON piece_settings(piece_id, field);
+
 CREATE TABLE IF NOT EXISTS takes (
     id                     INTEGER PRIMARY KEY,
     segment_id             INTEGER NOT NULL REFERENCES segments(id),
@@ -108,7 +125,7 @@ CREATE TABLE IF NOT EXISTS takes (
     recorded_at            TEXT NOT NULL,
     practice_day           TEXT NOT NULL,
     mode                   TEXT NOT NULL,   -- 'cold' or 'practice'
-    guidance               TEXT NOT NULL,   -- 'none' or 'metronome'
+    guidance               TEXT NOT NULL,   -- 'none', 'metronome' or 'wait'
     target_bpm             REAL NOT NULL,
     source                 TEXT NOT NULL,   -- 'live' or the file it came from
     device                 TEXT,
@@ -219,9 +236,10 @@ WHERE revision NOT IN (SELECT score_revision FROM pieces)
 ORDER BY imported_at, rowid;
 "#;
 
-const APPEND_ONLY: [&str; 12] = [
+const APPEND_ONLY: [&str; 13] = [
     "scores",
     "pieces",
+    "piece_settings",
     "items",
     "item_prerequisites",
     "segments",
@@ -361,7 +379,106 @@ pub struct PieceRow {
     pub id: i64,
     pub score_revision: String,
     pub added_at: String,
+    /// Whether Auto schedule practises it (see [`PieceStatus`]).
+    pub status: PieceStatus,
 }
+
+/// How Auto schedule treats a piece in the library. Free play offers every
+/// piece whatever its status.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PieceStatus {
+    /// New segments are started, and learnt ones reviewed.
+    Active,
+    /// Learnt segments are reviewed; no new ones are started.
+    Maintaining,
+    /// Not scheduled: played in Free play only. A piece is paused until the
+    /// player says otherwise, so trying pieces never floods the schedule.
+    #[default]
+    Paused,
+}
+
+impl PieceStatus {
+    pub const ALL: [PieceStatus; 3] = [
+        PieceStatus::Active,
+        PieceStatus::Maintaining,
+        PieceStatus::Paused,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PieceStatus::Active => "active",
+            PieceStatus::Maintaining => "maintaining",
+            PieceStatus::Paused => "paused",
+        }
+    }
+}
+
+impl std::fmt::Display for PieceStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for PieceStatus {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        PieceStatus::ALL
+            .into_iter()
+            .find(|t| t.as_str() == s)
+            .ok_or_else(|| format!("unknown practice status {s:?}: active, maintaining or paused"))
+    }
+}
+
+/// What helped the player during a take. Any guidance keeps a take from
+/// being a cold review.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Guidance {
+    /// Unguided.
+    #[default]
+    None,
+    /// A metronome clicked through the take.
+    Metronome,
+    /// Wait mode: the score waited for each onset's notes, untimed. Its
+    /// takes are ungraded, but still play their bars.
+    Wait,
+}
+
+impl Guidance {
+    pub const ALL: [Guidance; 3] = [Guidance::None, Guidance::Metronome, Guidance::Wait];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Guidance::None => "none",
+            Guidance::Metronome => "metronome",
+            Guidance::Wait => "wait",
+        }
+    }
+}
+
+impl std::fmt::Display for Guidance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for Guidance {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        Guidance::ALL
+            .into_iter()
+            .find(|t| t.as_str() == s)
+            .ok_or_else(|| format!("unknown guidance {s:?}: none, metronome or wait"))
+    }
+}
+
+/// The modes a take is recorded in: meant as a cold review, or practice.
+pub const TAKE_MODES: [&str; 2] = ["cold", "practice"];
 
 /// Who changed a setting: the player, or a later build of the repertoire.
 /// A repertoire update never overrides the player.
@@ -506,8 +623,9 @@ pub struct NewTake<'a> {
     pub segment: &'a SegmentRow,
     pub recorded_at: &'a str,
     pub practice_day: &'a str,
+    /// `cold` or `practice` (see [`TAKE_MODES`]).
     pub mode: &'a str,
-    pub guidance: &'a str,
+    pub guidance: Guidance,
     pub target_bpm: f64,
     pub source: &'a str,
 }
@@ -629,7 +747,7 @@ impl Store {
             None
         };
         if let Some(ref v) = version {
-            if !matches!(v.as_str(), "1" | "2" | "3" | "4" | "5" | "6") {
+            if !matches!(v.as_str(), "1" | "2" | "3" | "4" | "5" | "6" | "7") {
                 return Err(anyhow!(
                     "database schema version {v} is not supported (expected {SCHEMA_VERSION})"
                 ));
@@ -803,20 +921,37 @@ impl Store {
         Ok((piece, n == 1))
     }
 
+    const PIECE_QUERY: &'static str = "SELECT p.id, p.score_revision, p.added_at,
+                (SELECT value FROM piece_settings x WHERE x.piece_id = p.id AND x.field = 'status' ORDER BY x.id DESC LIMIT 1)
+         FROM pieces p";
+
+    fn piece_from_row(r: &rusqlite::Row) -> rusqlite::Result<PieceRow> {
+        let status: Option<String> = r.get(3)?;
+        Ok(PieceRow {
+            id: r.get(0)?,
+            score_revision: r.get(1)?,
+            added_at: r.get(2)?,
+            status: match status {
+                Some(s) => s.parse().map_err(|e: String| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        3,
+                        rusqlite::types::Type::Text,
+                        e.into(),
+                    )
+                })?,
+                None => PieceStatus::default(),
+            },
+        })
+    }
+
     /// The library's piece for a score revision, if it was added.
     pub fn piece(&self, score_revision: &str) -> Result<Option<PieceRow>> {
         Ok(self
             .conn
             .query_row(
-                "SELECT id, score_revision, added_at FROM pieces WHERE score_revision = ?1",
+                &format!("{} WHERE p.score_revision = ?1", Self::PIECE_QUERY),
                 [score_revision],
-                |r| {
-                    Ok(PieceRow {
-                        id: r.get(0)?,
-                        score_revision: r.get(1)?,
-                        added_at: r.get(2)?,
-                    })
-                },
+                Self::piece_from_row,
             )
             .optional()?)
     }
@@ -825,15 +960,35 @@ impl Store {
     pub fn pieces(&self) -> Result<Vec<PieceRow>> {
         let mut st = self
             .conn
-            .prepare("SELECT id, score_revision, added_at FROM pieces ORDER BY id")?;
-        let rows = st.query_map([], |r| {
-            Ok(PieceRow {
-                id: r.get(0)?,
-                score_revision: r.get(1)?,
-                added_at: r.get(2)?,
-            })
-        })?;
+            .prepare(&format!("{} ORDER BY p.id", Self::PIECE_QUERY))?;
+        let rows = st.query_map([], Self::piece_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Set whether Auto schedule practises a piece of the library. Setting
+    /// the status it has already appends nothing; returns whether it
+    /// changed.
+    pub fn set_piece_status(
+        &self,
+        piece_id: i64,
+        status: PieceStatus,
+        source: SettingSource,
+        now: &str,
+    ) -> Result<bool> {
+        let current = self
+            .pieces()?
+            .into_iter()
+            .find(|p| p.id == piece_id)
+            .ok_or_else(|| anyhow!("no piece with id {piece_id} in the library"))?
+            .status;
+        if current == status {
+            return Ok(false);
+        }
+        self.conn.execute(
+            "INSERT INTO piece_settings (piece_id, created_at, field, value, source) VALUES (?1, ?2, 'status', ?3, ?4)",
+            params![piece_id, now, status.as_str(), source.as_str()],
+        )?;
+        Ok(true)
     }
 
     /// Define an item with bars in a score, or find it defined already: an
@@ -971,6 +1126,35 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Every item scheduled as a chain, with the items it is made of: each
+    /// item of type chain, and each segment that is not a variant but has
+    /// prerequisites. That is a whole piece added before chains existed:
+    /// its item stays a segment, so its takes stay where they are, and its
+    /// parts were added later.
+    pub fn chains(&self) -> Result<std::collections::BTreeMap<i64, Vec<i64>>> {
+        let mut out = std::collections::BTreeMap::new();
+        let mut st = self.conn.prepare(
+            "SELECT id FROM items WHERE item_type = 'chain'
+             UNION
+             SELECT i.id FROM items i
+             WHERE i.item_type = 'segment' AND i.parent_id IS NULL
+               AND EXISTS (SELECT 1 FROM item_prerequisites p WHERE p.item_id = i.id)",
+        )?;
+        for id in st.query_map([], |r| r.get::<_, i64>(0))? {
+            out.insert(id?, Vec::new());
+        }
+        let mut st = self.conn.prepare(
+            "SELECT item_id, requires_id FROM item_prerequisites ORDER BY item_id, requires_id",
+        )?;
+        for pair in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
+            let (item, requires) = pair?;
+            if let Some(parts) = out.get_mut(&item) {
+                parts.push(requires);
+            }
+        }
+        Ok(out)
+    }
+
     const SEGMENT_QUERY: &'static str =
         "SELECT s.id, i.item_type, i.parent_id, s.revision, s.score_revision, s.name, s.spec,
                 s.unfolded_start, s.unfolded_end, s.target_bpm, s.created_at, s.hands, s.tempo_percent,
@@ -1034,7 +1218,9 @@ impl Store {
         })
     }
 
-    fn segment_by_revision(&self, revision: &str) -> Result<Option<SegmentRow>> {
+    /// The item with this revision (see [`segment_revision`]), if it is
+    /// defined.
+    pub fn segment_by_revision(&self, revision: &str) -> Result<Option<SegmentRow>> {
         match self.raw_where("s.revision = ?1", revision)? {
             Some(raw) => Ok(Some(self.resolve(raw)?)),
             None => Ok(None),
@@ -1093,6 +1279,9 @@ impl Store {
         raw: &RawTake,
         e: &EvaluationRecord,
     ) -> Result<(i64, i64)> {
+        if !TAKE_MODES.contains(&t.mode) {
+            bail!("unknown take mode {:?}: cold or practice", t.mode);
+        }
         let tx = self.conn.transaction()?;
         tx.execute(
             "INSERT INTO takes (segment_id, score_revision, segment_revision, recorded_at, practice_day, mode, guidance,
@@ -1105,7 +1294,7 @@ impl Store {
                 t.recorded_at,
                 t.practice_day,
                 t.mode,
-                t.guidance,
+                t.guidance.as_str(),
                 t.target_bpm,
                 t.source,
                 raw.device,
@@ -1300,7 +1489,13 @@ impl Store {
                 practice_day: r.get(3)?,
                 recorded_at: r.get(4)?,
                 mode: r.get(5)?,
-                guidance: r.get(6)?,
+                guidance: r.get::<_, String>(6)?.parse().map_err(|e: String| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        6,
+                        rusqlite::types::Type::Text,
+                        e.into(),
+                    )
+                })?,
                 hands: r.get::<_, String>(7)?.parse().map_err(|e: String| {
                     rusqlite::Error::FromSqlConversionFailure(
                         7,
@@ -1325,7 +1520,7 @@ pub struct TakeExposure {
     pub practice_day: String,
     pub recorded_at: String,
     pub mode: String,
-    pub guidance: String,
+    pub guidance: Guidance,
     /// The hands its segment asks for.
     pub hands: Hands,
     /// JSON: the passages its latest evaluation reached.
@@ -1671,7 +1866,7 @@ mod tests {
                         recorded_at: "now",
                         practice_day: "2026-11-29",
                         mode: "cold",
-                        guidance: "none",
+                        guidance: Guidance::None,
                         target_bpm: 90.0,
                         source: "live",
                     },
@@ -1969,7 +2164,7 @@ mod migration {
                         recorded_at: "now",
                         practice_day: "d",
                         mode: "cold",
-                        guidance: "none",
+                        guidance: Guidance::None,
                         target_bpm: 90.0,
                         source: "t",
                     },
@@ -2080,7 +2275,7 @@ mod migration {
                             recorded_at: "now",
                             practice_day: "d",
                             mode: "cold",
-                            guidance: "none",
+                            guidance: Guidance::None,
                             target_bpm: 90.0,
                             source: "t",
                         },
@@ -2165,7 +2360,7 @@ mod migration {
             recorded_at: "now",
             practice_day: "2026-12-07",
             mode: "cold",
-            guidance: "none",
+            guidance: Guidance::None,
             target_bpm: 90.0,
             source: "live",
         };
@@ -2428,5 +2623,154 @@ mod items {
         assert!(!added);
         assert_eq!(again, p);
         assert!(s.put_piece("nope", "now").is_err());
+    }
+
+    #[test]
+    fn a_piece_is_paused_until_the_player_sets_its_status() {
+        let s = Store::open_in_memory().unwrap();
+        s.put_score("abc", "T", None, "<x/>", "now").unwrap();
+        let (p, _) = s.put_piece("abc", "now").unwrap();
+        assert_eq!(p.status, PieceStatus::Paused);
+        assert!(s
+            .set_piece_status(p.id, PieceStatus::Active, SettingSource::Player, "t1")
+            .unwrap());
+        assert!(
+            !s.set_piece_status(p.id, PieceStatus::Active, SettingSource::Player, "t2")
+                .unwrap(),
+            "no change, nothing appended"
+        );
+        assert_eq!(s.piece("abc").unwrap().unwrap().status, PieceStatus::Active);
+        s.set_piece_status(p.id, PieceStatus::Maintaining, SettingSource::Player, "t3")
+            .unwrap();
+        assert_eq!(s.pieces().unwrap()[0].status, PieceStatus::Maintaining);
+        let rows: i64 = s
+            .conn
+            .query_row("SELECT COUNT(*) FROM piece_settings", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 2);
+        assert!(s
+            .set_piece_status(99, PieceStatus::Active, SettingSource::Player, "t")
+            .is_err());
+        assert!(s.conn.execute("DELETE FROM piece_settings", []).is_err());
+        assert!(s
+            .conn
+            .execute("UPDATE piece_settings SET value = 'paused'", [])
+            .is_err());
+        assert_eq!("maintaining".parse(), Ok(PieceStatus::Maintaining));
+        assert!("busy".parse::<PieceStatus>().is_err());
+    }
+
+    #[test]
+    fn pieces_of_a_version_6_log_are_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v6.sqlite3");
+        {
+            let s = Store::open(&path).unwrap();
+            s.put_score("abc", "T", None, "<x/>", "now").unwrap();
+            s.put_piece("abc", "now").unwrap();
+            // As a log of version 6 was: no piece settings yet.
+            s.conn
+                .execute_batch(
+                    "DROP TABLE piece_settings;
+                     UPDATE meta SET value = '6' WHERE key = 'schema_version';",
+                )
+                .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let p = s.piece("abc").unwrap().unwrap();
+        assert_eq!(p.status, PieceStatus::Paused);
+        s.set_piece_status(p.id, PieceStatus::Active, SettingSource::Player, "t")
+            .unwrap();
+        assert_eq!(s.pieces().unwrap()[0].status, PieceStatus::Active);
+        let v: String = s
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key='schema_version'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(v, "7");
+    }
+
+    #[test]
+    fn takes_keep_their_guidance_and_refuse_unknown_modes() {
+        let (mut s, seg) = with_segment();
+        let take = |mode, guidance| NewTake {
+            segment: &seg,
+            recorded_at: "2026-12-01T10:00:00+00:00",
+            practice_day: "2026-12-01",
+            mode,
+            guidance,
+            target_bpm: 90.0,
+            source: "live",
+        };
+        let raw = RawTake {
+            device: None,
+            messages: vec![],
+            end_us: 0,
+            capture_failure: None,
+        };
+        let record = tests::eval_record();
+        let (id, _) = s
+            .insert_take_with_evaluation(&take("practice", Guidance::Wait), &raw, &record)
+            .unwrap();
+        assert_eq!(s.take_row(id).unwrap().guidance, "wait");
+        assert_eq!(s.take_exposures(None).unwrap()[0].guidance, Guidance::Wait);
+        assert!(s
+            .insert_take_with_evaluation(&take("warm", Guidance::None), &raw, &record)
+            .is_err());
+        assert_eq!(s.takes(None).unwrap().len(), 1);
+        assert_eq!("metronome".parse(), Ok(Guidance::Metronome));
+        assert!("loud".parse::<Guidance>().is_err());
+    }
+
+    #[test]
+    fn chains_are_chain_items_and_whole_pieces_with_parts() {
+        let (s, seg) = with_segment();
+        let define = |item_type, start, end| {
+            s.put_segment(
+                &NewSegment {
+                    item_type,
+                    parent_id: None,
+                    score_revision: "abc",
+                    name: "x",
+                    spec: "x",
+                    unfolded_start: start,
+                    unfolded_end: end,
+                    target_bpm: 90.0,
+                    hands: Hands::Both,
+                    tempo_percent: 100,
+                    parser_version: score::PARSER_VERSION,
+                    unfolded_bars: None,
+                },
+                "now",
+            )
+            .unwrap()
+            .0
+        };
+        let other = define(ItemType::Segment, 2, 3);
+        let chain = define(ItemType::Chain, 0, 3);
+        // A whole piece defined as a segment, before chains existed.
+        let legacy = define(ItemType::Segment, 0, 4);
+        let lone = define(ItemType::Chain, 0, 5);
+        assert!(s.chains().unwrap().keys().eq([&chain.id, &lone.id]));
+        for parent in [chain.id, legacy.id] {
+            s.add_prerequisite(parent, other.id, "now").unwrap();
+            s.add_prerequisite(parent, seg.id, "now").unwrap();
+        }
+        // A variant with a prerequisite is not a chain.
+        let rh = variant(&s, seg.id, Hands::Right, 100);
+        s.add_prerequisite(rh.id, other.id, "now").unwrap();
+        let chains = s.chains().unwrap();
+        assert_eq!(
+            chains.into_iter().collect::<Vec<_>>(),
+            [
+                (chain.id, vec![seg.id, other.id]),
+                (legacy.id, vec![seg.id, other.id]),
+                (lone.id, vec![]),
+            ]
+        );
+        assert_eq!(s.segment(legacy.id).unwrap().item_type, ItemType::Segment);
     }
 }

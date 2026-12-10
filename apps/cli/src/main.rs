@@ -291,7 +291,13 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    let open = || -> Result<store::Store> { store::Store::open(&db_path(&cli.db, &cli.profile)?) };
+    let open = || -> Result<store::Store> {
+        let st = store::Store::open(&db_path(&cli.db, &cli.profile)?)?;
+        // Whole pieces added before chains existed get their phrases as
+        // prerequisites; no score is read.
+        practice::repertoire::ensure_chains(&st)?;
+        Ok(st)
+    };
     match cli.command {
         Command::Profile(ref cmd) => profile_cmd(cmd, &cli.db, &cli.profile),
         Command::Import { ref file } => pipeline::import(&open()?, file),
@@ -362,7 +368,11 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 (record(&cue, rec)?, "live")
             };
-            let guidance = if rec.metronome { "metronome" } else { "none" };
+            let guidance = if rec.metronome {
+                store::Guidance::Metronome
+            } else {
+                store::Guidance::None
+            };
             pipeline::save_and_report(&mut st, segment, raw, source, guidance, opts)
         }
         Command::Grade {
@@ -376,7 +386,7 @@ fn run(cli: Cli) -> Result<()> {
                 segment,
                 raw,
                 &take.display().to_string(),
-                "none",
+                store::Guidance::None,
                 opts,
             )
         }

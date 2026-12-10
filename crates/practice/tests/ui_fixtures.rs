@@ -82,7 +82,7 @@ fn write_ui_fixtures() {
             raw,
             &TakeSettings {
                 cold,
-                guidance: "none".into(),
+                guidance: store::Guidance::None,
                 source: "fixture".into(),
                 ..Default::default()
             },
