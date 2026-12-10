@@ -550,10 +550,12 @@ pub async fn open_reports(app: AppHandle) -> Res<()> {
         } else {
             "xdg-open"
         };
-        std::process::Command::new(opener)
+        let mut child = std::process::Command::new(opener)
             .arg(&dir)
             .spawn()
             .map_err(|e| format!("opening {}: {e}", dir.display()))?;
+        // Reaped once it exits, so no process is left behind per click.
+        std::thread::spawn(move || child.wait());
         Ok(())
     })
     .await

@@ -21,11 +21,24 @@ pub const EMBED_BEGIN: &str = "-----BEGIN piano-take/1-----";
 pub const EMBED_END: &str = "-----END piano-take/1-----";
 
 /// The take file between [`EMBED_BEGIN`] and [`EMBED_END`] in `text`, if
-/// it has one.
+/// it has one. Each marker must be a line of its own, and the last take
+/// in the file is the one read: text written before it (a comment that
+/// quotes another report, say) cannot hide it.
 pub fn embedded_take(text: &str) -> Option<&str> {
-    let start = text.find(EMBED_BEGIN)? + EMBED_BEGIN.len();
-    let len = text[start..].find(EMBED_END)?;
-    Some(text[start..start + len].trim())
+    let mut lines = Vec::new();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        lines.push((at, line.trim_end_matches(['\n', '\r'])));
+        at += line.len();
+    }
+    let begin = lines.iter().rposition(|(_, l)| *l == EMBED_BEGIN)?;
+    let end = begin
+        + 1
+        + lines[begin + 1..]
+            .iter()
+            .position(|(_, l)| *l == EMBED_END)?;
+    let start = lines.get(begin + 1).map_or(text.len(), |(a, _)| *a);
+    Some(text[start..lines[end].0].trim())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,6 +293,14 @@ mod tests {
             t.to_json()
         );
         assert_eq!(embedded_take("no take here"), None);
+        // Markers inside lines are not markers, and an earlier pair (a
+        // quoted take) does not hide the take.
+        let quoted = format!("> {EMBED_BEGIN}\n{EMBED_BEGIN}\nnot json\n{EMBED_END}\n{text}");
+        assert_eq!(
+            RawTake::from_json(embedded_take(&quoted).unwrap()).unwrap(),
+            t
+        );
+        assert_eq!(embedded_take(&format!("{EMBED_BEGIN}\n{{}}\n")), None);
         let dir = std::env::temp_dir().join(format!("midi-io-embed-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("report.txt");

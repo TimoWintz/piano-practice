@@ -106,7 +106,7 @@ check(!(await page.locator("#score .now-bar").count()), "the mark is gone once t
 check(await page.locator("#topbar").isVisible(), "and the top bar is back");
 check((await staffHeight()) < normalStaff * 1.05 && (await page.locator("#score g.measure").count()) > 8, "with the whole score at its usual size");
 check((await page.locator('#score .pages[data-before="take"]').count()) === 1, "as engraved before the take, not engraved again");
-await page.waitForSelector("text=Anything wrong? Correct a finding below, or report the take.");
+await page.waitForSelector("text=Anything wrong? Correct a finding below, or report the take and give your own grade.");
 check((await page.evaluate(() => window.mockReviews.calls.length)) === 0, "a report left alone saves no review");
 check(!(await page.locator("#score.picking").count()), "the score takes no slips until asked");
 

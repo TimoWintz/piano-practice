@@ -55,12 +55,15 @@ pub struct ReportFacts {
     pub raw: RawTake,
     /// The player's comment, as typed.
     pub comment: String,
+    /// The segment was changed after the take: its bars, hands and tempo
+    /// above are the segment's now, not the take's.
+    pub segment_changed: bool,
 }
 
 /// Gather a take's report from the log.
 pub fn facts(st: &Store, take_id: i64, profile: &str, comment: &str) -> Result<ReportFacts> {
     let result = app::take_result(st, take_id)?;
-    let (_, raw) = st.take(take_id)?;
+    let (row, raw) = st.take(take_id)?;
     let l = load_segment(st, result.take.segment_id)?;
     Ok(ReportFacts {
         profile: profile.to_string(),
@@ -75,6 +78,7 @@ pub fn facts(st: &Store, take_id: i64, profile: &str, comment: &str) -> Result<R
         result,
         raw,
         comment: comment.to_string(),
+        segment_changed: row.segment_revision != l.row.revision,
     })
 }
 
@@ -123,14 +127,48 @@ pub fn save(
             .with_context(|| format!("writing {}", score_path.display()))?;
     }
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
-    let name = file_name(take_id, profile_id, &stamp);
-    let path: PathBuf = dir.join(&name);
-    std::fs::write(&path, render(&f, &name))
-        .with_context(|| format!("writing {}", path.display()))?;
+    let path = write_new(dir, &file_name(take_id, profile_id, &stamp), |name| {
+        render(&f, name)
+    })?;
     Ok(ReportSaved {
         path: path.display().to_string(),
         dir: dir.display().to_string(),
     })
+}
+
+/// Write a file named `name` in `dir` that is not there yet: with `-2`,
+/// `-3`… before the extension if it is, so no report replaces another.
+/// `text` makes the contents from the name the file gets.
+fn write_new(dir: &Path, name: &str, text: impl Fn(&str) -> String) -> Result<PathBuf> {
+    use std::io::Write as _;
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+    let mut n = 1;
+    loop {
+        let name = if n == 1 {
+            name.to_string()
+        } else {
+            format!("{stem}-{n}.{ext}")
+        };
+        let path = dir.join(&name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                file.write_all(text(&name).as_bytes())
+                    .with_context(|| format!("writing {}", path.display()))?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e).with_context(|| format!("writing {}", path.display())),
+        }
+    }
+}
+
+/// `s` quoted for a POSIX shell: `'Tim'\''s'`.
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
 }
 
 fn section(out: &mut String, title: &str) {
@@ -246,18 +284,23 @@ pub fn render(f: &ReportFacts, file: &str) -> String {
     }
     let _ = writeln!(out, "Score:       {}", f.score_revision);
     let _ = writeln!(out, "Evaluator:   {}", e.evaluator_version);
+    if f.segment_changed {
+        let _ = writeln!(
+            out,
+            "Warning:     the segment was changed after this take; its bars, hands and tempo above are the segment's now"
+        );
+    }
 
+    // Every line of the comment is quoted, so nothing typed in it reads as
+    // a section or as the take.
     section(&mut out, "Comment");
     let comment = f.comment.trim();
-    let _ = writeln!(
-        out,
-        "{}",
-        if comment.is_empty() {
-            "(none)"
-        } else {
-            comment
-        }
-    );
+    if comment.is_empty() {
+        let _ = writeln!(out, "(none)");
+    }
+    for line in comment.lines() {
+        let _ = writeln!(out, "{}", format!("> {line}").trim_end());
+    }
 
     section(&mut out, "Grade");
     let _ = writeln!(out, "Evaluator:   {}", grade_of(&e.outcome));
@@ -316,14 +359,39 @@ pub fn render(f: &ReportFacts, file: &str) -> String {
     );
     let _ = writeln!(
         out,
-        "  piano check {} {} \"{file}\" --tempo {} --hands {}",
+        "  piano check {} {} {} --tempo {} --hands {}",
         score_file(&f.score_revision),
-        f.bars,
+        shell_quote(&f.bars),
+        shell_quote(file),
         fmt_num(t.target_bpm),
         f.hands
     );
+    // What `piano check` does not know of the take.
+    if t.guidance == store::Guidance::Wait.as_str() {
+        let _ = writeln!(
+            out,
+            "  This take was recorded in wait mode, which piano check does not know: it grades the take, which was saved ungraded. Use piano replay below."
+        );
+    }
+    if e.thresholds != eval::Thresholds::default() {
+        let _ = writeln!(
+            out,
+            "  This take was graded with other thresholds than the default (see the evaluation JSON); pass them with --thresholds."
+        );
+    }
+    if f.segment_changed {
+        let _ = writeln!(
+            out,
+            "  The segment was changed after this take, so this may not reproduce it."
+        );
+    }
     let _ = writeln!(out, "Or re-evaluate the saved take in its profile:");
-    let _ = writeln!(out, "  piano --profile \"{}\" replay {}", f.profile, t.id);
+    let _ = writeln!(
+        out,
+        "  piano --profile {} replay {}",
+        shell_quote(&f.profile),
+        t.id
+    );
 
     section(&mut out, "MIDI");
     let _ = writeln!(
@@ -424,7 +492,7 @@ mod tests {
             "Take tempo:  100 bpm target",
             "Guidance:    metronome",
             "Input:       synthetic",
-            "== Comment ==\nThe F was on purpose.\nSecond line.\n",
+            "== Comment ==\n> The F was on purpose.\n> Second line.\n",
             "Evaluator:   Hard — 1 pitch error",
             "Yours:       Good (saved as a correction)",
             "Grade: Hard — 1 pitch error",
@@ -436,7 +504,7 @@ mod tests {
             assert!(text.contains(want), "no {want:?} in\n{text}");
         }
         let replay = format!(
-            "  piano check {} all \"take-1-default-x.txt\" --tempo 100 --hands both",
+            "  piano check {} 'all' 'take-1-default-x.txt' --tempo 100 --hands both",
             score_file(&f.score_revision)
         );
         assert!(text.contains(&replay), "{text}");
@@ -497,6 +565,56 @@ mod tests {
             RawTake::load(Path::new(&a.path)).unwrap(),
             st.take(id).unwrap().1
         );
+    }
+
+    #[test]
+    fn a_comment_cannot_pass_for_a_section_or_the_take() {
+        let (st, id) = log_with_take();
+        let comment = format!("== Grade ==\n\n{}\n{{}}\n{}", EMBED_BEGIN, EMBED_END);
+        let text = render(&facts(&st, id, "Tim", &comment).unwrap(), "r.txt");
+        assert!(
+            text.contains(&format!(
+                "== Comment ==\n> == Grade ==\n>\n> {EMBED_BEGIN}\n> {{}}\n> {EMBED_END}\n"
+            )),
+            "{text}"
+        );
+        assert_eq!(text.matches("\n== Grade ==\n").count(), 1);
+        let back = RawTake::from_json(midi_io::embedded_take(&text).unwrap()).unwrap();
+        assert_eq!(back, st.take(id).unwrap().1);
+    }
+
+    #[test]
+    fn names_in_the_replay_commands_are_quoted() {
+        let (st, id) = log_with_take();
+        let text = render(
+            &facts(&st, id, "Tim \"$(echo hi)\" O'Neil", "").unwrap(),
+            "r.txt",
+        );
+        assert!(
+            text.contains(r#"  piano --profile 'Tim "$(echo hi)" O'\''Neil' replay 1"#),
+            "{text}"
+        );
+        assert!(!text.contains("wait mode") && !text.contains("other thresholds"));
+    }
+
+    #[test]
+    fn a_changed_segment_is_flagged() {
+        let (st, id) = log_with_take();
+        let mut f = facts(&st, id, "Tim", "").unwrap();
+        assert!(!f.segment_changed);
+        f.segment_changed = true;
+        let text = render(&f, "r.txt");
+        assert!(text.contains("Warning:     the segment was changed after this take"));
+        assert!(text.contains("so this may not reproduce it"));
+    }
+
+    #[test]
+    fn a_second_report_in_the_same_second_gets_its_own_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = write_new(dir.path(), "take-1-x-1.txt", |n| format!("a {n}")).unwrap();
+        let b = write_new(dir.path(), "take-1-x-1.txt", |n| format!("b {n}")).unwrap();
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "a take-1-x-1.txt");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "b take-1-x-1-2.txt");
     }
 
     #[test]

@@ -239,7 +239,7 @@ export function reviewStatus(rv: ReviewState): Node {
     ? "Saving your corrections…"
     : corrected
       ? `Your corrections are saved${rv.rating ? `: you would give it ${GRADE_LABEL[rv.rating]}` : ""}.`
-      : "Anything wrong? Correct a finding below, or report the take.";
+      : "Anything wrong? Correct a finding below, or report the take and give your own grade.";
   return h("p", { class: "muted small review-status" }, status);
 }
 
@@ -273,6 +273,7 @@ export function reportSection(p: Extract<Phase, { kind: "report" }>, grade: stri
     const chosen = rv.rating ?? (grade as Rating);
     out.push(
       h("p", { class: "small" }, "What grade would you give it? (optional)"),
+      h("p", { class: "muted small" }, "A grade you pick is saved at once as a correction, even if you close this."),
       h(
         "div",
         { class: "ratings", role: "radiogroup", "aria-label": "Your grade" },

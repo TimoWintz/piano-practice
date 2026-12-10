@@ -103,14 +103,17 @@ its first notes, then:
    give (optional, saved at once as a correction), write a comment, and
    **Save report**. It writes one text file to `reports/` in the data
    directory (beside the log `$PIANO_DB` names, if set), and the window
-   shows where, with **Open folder**. The file holds the piece, segment,
+   shows where, with **Open folder**. Every profile's reports go in the
+   same folder, with the profile's id in the file name. The file holds the piece, segment,
    hands, tempo and take settings; your comment and grade; the full report,
    every finding with its bar, beat and pass, and the evaluation with its
-   metrics as JSON; and the captured MIDI, listed in words and as a
+   metrics as JSON (the comment's lines start with `> `); and the captured MIDI, listed in words and as a
    `piano-take/1` take file. The score is saved once in `reports/scores/`,
    so a report replays as it is: the command is in the file, for example
-   `piano check scores/3a3f9c2ce113beca.musicxml 5-8 take-12-default-20261210-101500.txt --tempo 100 --hands both`
-   from the reports folder. Any command that reads a take file reads a
+   `piano check scores/3a3f9c2ce113beca.musicxml '5-8' 'take-12-default-20261210-101500.txt' --tempo 100 --hands both`
+   from the reports folder. `piano check` knows nothing of wait mode or
+   other thresholds; the file says when that matters, and `piano replay`
+   re-evaluates the saved take as it was. Any command that reads a take file reads a
    report.
 
 **Profiles** let several people practise on one computer. The button with
