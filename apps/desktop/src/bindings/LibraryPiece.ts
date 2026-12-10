@@ -5,7 +5,16 @@ export type LibraryPiece = {
 /**
  * Repertoire id, or `None` for a score imported with the CLI.
  */
-id: string | null, title: string, composer: string | null, level: number | null, licence: string | null, 
+id: string | null, 
+/**
+ * The piece's id in the player's library, once added.
+ */
+piece_id: number | null, 
+/**
+ * Whether Auto schedule practises it: `paused` until the player says
+ * otherwise, and for a piece not added.
+ */
+status: "active" | "maintaining" | "paused", title: string, composer: string | null, level: number | null, licence: string | null, 
 /**
  * The set it comes from, for a repertoire piece that has one.
  */

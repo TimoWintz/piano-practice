@@ -9,7 +9,7 @@
 import fixtures from "./fixtures.json";
 import { fixtureViews } from "./fixtureviews";
 import type { Backend, TakeHandlers } from "../src/api";
-import type { Library, LibraryPiece, PieceView, Profiles, Query, Review, Saved, SegmentSummary, TakeResult, TakeSummary } from "../src/types";
+import type { ItemChange, Library, LibraryPiece, PieceView, Profiles, Query, Review, Saved, SegmentSummary, TakeResult, TakeSummary } from "../src/types";
 
 interface FixtureTake {
   segment: number;
@@ -33,8 +33,14 @@ export function mockBackend(): Backend {
     reviews: Map<number, Review>;
     /** Has the scores the fixtures' other segments come from (imported with the CLI). */
     imported: boolean;
+    /** Segments put away, and target tempos set, by id. */
+    archived: Set<number>;
+    tempos: Map<number, number>;
+    /** Practice status of each piece set, by library piece id. */
+    statuses: Map<number, LibraryPiece["status"]>;
   }
-  const profiles: MockProfile[] = [{ id: "default", name: "Default", added: new Set(["schumann-op68-18"]), recorded: [], reviews: new Map(), imported: true }];
+  const fresh = () => ({ archived: new Set<number>(), tempos: new Map<number, number>(), statuses: new Map<number, LibraryPiece["status"]>() });
+  const profiles: MockProfile[] = [{ id: "default", name: "Default", added: new Set(["schumann-op68-18"]), recorded: [], reviews: new Map(), imported: true, ...fresh() }];
   let open = profiles[0];
   const listing = (): Profiles => ({
     current: open.id,
@@ -54,21 +60,42 @@ export function mockBackend(): Backend {
 
   /** The fixtures' library as the open profile has it: what it added, and
    * the takes recorded here on each segment and variant. */
+  const base = fixtures.library as unknown as Library;
+  /** Every segment and variant of the fixtures, archived or not. */
+  const allSegments = base.pieces.flatMap((p) => p.groups.flatMap((g) => g.variants));
+  /** Archived itself, or with its segment. */
+  const isArchived = (v: SegmentSummary) => open.archived.has(v.id) || (v.parent_id !== null && open.archived.has(v.parent_id));
+  /** Its target tempo: a variant's follows its segment's, as in the store. */
+  const targetOf = (v: SegmentSummary) => {
+    const tempo = open.tempos.get(v.parent_id ?? v.id);
+    if (tempo === undefined) return v.target_bpm;
+    return v.parent_id === null ? tempo : Math.max(1, Math.round((tempo * v.tempo_percent) / 100));
+  };
+  /** A piece's id in the library once added: the fixtures' own, or one made
+   * up for a piece added in the preview. */
+  const pieceIdOf = (p: LibraryPiece, index: number, added: boolean) => p.piece_id ?? (added ? 1000 + index : null);
+
   const library = async (): Promise<Library> => {
-    const base = fixtures.library as unknown as Library;
     const pieces: LibraryPiece[] = base.pieces
-      .filter((p) => p.id !== null || open.imported)
-      .map((p) => {
+      .map((p, index) => ({ p, index }))
+      .filter(({ p }) => p.id !== null || open.imported)
+      .map(({ p, index }) => {
         const added = p.id === null || open.added.has(p.id);
-        const groups = (added ? p.groups : []).map((g) => {
-          const variants = g.variants.map((v) => {
-            const mine = open.recorded.filter((t) => t.segment === v.id);
-            const last = mine[mine.length - 1];
-            return { ...v, takes: mine.length, last_take: last?.saved.take_id ?? null, last: last?.result.take.grade ?? null };
+        const groups = (added ? p.groups : [])
+          .filter((g) => !open.archived.has(g.id))
+          .map((g) => {
+            const variants = g.variants
+              .filter((v) => !isArchived(v))
+              .map((v) => {
+                const mine = open.recorded.filter((t) => t.segment === v.id);
+                const last = mine[mine.length - 1];
+                return { ...v, target_bpm: targetOf(v), takes: mine.length, last_take: last?.saved.take_id ?? null, last: last?.result.take.grade ?? null };
+              });
+            return { ...g, variants, ...progress(variants) };
           });
-          return { ...g, variants, ...progress(variants) };
-        });
-        return { ...p, added, groups, ...progress(groups.flatMap((g) => g.variants)) };
+        const piece_id = pieceIdOf(p, index, added);
+        const status = (piece_id !== null && open.statuses.get(piece_id)) || p.status;
+        return { ...p, added, piece_id, status, groups, ...progress(groups.flatMap((g) => g.variants)) };
       });
     const tags = new Map<string, number>();
     for (const t of pieces.flatMap((p) => p.tags)) tags.set(t, (tags.get(t) ?? 0) + 1);
@@ -84,6 +111,31 @@ export function mockBackend(): Backend {
 
   let sent: Library | null = null;
   let versions = 0;
+
+  /** A segment's settings before and after `apply`, as the backend tells them. */
+  const segmentOf = (id: number) => {
+    const seg = allSegments.find((v) => v.id === id);
+    if (!seg) throw new Error(`no segment with id ${id}`);
+    return seg;
+  };
+  const change = (id: number, field: string, apply: () => void): ItemChange => {
+    const seg = segmentOf(id);
+    const look = () => ({ name: seg.name, target_bpm: targetOf(seg), archived: isArchived(seg) });
+    const before = look();
+    apply();
+    const after = look();
+    return {
+      id,
+      field,
+      before_name: before.name,
+      name: after.name,
+      before_target_bpm: before.target_bpm,
+      target_bpm: after.target_bpm,
+      was_archived: before.archived,
+      archived: after.archived,
+      variants: allSegments.filter((v) => v.parent_id === id).length,
+    };
+  };
 
   const summary = (t: FixtureTake): TakeSummary => ({ ...t.result.take, labelled: open.reviews.has(t.saved.take_id) });
 
@@ -102,6 +154,29 @@ export function mockBackend(): Backend {
       // The fixtures have no segments for the other pieces: they show as
       // added, with none.
       open.added.add(id);
+    },
+    async archiveSegment(id) {
+      return change(id, "archived", () => open.archived.add(id));
+    },
+    async restoreSegment(id) {
+      const seg = segmentOf(id);
+      if (seg.parent_id !== null && open.archived.has(seg.parent_id)) {
+        throw new Error(`item ${id} is a variant of archived segment ${seg.parent_id}: restore that segment first`);
+      }
+      return change(id, "archived", () => open.archived.delete(id));
+    },
+    async setTargetTempo(id, bpm) {
+      // As practice::pipeline::valid_tempo and store::Store::set_item.
+      if (!(Number.isFinite(bpm) && bpm > 0)) throw new Error(`tempo must be a positive number of quarter notes per minute, not ${bpm}`);
+      const seg = segmentOf(id);
+      if (seg.parent_id !== null) throw new Error(`item ${id} is a variant of ${seg.parent_id}: its name and tempo follow that segment's`);
+      return change(id, "target_bpm", () => open.tempos.set(id, bpm));
+    },
+    async setPieceStatus(pieceId, status) {
+      const p = (await library()).pieces.find((x) => x.piece_id === pieceId && x.added);
+      if (!p) throw new Error(`no piece with id ${pieceId} in the library`);
+      open.statuses.set(pieceId, status);
+      return { piece_id: pieceId, before: p.status, status };
     },
     async previewPiece(id) {
       const p = (fixtures.previews as unknown as Record<string, PieceView>)[id];
@@ -217,7 +292,7 @@ export function mockBackend(): Backend {
       const stem = n.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "profile";
       let id = stem;
       for (let i = 2; id === "default" || profiles.some((p) => p.id === id); i++) id = `${stem}-${i}`;
-      open = { id, name: n, added: new Set(), recorded: [], reviews: new Map(), imported: false };
+      open = { id, name: n, added: new Set(), recorded: [], reviews: new Map(), imported: false, ...fresh() };
       profiles.push(open);
       sent = null;
       return listing();

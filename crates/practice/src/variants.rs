@@ -4,7 +4,9 @@
 //! tempo) and takes its name and target tempo from it.
 //!
 //! The variants are steps of one acquisition ladder (see docs/DESIGN.md);
-//! only the base segment is meant to enter retention.
+//! only the base segment is meant to enter retention. A whole piece (a
+//! chain) has them too, to be picked by hand in Free play; they are
+//! segments, so they hash as they did when the whole piece was one.
 
 use crate::pipeline::{now, stored_score};
 use anyhow::Result;
@@ -17,11 +19,17 @@ pub const TEMPO_STEPS: [u32; 3] = [100, 80, 60];
 
 pub use store::{scaled_bpm, variant_label as label};
 
+/// Whether an item gets hand and tempo variants: a segment or a chain
+/// that is not itself a variant.
+pub fn has_variants(item: &SegmentRow) -> bool {
+    item.is_base() && matches!(item.item_type, ItemType::Segment | ItemType::Chain)
+}
+
 /// Define every variant of `base` that has notes to play: up to eight rows
 /// besides the base. Defining them again returns the rows already there.
 pub fn define_variants(st: &Store, score: &Score, base: &SegmentRow) -> Result<Vec<SegmentRow>> {
     let mut out = Vec::new();
-    if !base.is_base() || base.item_type != ItemType::Segment {
+    if !has_variants(base) {
         return Ok(out);
     }
     for hands in Hands::ALL {
@@ -68,10 +76,7 @@ pub fn ensure_variants(st: &Store) -> Result<usize> {
     let all = st.segments()?;
     let before = all.len();
     let mut scores: BTreeMap<String, Score> = BTreeMap::new();
-    for base in all
-        .iter()
-        .filter(|s| s.is_base() && s.item_type == ItemType::Segment)
-    {
+    for base in all.iter().filter(|s| has_variants(s)) {
         if !scores.contains_key(&base.score_revision) {
             let score = stored_score(st, &base.score_revision)?;
             scores.insert(base.score_revision.clone(), score);

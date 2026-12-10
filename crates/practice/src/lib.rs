@@ -8,6 +8,7 @@ pub mod catalogue;
 pub mod cue;
 pub mod follower;
 pub mod history;
+pub mod items;
 pub mod labels;
 pub mod pipeline;
 pub mod profiles;
@@ -21,11 +22,13 @@ use anyhow::Result;
 use std::path::Path;
 
 /// Open a player's log for the app: give segments defined before variants
-/// existed their variants, and bring the repertoire's segments up to date
-/// with the library.
+/// existed their variants, whole pieces defined before chains existed
+/// their phrases, and bring the repertoire's segments up to date with the
+/// library.
 pub fn open_log(path: &Path) -> Result<store::Store> {
     let st = store::Store::open(path)?;
     variants::ensure_variants(&st)?;
+    repertoire::ensure_chains(&st)?;
     repertoire::update_all_settings(&st)?;
     Ok(st)
 }

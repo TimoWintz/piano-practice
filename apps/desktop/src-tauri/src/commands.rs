@@ -19,6 +19,7 @@ use practice::app::{
 };
 use practice::capture::CaptureSettings;
 use practice::catalogue::{self, Entry, Query};
+use practice::items::{self, ItemChange, PieceStatusChange};
 use practice::labels::Annotated;
 use practice::pipeline::{self, load_segment};
 use practice::profiles::{self, Profile};
@@ -225,6 +226,54 @@ pub async fn add_piece(app: AppHandle, id: String) -> Res<()> {
     .await
 }
 
+/// Put a segment away, with its variants; its takes are kept.
+#[tauri::command]
+pub async fn archive_segment(app: AppHandle, id: i64) -> Res<ItemChange> {
+    blocking(app, move |state| {
+        let log = state.log()?;
+        let st = log.write()?;
+        items::archive_segment(&st, id).map_err(anyhow_err)
+    })
+    .await
+}
+
+/// Bring an archived segment back, with its variants.
+#[tauri::command]
+pub async fn restore_segment(app: AppHandle, id: i64) -> Res<ItemChange> {
+    blocking(app, move |state| {
+        let log = state.log()?;
+        let st = log.write()?;
+        items::restore_segment(&st, id).map_err(anyhow_err)
+    })
+    .await
+}
+
+/// Give a segment another target tempo; its variants follow.
+#[tauri::command]
+pub async fn set_target_tempo(app: AppHandle, id: i64, bpm: f64) -> Res<ItemChange> {
+    blocking(app, move |state| {
+        let log = state.log()?;
+        let st = log.write()?;
+        items::set_target_tempo(&st, id, bpm).map_err(anyhow_err)
+    })
+    .await
+}
+
+/// Set whether Auto schedule practises a piece of the library.
+#[tauri::command]
+pub async fn set_piece_status(
+    app: AppHandle,
+    piece_id: i64,
+    status: store::PieceStatus,
+) -> Res<PieceStatusChange> {
+    blocking(app, move |state| {
+        let log = state.log()?;
+        let st = log.write()?;
+        items::set_piece_status(&st, piece_id, status).map_err(anyhow_err)
+    })
+    .await
+}
+
 /// A repertoire piece's score and segments, before it is added.
 #[tauri::command]
 pub async fn preview_piece(app: AppHandle, id: String) -> Res<PieceView> {
@@ -347,11 +396,10 @@ fn record_and_save(
         tempo: Some(target),
         thresholds: Default::default(),
         guidance: if req.capture.metronome {
-            "metronome"
+            store::Guidance::Metronome
         } else {
-            "none"
-        }
-        .into(),
+            store::Guidance::None
+        },
         source: source.into(),
     };
     // Evaluated before the log is taken, so the window can read it

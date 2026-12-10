@@ -10,6 +10,12 @@
 //! `repertoire/revisions.json` lists each piece's earlier revisions, so that
 //! a piece added under one of them is still known as that piece and still
 //! counts as added.
+//!
+//! Each piece is split into phrase segments, and its whole piece (`all`) is
+//! a chain of them: scheduled once its phrases are learnt, and always
+//! playable in Free play. A log from before chains existed has the whole
+//! piece as a segment; it is kept, with its takes, and given its phrases as
+//! prerequisites (see [`ensure_chains`]).
 
 use crate::pipeline::now;
 use crate::variants;
@@ -20,7 +26,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use store::{ItemType, NewSegment, SegmentRow, Setting, SettingSource, Store};
+use store::{segment_revision, ItemType, NewSegment, SegmentRow, Setting, SettingSource, Store};
 
 const LIBRARY: &str = include_str!("../../../repertoire/library.json");
 const REVISIONS: &str = include_str!("../../../repertoire/revisions.json");
@@ -176,6 +182,26 @@ pub fn find(revision: &str) -> Result<Option<Piece>> {
     Ok(pieces()?.iter().find(|p| p.id == id).cloned())
 }
 
+/// The bars of a piece's whole-piece segment definition.
+pub const WHOLE_PIECE: &str = "all";
+
+impl SegmentDef {
+    /// The whole piece rather than one of its phrases.
+    pub fn is_whole_piece(&self) -> bool {
+        self.bars == WHOLE_PIECE
+    }
+
+    /// What kind of item the definition makes: a chain for the whole
+    /// piece, a segment for a phrase.
+    pub fn item_type(&self) -> ItemType {
+        if self.is_whole_piece() {
+            ItemType::Chain
+        } else {
+            ItemType::Segment
+        }
+    }
+}
+
 pub fn segment_name(piece: &Piece, def: &SegmentDef) -> String {
     match &def.name {
         Some(n) => format!("{}, {n}", piece.title),
@@ -257,9 +283,10 @@ pub fn add_pieces(st: &Store, pieces: &[Piece]) -> Result<Vec<Vec<AddedSegment>>
     Ok(out)
 }
 
-/// Store a piece's score and its segments, without variants. A piece added
-/// under an earlier revision keeps it: its segments are defined there, with
-/// the player's takes, rather than on a second copy of the piece.
+/// Store a piece's score and its segments, without variants: its phrases,
+/// and its whole piece as a chain of them. A piece added under an earlier
+/// revision keeps it: its segments are defined there, with the player's
+/// takes, rather than on a second copy of the piece.
 fn add_segments(st: &Store, p: &Piece) -> Result<(Score, Vec<SegmentRow>, Vec<AddedSegment>)> {
     let (current, xml) = score_of(p)?;
     let score = match added_revision(st, p)? {
@@ -287,24 +314,44 @@ fn add_segments(st: &Store, p: &Piece) -> Result<(Score, Vec<SegmentRow>, Vec<Ad
                 def.bars
             );
         }
-        let name = segment_name(p, def);
-        let (row, _) = st.put_segment(
-            &NewSegment {
-                item_type: ItemType::Segment,
-                parent_id: None,
-                score_revision: &score.revision,
-                name: &name,
-                spec: &def.bars,
-                unfolded_start: seg.start,
-                unfolded_end: seg.end,
-                target_bpm: p.tempo,
-                hands: score::Hands::Both,
-                tempo_percent: 100,
-                parser_version: score.parser_version,
-                unfolded_bars: Some(&seg.bars_key(&score)),
-            },
-            &now(),
-        )?;
+        let item_type = def.item_type();
+        // A whole piece added before chains existed is a segment: it stays
+        // the item its takes were played on.
+        let earlier = match item_type {
+            ItemType::Chain => st.segment_by_revision(&segment_revision(
+                ItemType::Segment,
+                &score.revision,
+                seg.start,
+                seg.end,
+                score::Hands::Both,
+                100,
+            ))?,
+            _ => None,
+        };
+        let row = match earlier {
+            Some(row) => row,
+            None => {
+                let name = segment_name(p, def);
+                st.put_segment(
+                    &NewSegment {
+                        item_type,
+                        parent_id: None,
+                        score_revision: &score.revision,
+                        name: &name,
+                        spec: &def.bars,
+                        unfolded_start: seg.start,
+                        unfolded_end: seg.end,
+                        target_bpm: p.tempo,
+                        hands: score::Hands::Both,
+                        tempo_percent: 100,
+                        parser_version: score.parser_version,
+                        unfolded_bars: Some(&seg.bars_key(&score)),
+                    },
+                    &now(),
+                )?
+                .0
+            }
+        };
         out.push(AddedSegment {
             id: row.id,
             bars: def.bars.clone(),
@@ -313,7 +360,69 @@ fn add_segments(st: &Store, p: &Piece) -> Result<(Score, Vec<SegmentRow>, Vec<Ad
         });
         bases.push(row);
     }
+    link_whole_piece(st, p, &bases)?;
     Ok((score, bases, out))
+}
+
+/// Give a piece's whole piece its phrase segments as prerequisites, those
+/// it does not have yet. `rows` are the piece's base segments, one for each
+/// of its definitions that is defined, matched by bars. Returns how many
+/// were added.
+fn link_whole_piece(st: &Store, p: &Piece, rows: &[SegmentRow]) -> Result<usize> {
+    let row_of = |def: &SegmentDef| rows.iter().find(|r| r.spec == def.bars);
+    let Some(whole) = p
+        .segments
+        .iter()
+        .find(|d| d.is_whole_piece())
+        .and_then(row_of)
+    else {
+        return Ok(0);
+    };
+    let have = st.prerequisites(whole.id)?;
+    let mut added = 0;
+    for part in p
+        .segments
+        .iter()
+        .filter(|d| !d.is_whole_piece())
+        .filter_map(row_of)
+    {
+        if part.id != whole.id && !have.contains(&part.id) {
+            st.add_prerequisite(whole.id, part.id, &now())?;
+            added += 1;
+        }
+    }
+    Ok(added)
+}
+
+/// Give the whole piece of every repertoire piece in the library its
+/// phrases as prerequisites, for logs from before chains existed: their
+/// whole piece is a segment with none. Only appends; cheap enough to run
+/// whenever a log is opened, since no score is read. Returns how many
+/// prerequisites were added.
+pub fn ensure_chains(st: &Store) -> Result<usize> {
+    let added: std::collections::HashSet<String> =
+        st.pieces()?.into_iter().map(|p| p.score_revision).collect();
+    if added.is_empty() {
+        return Ok(0);
+    }
+    let all = st.segments()?;
+    let mut linked = 0;
+    for p in pieces()? {
+        let Some(rev) = revisions_of(p)?.into_iter().find(|r| added.contains(r)) else {
+            continue;
+        };
+        let rows: Vec<SegmentRow> = all
+            .iter()
+            .filter(|r| {
+                r.score_revision == rev
+                    && r.is_base()
+                    && matches!(r.item_type, ItemType::Segment | ItemType::Chain)
+            })
+            .cloned()
+            .collect();
+        linked += link_whole_piece(st, p, &rows)?;
+    }
+    Ok(linked)
 }
 
 /// Bring the segments of an added piece up to date with the library: a
@@ -332,7 +441,11 @@ pub fn update_settings(st: &Store, p: &Piece) -> Result<usize> {
 fn update_settings_on(st: &Store, p: &Piece, rev: &str, all: &[SegmentRow]) -> Result<usize> {
     let rows: Vec<&SegmentRow> = all
         .iter()
-        .filter(|r| r.score_revision == rev && r.is_base() && r.item_type == ItemType::Segment)
+        .filter(|r| {
+            r.score_revision == rev
+                && r.is_base()
+                && matches!(r.item_type, ItemType::Segment | ItemType::Chain)
+        })
         .collect();
     if rows.is_empty() {
         return Ok(0);
@@ -502,6 +615,109 @@ mod add_tests {
             again.iter().map(|a| &a.variants).collect::<Vec<_>>(),
             added.iter().map(|a| &a.variants).collect::<Vec<_>>()
         );
+    }
+}
+
+#[cfg(test)]
+mod chain_tests {
+    use super::*;
+
+    fn reapers_song() -> Piece {
+        pick(&["schumann-op68-18".into()], false).unwrap().remove(0)
+    }
+
+    fn phrases(added: &[AddedSegment]) -> Vec<i64> {
+        added
+            .iter()
+            .filter(|a| a.bars != WHOLE_PIECE)
+            .map(|a| a.id)
+            .collect()
+    }
+
+    #[test]
+    fn the_whole_piece_is_a_chain_of_its_phrases() {
+        let st = Store::open_in_memory().unwrap();
+        let p = reapers_song();
+        let added = add_piece(&st, &p).unwrap();
+        let whole = added.iter().find(|a| a.bars == WHOLE_PIECE).unwrap();
+        let row = st.segment(whole.id).unwrap();
+        assert_eq!(row.item_type, ItemType::Chain);
+        let def = p.segments.iter().find(|d| d.is_whole_piece()).unwrap();
+        assert_eq!(row.name, segment_name(&p, def));
+        assert_eq!(st.prerequisites(whole.id).unwrap(), phrases(&added));
+        assert_eq!(
+            st.chains().unwrap().into_iter().collect::<Vec<_>>(),
+            [(whole.id, phrases(&added))]
+        );
+        // Its hand and tempo variants are there for Free play.
+        assert_eq!(whole.variants.len(), 8);
+        assert!(whole
+            .variants
+            .iter()
+            .all(|&v| st.segment(v).unwrap().parent_id == Some(whole.id)));
+        // Adding again, or opening the log, links nothing more.
+        add_piece(&st, &p).unwrap();
+        assert_eq!(ensure_chains(&st).unwrap(), 0);
+        assert_eq!(st.prerequisites(whole.id).unwrap(), phrases(&added));
+    }
+
+    #[test]
+    fn a_whole_piece_from_before_chains_keeps_its_item_and_gains_its_phrases() {
+        let st = Store::open_in_memory().unwrap();
+        let p = reapers_song();
+        let (score, xml) = score_of(&p).unwrap();
+        st.put_score(&score.revision, &score.title, None, &xml, "then")
+            .unwrap();
+        st.put_piece(&score.revision, "then").unwrap();
+        // The piece as a log of version 6 had it: every definition a
+        // segment, the whole piece included.
+        let mut ids = Vec::new();
+        for def in &p.segments {
+            let seg = Segment::resolve(&score, &def.bars).unwrap();
+            let (row, _) = st
+                .put_segment(
+                    &NewSegment {
+                        item_type: ItemType::Segment,
+                        parent_id: None,
+                        score_revision: &score.revision,
+                        name: &segment_name(&p, def),
+                        spec: &def.bars,
+                        unfolded_start: seg.start,
+                        unfolded_end: seg.end,
+                        target_bpm: p.tempo,
+                        hands: score::Hands::Both,
+                        tempo_percent: 100,
+                        parser_version: score.parser_version,
+                        unfolded_bars: Some(&seg.bars_key(&score)),
+                    },
+                    "then",
+                )
+                .unwrap();
+            ids.push(row.id);
+        }
+        let whole = *ids.last().unwrap();
+        let items_before = st.segments().unwrap().len();
+        assert!(st.chains().unwrap().is_empty());
+
+        assert_eq!(ensure_chains(&st).unwrap(), ids.len() - 1);
+        assert_eq!(ensure_chains(&st).unwrap(), 0);
+        assert_eq!(st.prerequisites(whole).unwrap(), &ids[..ids.len() - 1]);
+        // The item is not changed: it is scheduled as a chain.
+        assert_eq!(st.segment(whole).unwrap().item_type, ItemType::Segment);
+        assert!(st.chains().unwrap().contains_key(&whole));
+        assert_eq!(st.segments().unwrap().len(), items_before);
+
+        // Adding the piece again reuses it rather than defining a chain.
+        let added = add_piece(&st, &p).unwrap();
+        let again = added.iter().find(|a| a.bars == WHOLE_PIECE).unwrap();
+        assert_eq!(again.id, whole);
+        assert_eq!(again.variants.len(), 8);
+        assert!(st
+            .segments()
+            .unwrap()
+            .iter()
+            .all(|r| r.item_type == ItemType::Segment));
+        assert_eq!(st.chains().unwrap().len(), 1);
     }
 }
 

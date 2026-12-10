@@ -14,14 +14,15 @@ use crate::report::{self, ReportContext, ReportView};
 use anyhow::{anyhow, bail, Result};
 use eval::{Evaluation, Finding, Rating};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use store::{ReviewRow, Store};
 use ts_rs::TS;
 
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct SegmentSummary {
     pub id: i64,
-    /// `segment`, or another kind of item.
+    /// `segment`, or another kind of item, as it is scheduled: a whole
+    /// piece added before chains existed is a `chain` too.
     #[ts(type = "string")]
     pub item_type: store::ItemType,
     /// For a hand or tempo variant, the segment it was made from.
@@ -48,6 +49,12 @@ pub struct SegmentSummary {
 pub struct LibraryPiece {
     /// Repertoire id, or `None` for a score imported with the CLI.
     pub id: Option<String>,
+    /// The piece's id in the player's library, once added.
+    pub piece_id: Option<i64>,
+    /// Whether Auto schedule practises it: `paused` until the player says
+    /// otherwise, and for a piece not added.
+    #[ts(type = "\"active\" | \"maintaining\" | \"paused\"")]
+    pub status: store::PieceStatus,
     pub title: String,
     pub composer: Option<String>,
     pub level: Option<u8>,
@@ -200,6 +207,7 @@ pub struct Library {
 
 fn summaries(
     stats: &HashMap<i64, store::SegmentTakeStats>,
+    chains: &std::collections::BTreeMap<i64, Vec<i64>>,
     rows: Vec<store::SegmentRow>,
 ) -> Vec<SegmentSummary> {
     rows.into_iter()
@@ -207,7 +215,11 @@ fn summaries(
             let st = stats.get(&r.id);
             SegmentSummary {
                 id: r.id,
-                item_type: r.item_type,
+                item_type: if chains.contains_key(&r.id) {
+                    store::ItemType::Chain
+                } else {
+                    r.item_type
+                },
                 parent_id: r.parent_id,
                 name: r.name,
                 spec: r.spec,
@@ -236,11 +248,12 @@ pub fn library(
     // in the log but no longer offered.
     let all: Vec<_> = st.segments()?.into_iter().filter(|s| !s.archived).collect();
     let stats = st.segment_take_stats()?;
+    let chains = st.chains()?;
     let score_titles = st.score_titles()?;
     let library_pieces = st.pieces()?;
-    let in_library: HashSet<&str> = library_pieces
+    let in_library: HashMap<&str, &store::PieceRow> = library_pieces
         .iter()
-        .map(|p| p.score_revision.as_str())
+        .map(|p| (p.score_revision.as_str(), p))
         .collect();
     let rows_of = |rev: &str| -> Vec<store::SegmentRow> {
         all.iter()
@@ -260,10 +273,13 @@ pub fn library(
         // revision it was added with.
         let added = repertoire::revisions_of(p)?
             .into_iter()
-            .find(|rev| in_library.contains(rev.as_str()));
+            .find(|rev| in_library.contains_key(rev.as_str()));
         let rev = added.as_ref().unwrap_or(revision);
+        let row = added.as_deref().map(|r| in_library[r]);
         let head = LibraryPiece {
             id: Some(p.id.clone()),
+            piece_id: row.map(|r| r.id),
+            status: row.map(|r| r.status).unwrap_or_default(),
             title: p.title.clone(),
             composer: Some(p.composer.clone()),
             level: Some(p.level),
@@ -276,7 +292,10 @@ pub fn library(
             added: added.is_some(),
             ..LibraryPiece::default()
         };
-        pieces.push(LibraryPiece::new(head, summaries(&stats, rows_of(rev))));
+        pieces.push(LibraryPiece::new(
+            head,
+            summaries(&stats, &chains, rows_of(rev)),
+        ));
     }
     // Pieces imported with the CLI, in the order they were added, even with
     // no segments yet or all of them archived.
@@ -286,11 +305,16 @@ pub fn library(
         }
         let rev = &p.score_revision;
         let head = LibraryPiece {
+            piece_id: Some(p.id),
+            status: p.status,
             title: score_titles.get(rev).cloned().unwrap_or_default(),
             added: true,
             ..LibraryPiece::default()
         };
-        pieces.push(LibraryPiece::new(head, summaries(&stats, rows_of(rev))));
+        pieces.push(LibraryPiece::new(
+            head,
+            summaries(&stats, &chains, rows_of(rev)),
+        ));
     }
     Ok(Library {
         version: 0,
@@ -395,7 +419,7 @@ pub fn take_summary(st: &Store, t: &store::TakeRow) -> Result<TakeSummary> {
         recorded_at: t.recorded_at.clone(),
         practice_day: t.practice_day.clone(),
         mode: t.mode.clone(),
-        guidance: t.guidance.clone(),
+        guidance: t.guidance.to_string(),
         target_bpm: t.target_bpm,
         grade: latest.map(|e| e.record.rating.clone().unwrap_or_else(|| "ungraded".into())),
         cold_review: latest.is_some_and(|e| e.record.cold_review),

@@ -8,7 +8,7 @@ use midi_io::RawTake;
 use score::{load_file, parse_musicxml_as, Score, Segment, PARSER_VERSION};
 use serde::Serialize;
 use std::path::Path;
-use store::{EvaluationRecord, NewTake, Store, TakeExposure};
+use store::{EvaluationRecord, Guidance, NewTake, Store, TakeExposure};
 
 pub const DEFAULT_BPM: f64 = 80.0;
 
@@ -193,6 +193,29 @@ pub fn evaluate_take(l: &Loaded, raw: &RawTake, target_bpm: f64, th: &Thresholds
     eval::evaluate(&expected, raw, target_bpm, th)
 }
 
+/// Why a take played in wait mode has no grade.
+pub const WAIT_UNGRADED: &str = "played in wait mode";
+
+/// [`evaluate_take`] for a take played with `guidance`. A wait-mode take
+/// is untimed, so it is not graded; its alignment, metrics and the
+/// passages it reached are kept, so it still plays its bars and shows
+/// whether it got to the end (`Metrics::reached_end`).
+pub fn evaluate_guided(
+    l: &Loaded,
+    raw: &RawTake,
+    target_bpm: f64,
+    th: &Thresholds,
+    guidance: Guidance,
+) -> Evaluation {
+    let mut e = evaluate_take(l, raw, target_bpm, th);
+    if guidance == Guidance::Wait && e.outcome.rating().is_some() {
+        e.outcome = Outcome::Ungraded {
+            reason: WAIT_UNGRADED.into(),
+        };
+    }
+    e
+}
+
 /// How a new take is to be saved.
 #[derive(Clone, Debug, Default)]
 pub struct TakeSettings {
@@ -201,8 +224,8 @@ pub struct TakeSettings {
     /// Target tempo for this take (default: the segment's).
     pub tempo: Option<f64>,
     pub thresholds: Thresholds,
-    /// `none`, or the guidance given during the take (`metronome`).
-    pub guidance: String,
+    /// The guidance given during the take, if any.
+    pub guidance: Guidance,
     /// Where the take came from: `live` or a file name.
     pub source: String,
 }
@@ -269,7 +292,7 @@ pub struct EvaluatedTake {
 /// without the log.
 pub fn evaluate_for_saving(l: Loaded, raw: RawTake, s: &TakeSettings) -> Result<EvaluatedTake> {
     let target = valid_tempo(s.tempo.unwrap_or(l.row.target_bpm))?;
-    let evaluation = evaluate_take(&l, &raw, target, &s.thresholds);
+    let evaluation = evaluate_guided(&l, &raw, target, &s.thresholds, s.guidance);
     Ok(EvaluatedTake {
         loaded: l,
         raw,
@@ -300,10 +323,11 @@ pub fn record_evaluated(st: &mut Store, t: EvaluatedTake, s: &TakeSettings) -> R
         practice_day: day.clone(),
         recorded_at: recorded_at.clone(),
         mode: mode.into(),
-        guidance: s.guidance.clone(),
+        guidance: s.guidance,
         hands: l.row.hands,
         passages: serde_json::to_string(&e.passages)?,
         rating: e.outcome.rating().map(|r| r.to_string().to_lowercase()),
+        reached_end: e.metrics.reached_end,
     });
     let Assessment {
         cold_review,
@@ -316,7 +340,7 @@ pub fn record_evaluated(st: &mut Store, t: EvaluatedTake, s: &TakeSettings) -> R
             recorded_at: &recorded_at,
             practice_day: &day,
             mode,
-            guidance: &s.guidance,
+            guidance: s.guidance,
             target_bpm: target,
             source: &s.source,
         },
@@ -388,7 +412,7 @@ pub fn reproduce(st: &Store, take_id: i64) -> Result<Reproduced> {
         );
     }
     let th: Thresholds = serde_json::from_str(&stored.record.thresholds)?;
-    let evaluation = evaluate_take(&loaded, &raw, row.target_bpm, &th);
+    let evaluation = evaluate_guided(&loaded, &raw, row.target_bpm, &th, row.guidance);
     // Whether it was a cold review, and its credit, worked out again from
     // the log as it is now, with the passages this evaluation reached.
     let mut day = st.take_exposures(Some((&row.score_revision, &row.practice_day)))?;
@@ -398,6 +422,7 @@ pub fn reproduce(st: &Store, take_id: i64) -> Result<Reproduced> {
             .outcome
             .rating()
             .map(|r| r.to_string().to_lowercase());
+        t.reached_end = evaluation.metrics.reached_end;
     }
     let a = history::assess(st, &loaded.score, &day, take_id)?;
     let record = to_record(

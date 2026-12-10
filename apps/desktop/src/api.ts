@@ -5,7 +5,10 @@
 import type {
   Arrangement,
   CaptureEvent,
+  ItemChange,
   Library,
+  LibraryPiece,
+  PieceStatusChange,
   PieceView,
   Ports,
   Profiles,
@@ -31,6 +34,14 @@ export interface Backend {
   /** The pieces of the library last fetched to list, in order. */
   arrangeLibrary(query: Query): Promise<Arrangement>;
   addPiece(id: string): Promise<void>;
+  /** Put a segment away with its variants; its takes are kept. */
+  archiveSegment(id: number): Promise<ItemChange>;
+  /** Bring an archived segment back, with its variants. */
+  restoreSegment(id: number): Promise<ItemChange>;
+  /** Give a segment another target tempo; its variants follow. */
+  setTargetTempo(id: number, bpm: number): Promise<ItemChange>;
+  /** Whether Auto schedule practises a piece of the library. */
+  setPieceStatus(pieceId: number, status: LibraryPiece["status"]): Promise<PieceStatusChange>;
   /** A repertoire piece's score and segments, before it is added. */
   previewPiece(id: string): Promise<PieceView>;
   segment(id: number): Promise<SegmentView>;
@@ -60,6 +71,10 @@ async function tauriBackend(): Promise<Backend> {
     library: () => invoke("library"),
     arrangeLibrary: (query) => invoke("arrange_library", { query }),
     addPiece: (id) => invoke("add_piece", { id }),
+    archiveSegment: (id) => invoke("archive_segment", { id }),
+    restoreSegment: (id) => invoke("restore_segment", { id }),
+    setTargetTempo: (id, bpm) => invoke("set_target_tempo", { id, bpm }),
+    setPieceStatus: (pieceId, status) => invoke("set_piece_status", { pieceId, status }),
     previewPiece: (id) => invoke("preview_piece", { id }),
     segment: (id) => invoke("get_segment", { id }),
     ports: () => invoke("midi_ports"),
