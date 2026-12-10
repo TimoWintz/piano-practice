@@ -55,8 +55,8 @@ pub struct ReportFacts {
     pub raw: RawTake,
     /// The player's comment, as typed.
     pub comment: String,
-    /// The segment was changed after the take: its bars, hands and tempo
-    /// above are the segment's now, not the take's.
+    /// The segment (or its score) was changed after the take: its bars,
+    /// hands and tempo above are the segment's now, not the take's.
     pub segment_changed: bool,
 }
 
@@ -78,7 +78,8 @@ pub fn facts(st: &Store, take_id: i64, profile: &str, comment: &str) -> Result<R
         result,
         raw,
         comment: comment.to_string(),
-        segment_changed: row.segment_revision != l.row.revision,
+        segment_changed: row.segment_revision != l.row.revision
+            || row.score_revision != l.row.score_revision,
     })
 }
 
