@@ -392,14 +392,12 @@ fn record_and_save(
         None => (record_midi(cue, &req.capture, stop, sink)?, "live"),
     };
     let settings = TakeSettings {
-        cold: req.cold,
+        // A wait-mode take is guided: never a cold attempt.
+        cold: req.cold && !req.capture.wait,
         tempo: Some(target),
         thresholds: Default::default(),
-        guidance: if req.capture.metronome {
-            store::Guidance::Metronome
-        } else {
-            store::Guidance::None
-        },
+        // Wait mode (`req.capture.wait`) saves an ungraded wait take.
+        guidance: req.capture.guidance(),
         source: source.into(),
     };
     // Evaluated before the log is taken, so the window can read it

@@ -127,6 +127,22 @@ export class PianoView {
   setDown(pitch: number, down: boolean) {
     this.keys.get(pitch)?.classList.toggle("down", down);
   }
+
+  /** In wait mode, mark the keys the score waits for; none clears them. */
+  setExpected(pitches: number[]) {
+    for (const [p, k] of this.keys) k.classList.toggle("expected", pitches.includes(p));
+  }
+
+  /** A wrong key in wait mode, briefly red. */
+  flashWrong(pitch: number) {
+    const k = this.keys.get(pitch);
+    if (!k) return;
+    k.classList.remove("wrong");
+    // Restart the animation.
+    void k.offsetWidth;
+    k.classList.add("wrong");
+    window.setTimeout(() => k.classList.remove("wrong"), 450);
+  }
 }
 
 function pitchOf(target: EventTarget | null): number | null {

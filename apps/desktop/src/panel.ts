@@ -178,8 +178,9 @@ export function optionsSummary(target: number): string {
   return [
     `${t} bpm${state.tempo !== null ? ` (target ${target})` : ""}`,
     s.countIn ? `${s.countIn}-bar count-in` : "no count-in",
-    s.cold ? "cold" : "practice",
-    s.metronome ? "metronome" : null,
+    s.cold && !s.wait ? "cold" : "practice",
+    s.wait ? "wait mode" : null,
+    s.metronome && !s.wait ? "metronome" : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -193,6 +194,7 @@ export function takeOptions(target: number): HTMLElement {
     Object.assign(s, patch);
     storageSet("settings", s);
     summary.textContent = optionsSummary(target);
+    guided();
   };
   const summary = h("span", { id: "options-summary", class: "muted small" }, optionsSummary(target));
   const d = h(
@@ -205,20 +207,31 @@ export function takeOptions(target: number): HTMLElement {
     h("summary", {}, "Take options", summary),
   );
   d.open = state.optionsOpen;
+  // Wait mode has no metronome and is never a cold attempt: those two are
+  // off while it is on, and come back as they were.
+  const cold = h("input", { type: "checkbox", checked: s.cold, onchange: (e: Event) => set({ cold: (e.target as HTMLInputElement).checked }) }) as HTMLInputElement;
+  const metronome = h("input", { type: "checkbox", checked: s.metronome, onchange: (e: Event) => set({ metronome: (e.target as HTMLInputElement).checked }) }) as HTMLInputElement;
+  const guided = () => {
+    cold.disabled = metronome.disabled = s.wait;
+    cold.checked = s.cold && !s.wait;
+    metronome.checked = s.metronome && !s.wait;
+  };
+  guided();
   d.append(
     h("div", { class: "field" }, h("span", {}, "Tempo"), tempoStepper(target)),
     h("div", { class: "field" }, h("span", {}, "Count-in"), segmented("Count-in", COUNT_IN, String(s.countIn), (x) => set({ countIn: Number(x) }))),
+    h("label", { class: "toggle" }, cold, h("span", {}, "Cold attempt", h("small", {}, "The first unguided play of these bars today; it can count as the day's review."))),
+    h("label", { class: "toggle" }, metronome, h("span", {}, "Metronome while playing", h("small", {}, "Guidance: such a take is not a cold review."))),
     h(
       "label",
       { class: "toggle" },
-      h("input", { type: "checkbox", checked: s.cold, onchange: (e: Event) => set({ cold: (e.target as HTMLInputElement).checked }) }),
-      h("span", {}, "Cold attempt", h("small", {}, "The first unguided play of these bars today; it can count as the day's review.")),
-    ),
-    h(
-      "label",
-      { class: "toggle" },
-      h("input", { type: "checkbox", checked: s.metronome, onchange: (e: Event) => set({ metronome: (e.target as HTMLInputElement).checked }) }),
-      h("span", {}, "Metronome while playing", h("small", {}, "Guidance: such a take is not a cold review.")),
+      h("input", { type: "checkbox", checked: s.wait, onchange: (e: Event) => set({ wait: (e.target as HTMLInputElement).checked }) }),
+      h(
+        "span",
+        {},
+        "Wait mode",
+        h("small", {}, "For learning new notes: the score waits for each note or chord, at your own pace, and wrong keys flash red. No count-in or metronome; the take is not graded or a cold review."),
+      ),
     ),
   );
   return d;

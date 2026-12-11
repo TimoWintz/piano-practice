@@ -199,7 +199,12 @@ pub const WAIT_UNGRADED: &str = "played in wait mode";
 /// [`evaluate_take`] for a take played with `guidance`. A wait-mode take
 /// is untimed, so it is not graded; its alignment, metrics and the
 /// passages it reached are kept, so it still plays its bars and shows
-/// whether it got to the end (`Metrics::reached_end`).
+/// whether it got to the end (`Metrics::reached_end`). Its long waits
+/// can throw the timed alignment off, so what it reached is told by
+/// playing its keys through the wait-mode follower again: it got to the
+/// end only if every onset was played, and its passage runs from the first
+/// onset to the last one played (the whole segment once completed; none
+/// if stopped before the first was).
 pub fn evaluate_guided(
     l: &Loaded,
     raw: &RawTake,
@@ -208,12 +213,49 @@ pub fn evaluate_guided(
     guidance: Guidance,
 ) -> Evaluation {
     let mut e = evaluate_take(l, raw, target_bpm, th);
-    if guidance == Guidance::Wait && e.outcome.rating().is_some() {
+    if guidance != Guidance::Wait {
+        return e;
+    }
+    if e.outcome.rating().is_some() {
         e.outcome = Outcome::Ungraded {
             reason: WAIT_UNGRADED.into(),
         };
     }
+    let mut played = raw.notes_and_pedal().0;
+    played.sort_by_key(|n| n.on_us);
+    let cue = crate::cue::cue(l, target_bpm, 0);
+    let reached = crate::wait::played_through(&cue, played.iter().map(|n| n.pitch));
+    e.metrics.reached_end = reached == cue.onsets.len();
+    e.passages = onsets_played(l, reached).into_iter().collect();
     e
+}
+
+/// The segment's first `onsets` onsets as one passage reached, from its
+/// first note to the last of them; `None` for no onset.
+fn onsets_played(l: &Loaded, onsets: usize) -> Option<Passage> {
+    let mut expected = l.segment.expected_notes(&l.score);
+    // The notes of those onsets: expected notes come in onset order, as
+    // the cue groups them.
+    let mut seen = 0;
+    let mut at = None;
+    expected.retain(|n| {
+        if at != Some(n.onset) {
+            at = Some(n.onset);
+            seen += 1;
+        }
+        seen <= onsets
+    });
+    let (first, last) = (expected.first()?, expected.last()?);
+    let mut written: Vec<usize> = expected.iter().map(|n| n.measure).collect();
+    written.sort_unstable();
+    written.dedup();
+    Some(Passage {
+        from: first.position.clone(),
+        to: last.position.clone(),
+        unfolded_from: first.position.unfolded_measure,
+        unfolded_to: last.position.unfolded_measure,
+        written_measures: written,
+    })
 }
 
 /// How a new take is to be saved.

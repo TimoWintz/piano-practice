@@ -12,9 +12,12 @@ export interface Settings {
   clickPort: string | null;
   /** Play on the computer keyboard instead of the piano. */
   keyboard: boolean;
+  /** Wait mode: the score waits for each onset, untimed; no count-in or
+   * metronome, and the take is not graded. */
+  wait: boolean;
 }
 
-export const DEFAULTS: Settings = { cold: true, countIn: 1, metronome: false, click: "piano", port: null, clickPort: null, keyboard: false };
+export const DEFAULTS: Settings = { cold: true, countIn: 1, metronome: false, click: "piano", port: null, clickPort: null, keyboard: false, wait: false };
 
 export function loadSettings(): Settings {
   try {

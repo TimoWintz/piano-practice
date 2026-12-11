@@ -262,6 +262,11 @@ fn print(e: CaptureEvent) {
         CaptureEvent::Count { n, i, .. } => eprint!("{}{n} ", if i == 0 { "  " } else { "" }),
         CaptureEvent::Play { .. } => eprint!(" play!\r\n"),
         CaptureEvent::End => eprint!("End of the segment.\r\n"),
+        CaptureEvent::WaitFor { .. } | CaptureEvent::WrongKey { .. } | CaptureEvent::Completed => {
+            if let Some(l) = e.wait_line() {
+                eprint!("{l}\r\n");
+            }
+        }
     }
     let _ = std::io::stderr().flush();
 }

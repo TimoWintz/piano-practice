@@ -89,6 +89,14 @@ its first notes, then:
    held to step on), the count-in, *Cold attempt* and a metronome are
    under **Take options** in the panel, folded under a line that says what
    they are set to.
+   **Wait mode**, also under Take options, is for learning new notes: no
+   count-in, metronome or time limit; the score lights the note or chord
+   it waits for (and the keys, on the computer keyboard's piano), moves on
+   once all its keys are pressed, and flashes a wrong key red without
+   failing the take (grace notes are not waited for, and their keys are
+   let pass). It ends once the last onset is played and let go (2 s at
+   most) and is saved ungraded, never a cold review: a pass played
+   through counts every bar, one stopped early only the bars it reached.
 2. **The report** comes straight after, with the grade and **Record
    again** first. It colours wrong notes red and missed ones orange, marks
    extra notes, pauses, stops and restarts above the bar, and lists every
@@ -267,6 +275,9 @@ count; if you start early, the notes are still recorded.
   signature and following the score's tempo markings inside the segment
   (the target tempo holds where the segment starts). That is guidance, so
   the take is not a cold review.
+- `--wait` records in wait mode: each onset's keys are named and awaited
+  in turn, untimed, wrong keys are told, and the take ends after the last
+  one. It is saved ungraded and is not a cold review.
 - If the piano echoes the clicks back, they are left out of the take.
 - The take ends one beat after the segment's last bar at the target tempo,
   timed from the beat after the count-in (with no count-in, from your first

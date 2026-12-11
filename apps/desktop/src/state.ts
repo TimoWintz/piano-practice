@@ -12,7 +12,7 @@ import { renderTopbar } from "./practice";
 import { ScoreView } from "./score";
 import { loadSettings, storageGet } from "./storage";
 import { Synth } from "./synth";
-import { updateRecording } from "./take";
+import { clearWait, updateRecording } from "./take";
 import type { Library, Ports, Profiles, SegmentView, TakeSummary } from "./types";
 
 export const state = {
@@ -73,7 +73,10 @@ export function setPhase(p: Phase) {
   const before = state.phase;
   state.phase = p;
   if (p.kind !== "starting" && p.kind !== "recording") state.keyTake = false;
-  if (p.kind !== "recording") score.setNow(null);
+  if (p.kind !== "recording") {
+    score.setNow(null);
+    clearWait();
+  }
   if (p.kind !== "recording") {
     clearInterval(ticker);
     ticker = 0;

@@ -4,12 +4,13 @@
 //
 // Record plays the count-in at the segment's tempo, "receives" a few notes
 // while it goes through the bars, and at the end saves the next fixture take
-// recorded on that segment.
+// recorded on that segment. In wait mode it waits for the keys played on
+// the window's piano instead, onset by onset, as the Rust side does.
 
 import fixtures from "./fixtures.json";
 import { fixtureViews } from "./fixtureviews";
 import type { Backend, TakeHandlers } from "../src/api";
-import type { ItemChange, Library, LibraryPiece, PieceView, Profiles, Query, Review, Saved, SegmentSummary, TakeResult, TakeSummary } from "../src/types";
+import type { ItemChange, Library, LibraryPiece, PieceView, Profiles, Query, Review, Saved, SegmentSummary, SegmentView, TakeResult, TakeSummary } from "../src/types";
 
 interface FixtureTake {
   segment: number;
@@ -22,6 +23,8 @@ export function mockBackend(): Backend {
   const pool = fixtures.takes as unknown as FixtureTake[];
   let handlers: TakeHandlers | null = null;
   let stop: (() => void) | null = null;
+  /** A wait-mode take: what a key played does. */
+  let waitKey: ((pitch: number) => void) | null = null;
   // Each profile is a log of its own: what it added, its takes and their
   // reviews. The first has the fixtures' pieces; a new one has nothing.
   interface MockProfile {
@@ -205,6 +208,7 @@ export function mockBackend(): Backend {
         if (finished) return;
         finished = true;
         stop = null;
+        waitKey = null;
         timers.forEach(clearTimeout);
         if (!take) {
           h.error("The browser preview has no more recorded takes for this segment.");
@@ -214,6 +218,13 @@ export function mockBackend(): Backend {
         h.saved({ ...take.saved, cold_review: req.cold && take.saved.cold_review, cold_note: req.cold ? take.saved.cold_note : null });
       };
       stop = finish;
+      if (req.wait) {
+        waitKey = waitTake(s, h, () => {
+          h.event({ event: "end" });
+          finish();
+        });
+        return;
+      }
       at(50, () => h.event({ event: "opened", input: "Digital Piano MIDI 1" }));
       at(60, () => h.event({ event: "click_output", output: "Digital Piano MIDI 1" }));
       const n = req.count_in === 0 ? 0 : s.cue.count_in_clicks;
@@ -238,6 +249,7 @@ export function mockBackend(): Backend {
       // The preview saves its recorded takes; the keys are only logged, for
       // the end-to-end test.
       ((window as unknown as { playedKeys?: number[][] }).playedKeys ??= []).push(bytes);
+      if (bytes[0] >> 4 === 9 && bytes[2] > 0) waitKey?.(bytes[1]);
     },
     async takes(segment) {
       return open.recorded.filter((t) => t.segment === segment).map(summary).reverse();
@@ -306,6 +318,68 @@ export function mockBackend(): Backend {
     async onTake(h) {
       handlers = h;
     },
+  };
+}
+
+/** The onsets of a segment in playing order, from its note table: each
+ * bar visit's notes for the hands it asks for, struck (not tied over), by
+ * onset. */
+export function waitOnsets(s: SegmentView): { bar: number; notes: number[]; pitches: number[] }[] {
+  const out: { bar: number; notes: number[]; pitches: number[] }[] = [];
+  s.cue.bars.forEach((b, bar) => {
+    const notes = s.notes
+      .filter((n) => n.measure === b.measure && !n.tied && !n.accompaniment && (s.hands === "both" || n.hand === s.hands))
+      .sort((x, y) => x.onset_q - y.onset_q || x.pitch - y.pitch);
+    for (const n of notes) {
+      const last = out[out.length - 1];
+      if (last && last.bar === bar && Math.abs((s.notes.find((m) => m.id === last.notes[0])?.onset_q ?? -1) - n.onset_q) < 1e-6) {
+        if (!last.pitches.includes(n.pitch)) {
+          last.pitches.push(n.pitch);
+          last.notes.push(n.id);
+        }
+      } else out.push({ bar, notes: [n.id], pitches: [n.pitch] });
+    }
+  });
+  return out;
+}
+
+/** A wait-mode take of a segment: the events as the Rust side sends them,
+ * and what each key played does. */
+function waitTake(s: SegmentView, h: TakeHandlers, done: () => void): (pitch: number) => void {
+  const onsets = waitOnsets(s);
+  let at = 0;
+  let heard: number[] = [];
+  let bar = -1;
+  let count = 0;
+  const tell = () => {
+    const o = onsets[at];
+    if (o.bar !== bar) {
+      bar = o.bar;
+      const b = s.cue.bars[bar];
+      h.event({ event: "bar", index: bar, measure: b.measure, pass: b.pass });
+    }
+    h.event({ event: "wait_for", index: at, of: onsets.length, bar: o.bar, notes: o.notes, pitches: o.pitches, heard: [...heard] });
+  };
+  window.setTimeout(() => {
+    h.event({ event: "opened", input: "computer keyboard" });
+    h.event({ event: "ready" });
+    if (onsets.length) tell();
+  }, 50);
+  return (pitch) => {
+    h.event({ event: "note", count: ++count });
+    const o = onsets[at];
+    if (!o) return;
+    if (!o.pitches.includes(pitch)) {
+      h.event({ event: "wrong_key", pitch, index: at });
+      return;
+    }
+    if (!heard.includes(pitch)) heard.push(pitch);
+    if (o.pitches.some((p) => !heard.includes(p))) return tell();
+    at++;
+    heard = [];
+    if (at < onsets.length) return tell();
+    h.event({ event: "completed" });
+    done();
   };
 }
 

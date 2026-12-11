@@ -18,8 +18,8 @@
 
 use crate::unfold::unfold;
 use crate::{
-    Hand, Measure, NoteId, OccurrenceId, PartInfo, Score, TempoMark, TiedOccurrence, TimeSig,
-    Unsupported, WrittenNote, PARSER_VERSION, Q,
+    GraceNote, Hand, Measure, NoteId, OccurrenceId, PartInfo, Score, TempoMark, TiedOccurrence,
+    TimeSig, Unsupported, WrittenNote, PARSER_VERSION, Q,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use roxmltree::{Document, Node, ParsingOptions};
@@ -151,6 +151,8 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
     // grace notes or ornaments do not change what the player is expected to
     // play.
     let mut part_flags: Vec<(usize, usize, &str)> = Vec::new();
+    // Grace notes as (part, measure, pitch), kept for the parts played.
+    let mut graces: Vec<(usize, usize, u8)> = Vec::new();
     let mut measures: Vec<Measure> = Vec::new();
     let mut content_len: Vec<Q> = Vec::new();
     let mut notes: Vec<WrittenNote> = Vec::new();
@@ -236,6 +238,9 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
                         let is_chord = child(el, "chord").is_some();
                         if child(el, "grace").is_some() {
                             part_flags.push((pi, mi, "grace note"));
+                            if let Some(pitch) = child(el, "pitch").and_then(written_pitch) {
+                                graces.push((pi, mi, pitch));
+                            }
                             continue;
                         }
                         let dur_div = parse_int(child_text(el, "duration")).unwrap_or(0);
@@ -598,9 +603,27 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
         unfolded,
         unfolded_start,
         ties: Vec::new(),
+        grace_notes: graces
+            .into_iter()
+            .filter(|&(part, _, _)| !is_accompaniment(part))
+            .map(|(_, measure, pitch)| GraceNote { measure, pitch })
+            .collect(),
     };
     score.ties = all_ties(&score);
     Ok(score)
+}
+
+/// The MIDI pitch a `<pitch>` element writes, if it is one.
+fn written_pitch(p: roxmltree::Node) -> Option<u8> {
+    let step = child_text(p, "step")?.chars().next()?;
+    let alter = child_text(p, "alter")
+        .and_then(|a| a.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let octave = parse_int(child_text(p, "octave"))? as i32;
+    let base = crate::pitch::step_semitone(step.to_ascii_uppercase())?;
+    u8::try_from((octave + 1) * 12 + base + alter.round() as i32)
+        .ok()
+        .filter(|&m| m < 128)
 }
 
 /// The visits that continue a tie, followed over the whole unfolded score.

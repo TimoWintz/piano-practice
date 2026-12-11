@@ -17,6 +17,7 @@ pub mod report;
 pub mod score_facts;
 pub mod variants;
 pub mod view;
+pub mod wait;
 
 use anyhow::Result;
 use std::path::Path;

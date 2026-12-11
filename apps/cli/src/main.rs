@@ -362,17 +362,13 @@ fn run(cli: Cli) -> Result<()> {
             let l = pipeline::load_segment(&st, segment)?;
             // Check the tempo before playing, not after.
             let target = pipeline::valid_tempo(opts.tempo.unwrap_or(l.row.target_bpm))?;
-            let cue = practice::cue::cue(&l, target, rec.count_in);
+            let cue = practice::cue::cue(&l, target, rec.count_in());
             let (raw, source) = if rec.keyboard {
                 (keyboard::record(&cue, rec)?, "keyboard")
             } else {
                 (record(&cue, rec)?, "live")
             };
-            let guidance = if rec.metronome {
-                store::Guidance::Metronome
-            } else {
-                store::Guidance::None
-            };
+            let guidance = rec.settings().guidance();
             pipeline::save_and_report(&mut st, segment, raw, source, guidance, opts)
         }
         Command::Grade {

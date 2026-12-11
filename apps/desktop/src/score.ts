@@ -4,7 +4,9 @@
 // results are drawn on the notes. During a take only the segment's bars
 // are shown, engraved large, two lines at a time: the one being played and
 // the next, in two places that take turns, so the score never scrolls while
-// playing. Each size is engraved once (the take's ahead of time) and kept,
+// playing. In wait mode the notes the score waits for are lit, with a
+// cursor that glides along the line to them, and flash red at a wrong key.
+// Each size is engraved once (the take's ahead of time) and kept,
 // and the shading and marks are redrawn on it. Tapping a note or a bar
 // reports where, for labelling; tapping a coloured note or a marker reports
 // which, for the report.
@@ -77,6 +79,10 @@ export class ScoreView {
   private now: number | null = null;
   /** The line of the take's layer the take is at, kept once it ends. */
   private line = 0;
+  /** In wait mode, the notes the take waits for, and those of them played. */
+  private expected: number[] = [];
+  private heard: number[] = [];
+  private wrongTimer = 0;
   private resizeTimer = 0;
   private prepareTimer = 0;
   /** Called with the bar (and beat, for a note) the player clicked. */
@@ -275,7 +281,7 @@ export class ScoreView {
   private decorate() {
     const pages = this.shown?.pages;
     if (!pages) return;
-    pages.querySelectorAll(".band, .now-bar").forEach((r) => r.remove());
+    pages.querySelectorAll(".band, .now-bar, .wait-cursor").forEach((r) => r.remove());
     pages.querySelectorAll(".other-hand").forEach((g) => g.classList.remove("other-hand"));
     // A take's layer kept from the last take still hides the lines it was
     // not at, and a hidden line has no box to shade (WebKit and Firefox):
@@ -285,6 +291,7 @@ export class ScoreView {
     this.dimOtherHand();
     this.drawMarks();
     this.drawNow(false);
+    this.drawExpected();
   }
 
   /** The bar with this written index, if the layer shown has it. */
@@ -373,6 +380,69 @@ export class ScoreView {
     });
     rows.svg.setAttribute("height", `${rows.height}px`);
     rows.svg.querySelector(":scope > svg")?.setAttribute("viewBox", rows.viewBox);
+  }
+
+  /** In wait mode, light the notes the take waits for (those of them
+   * already played less so), with a cursor behind them; no notes clears
+   * them. The cursor glides along a line, and the line is the one shown. */
+  setExpected(notes: number[], heard: number[] = []) {
+    this.expected = notes;
+    this.heard = heard;
+    this.drawExpected();
+  }
+
+  private drawExpected() {
+    this.el.querySelectorAll("g.note.n-expected, g.note.n-heard, g.note.n-wait-wrong").forEach((n) => n.classList.remove("n-expected", "n-heard", "n-wait-wrong"));
+    const els = this.expected.map((id) => [id, this.noteEl(id)] as const).filter((x): x is readonly [number, SVGGElement] => x[1] !== null);
+    for (const [id, el] of els) el.classList.add(this.heard.includes(id) ? "n-heard" : "n-expected");
+    let cursor = this.el.querySelector<SVGRectElement>(".wait-cursor");
+    const first = els[0]?.[1];
+    const system = first?.closest("g.system");
+    const measure = first?.closest<SVGGElement>("g.measure");
+    if (!first || !system || !measure) {
+      cursor?.remove();
+      return;
+    }
+    // Within a line the same cursor moves, so that it glides; on another
+    // line it starts afresh.
+    if (cursor && cursor.parentNode !== system) {
+      cursor.remove();
+      cursor = null;
+    }
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    for (const [, el] of els) {
+      const b = (el.querySelector<SVGGraphicsElement>(".notehead") ?? el).getBBox();
+      x0 = Math.min(x0, b.x);
+      x1 = Math.max(x1, b.x + b.width);
+    }
+    const box = staffBox(measure);
+    const pad = box.height * 0.12;
+    const side = (x1 - x0) * 0.6 + 20;
+    if (!cursor) {
+      cursor = document.createElementNS(SVG_NS, "rect");
+      cursor.setAttribute("class", "wait-cursor");
+      system.insertBefore(cursor, system.firstChild);
+    }
+    cursor.setAttribute("x", String(x0 - side));
+    cursor.setAttribute("y", String(box.y - pad));
+    cursor.setAttribute("width", String(x1 - x0 + 2 * side));
+    cursor.setAttribute("height", String(box.height + 2 * pad));
+    cursor.setAttribute("rx", String(side));
+  }
+
+  /** A wrong key in wait mode: the notes waited for flash red, briefly,
+   * and stay waited for. */
+  flashWrong() {
+    const lit = [...this.el.querySelectorAll<SVGGElement>("g.note.n-expected, g.note.n-heard, .wait-cursor")];
+    for (const el of lit) {
+      el.classList.remove("n-wait-wrong");
+      // Restart the animation.
+      void el.getBoundingClientRect();
+      el.classList.add("n-wait-wrong");
+    }
+    clearTimeout(this.wrongTimer);
+    this.wrongTimer = window.setTimeout(() => lit.forEach((el) => el.classList.remove("n-wait-wrong")), 450);
   }
 
   /** Grey the notes the player does not play: an accompaniment part's,
