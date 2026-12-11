@@ -176,21 +176,31 @@ pub struct SessionView {
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     /// A take was saved: of the step, or of anything else.
-    Record { take_id: i64 },
+    Record {
+        take_id: i64,
+    },
     /// `Next item`: skip the step's item for the rest of the day.
     Skip,
     StepUp,
     StepDown,
     /// Pick a step of the ladder for the rest of the block (a probe: start
     /// on the ladder there).
-    Choose { hands: Hands, tempo_percent: u32 },
+    Choose {
+        hands: Hands,
+        tempo_percent: u32,
+    },
     /// Give the step's segment (or whole piece) another target tempo, and
     /// re-plan.
-    Tempo { bpm: f64 },
+    Tempo {
+        bpm: f64,
+    },
     /// Archive the step's segment, and re-plan.
     Archive,
     /// Start an extra offered once the session ran dry.
-    Extra { base_id: i64, kind: StepKind },
+    Extra {
+        base_id: i64,
+        kind: StepKind,
+    },
 }
 
 /// One Auto-schedule session.

@@ -60,7 +60,9 @@ impl Lib {
             source: "test".into(),
             ..Default::default()
         };
-        save_take(&mut self.st, item, take_file(), &s).unwrap().take_id
+        save_take(&mut self.st, item, take_file(), &s)
+            .unwrap()
+            .take_id
     }
 }
 
@@ -97,7 +99,11 @@ fn a_new_segment_is_probed_first_and_can_start_on_the_ladder() {
     let v = s.view(&lib.st, at()).unwrap();
     let step = v.step.unwrap();
     assert_eq!(step.kind, StepKind::Probe);
-    assert_eq!(step.base_id, lib.id("1-4"), "the first segment in score order");
+    assert_eq!(
+        step.base_id,
+        lib.id("1-4"),
+        "the first segment in score order"
+    );
     assert!(step.cold && !step.metronome);
     assert!(step.reason.contains("cold probe"), "{}", step.reason);
     assert!(step.can_step_down && !step.can_step_up && step.can_archive);
@@ -117,13 +123,20 @@ fn a_new_segment_is_probed_first_and_can_start_on_the_ladder() {
 
     // A take of it is recorded and the block goes on.
     let take = lib.play(step.item_id, false, Guidance::Metronome);
-    let v = s.act(&lib.st, at(), Action::Record { take_id: take }).unwrap();
+    let v = s
+        .act(&lib.st, at(), Action::Record { take_id: take })
+        .unwrap();
     assert_eq!((v.takes, v.items), (1, 1));
     // Recording the same take twice counts it once.
-    let v = s.act(&lib.st, at(), Action::Record { take_id: take }).unwrap();
+    let v = s
+        .act(&lib.st, at(), Action::Record { take_id: take })
+        .unwrap();
     assert_eq!(v.takes, 1);
     let l = learner::load(&lib.st, at()).unwrap();
-    assert_ne!(l.item(lib.id("1-4")).unwrap().regime, learner::Regime::Unseen);
+    assert_ne!(
+        l.item(lib.id("1-4")).unwrap().regime,
+        learner::Regime::Unseen
+    );
 
     // Pick a variant, then step up from it.
     let v = s
@@ -193,7 +206,10 @@ fn a_tempo_change_or_an_archive_replans() {
     let after = v.step.unwrap();
     assert_eq!(after.base_id, step.base_id, "the same segment, slower");
     assert_eq!(after.target_bpm, target - 4.0);
-    assert_eq!(lib.st.segment(step.base_id).unwrap().target_bpm, target - 4.0);
+    assert_eq!(
+        lib.st.segment(step.base_id).unwrap().target_bpm,
+        target - 4.0
+    );
     assert!(s.act(&lib.st, at(), Action::Tempo { bpm: 0.0 }).is_err());
 
     let v = s.act(&lib.st, at(), Action::Archive).unwrap();
@@ -217,7 +233,9 @@ fn a_session_that_runs_dry_offers_extras_and_the_closer() {
     assert!(!step.can_archive, "a whole piece is paused, not archived");
     assert!(s.act(&lib.st, at(), Action::Archive).is_err());
     let take = lib.play(whole, true, Guidance::None);
-    let v = s.act(&lib.st, at(), Action::Record { take_id: take }).unwrap();
+    let v = s
+        .act(&lib.st, at(), Action::Record { take_id: take })
+        .unwrap();
 
     // Nothing else: the play-through closes, for want of anything more.
     let step = v.step.clone().unwrap_or_else(|| panic!("{v:#?}"));
@@ -225,7 +243,9 @@ fn a_session_that_runs_dry_offers_extras_and_the_closer() {
     assert_eq!(step.phase, StepPhase::Closer);
     assert!(!step.cold && !step.metronome);
     let take = lib.play(whole, false, Guidance::None);
-    let v = s.act(&lib.st, at(), Action::Record { take_id: take }).unwrap();
+    let v = s
+        .act(&lib.st, at(), Action::Record { take_id: take })
+        .unwrap();
     assert!(v.step.is_none());
     assert_eq!(v.end, Some(SessionEnd::NothingToOffer));
     assert_eq!(v.message.as_deref(), Some("All caught up for today."));

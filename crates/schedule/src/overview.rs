@@ -131,7 +131,8 @@ pub fn home(st: &Store, l: &Learner) -> Result<Home> {
 }
 
 fn round1(x: f64) -> f64 {
-    (x * 10.0).round() / 10.0
+    // An empty sum of floats is -0.0.
+    (x * 10.0).round() / 10.0 + 0.0
 }
 
 /// One item of `piano status`.
@@ -209,7 +210,9 @@ pub fn status(st: &Store, at: At, all: bool) -> Result<Status> {
                 step: i.step.map(|s| s.to_string()),
                 repair: i.repair.map(|r| r.step.to_string()),
                 wait_suggested: i.wait_suggested,
-                retrievability: i.retrievability(at.now).map(|r| (r * 1000.0).round() / 1000.0),
+                retrievability: i
+                    .retrievability(at.now)
+                    .map(|r| (r * 1000.0).round() / 1000.0),
                 stability_days: i.memory.map(|m| (m.stability * 10.0).round() / 10.0),
                 reviews: i.reviews,
                 lapses: i.lapses,

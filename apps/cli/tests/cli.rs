@@ -954,3 +954,80 @@ fn profiles_keep_their_own_segments() {
         "{list}"
     );
 }
+
+#[test]
+fn auto_schedule_status_plan_and_piece_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("log.sqlite3");
+    let (ok, out) = piano(&db, &["repertoire", "add", "hot-cross-buns"]);
+    assert!(ok, "{out}");
+
+    // A new piece is paused: Auto schedule has nothing to practise.
+    let (ok, out) = piano(&db, &["status"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("Every piece is paused"), "{out}");
+    assert!(!out.contains("streak") && !out.contains("overdue"), "{out}");
+    let (ok, out) = piano(&db, &["plan"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("nothing to play"), "{out}");
+    assert!(out.contains("no piece is active"), "{out}");
+
+    let (ok, out) = piano(&db, &["piece", "status", "hot-cross-buns", "active"]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("Hot Cross Buns is now active (was paused)"),
+        "{out}"
+    );
+    let (ok, out) = piano(&db, &["piece", "status", "hot-cross-buns"]);
+    assert!(ok && out.contains("Hot Cross Buns: active"), "{out}");
+    let (ok, out) = piano(&db, &["piece", "status", "hot-cross-buns", "sleeping"]);
+    assert!(
+        !ok && out.contains("active, maintaining or paused"),
+        "{out}"
+    );
+    let (ok, out) = piano(&db, &["piece", "status", "ode-to-joy", "active"]);
+    assert!(!ok && out.contains("add it first"), "{out}");
+
+    let (ok, out) = piano(&db, &["status"]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("Repertoire health: 0 learning · 0 solid · 0 needs refresh · 3 not started"),
+        "{out}"
+    );
+    assert!(out.contains("Active (new segments and reviews)"), "{out}");
+    assert!(
+        out.contains("bars 1-4") && out.contains("waits for its first cold pass"),
+        "{out}"
+    );
+    assert!(
+        out.contains("whole piece") && out.contains("unlocks once its segments graduate"),
+        "{out}"
+    );
+    let (ok, out) = piano(&db, &["status", "--json"]);
+    assert!(ok, "{out}");
+    let s = json(&out);
+    assert_eq!(s["health"]["not_started"], 3);
+    assert_eq!(s["pieces"][0]["status"], "active");
+    assert_eq!(s["items"].as_array().unwrap().len(), 3);
+    assert_eq!(s["items"][0]["regime"], "unseen");
+
+    // The plan starts with the first segment's cold probe, says why, and
+    // ends.
+    let (ok, out) = piano(&db, &["plan", "--minutes", "10"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("A 10-minute session would play"), "{out}");
+    assert!(out.contains("0:00  Hot Cross Buns, bars 1-4"), "{out}");
+    assert!(out.contains("New segment · cold probe"), "{out}");
+    assert!(out.contains("A preview, not a commitment"), "{out}");
+    let (ok, out) = piano(&db, &["plan", "--minutes", "20", "--json"]);
+    assert!(ok, "{out}");
+    let p = json(&out);
+    assert_eq!(p["steps"][0]["kind"], "probe");
+    assert!(p["end"].is_string());
+    let (ok, out) = piano(&db, &["plan", "--minutes", "0"]);
+    assert!(!ok, "{out}");
+    // Nothing was played.
+    let (ok, out) = piano(&db, &["takes"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("No takes yet"), "{out}");
+}
