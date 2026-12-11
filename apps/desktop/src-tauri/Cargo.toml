@@ -22,6 +22,9 @@ serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "~2.12", features = [] }
 practice.workspace = true
+schedule.workspace = true
+learner.workspace = true
+chrono.workspace = true
 midi_io = { workspace = true, default-features = false }
 store.workspace = true
 eval.workspace = true

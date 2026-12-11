@@ -64,6 +64,11 @@ fn main() -> Result<()> {
             commands::switch_profile,
             commands::create_profile,
             commands::rename_profile,
+            commands::auto_home,
+            commands::session_start,
+            commands::session_view,
+            commands::session_act,
+            commands::session_finish,
         ])
         .run(tauri::generate_context!())
         .context("running the window")?;

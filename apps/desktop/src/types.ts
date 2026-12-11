@@ -1,5 +1,5 @@
 // The shapes the Rust side sends and takes. They are generated from the
-// Rust types into ./bindings (see crates/practice/tests/bindings.rs); only
+// Rust types into ./bindings (see crates/schedule/tests/bindings.rs); only
 // the window's own narrowings and combinations are written here.
 
 import type { Annotated } from "./bindings/Annotated";

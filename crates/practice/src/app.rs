@@ -2,7 +2,7 @@
 //! a take's summary and result, the player's review of it, and the
 //! profiles. The Tauri commands are a thin layer over these, so they can be
 //! tested without a window, and their TypeScript types are generated from
-//! these (see `tests/bindings.rs`).
+//! these (see `crates/schedule/tests/bindings.rs`).
 
 use crate::capture::CaptureSettings;
 use crate::catalogue::{levels, tag_counts, Entry, Listed, TagCount};
