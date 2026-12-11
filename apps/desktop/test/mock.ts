@@ -10,6 +10,7 @@
 import fixtures from "./fixtures.json";
 import { fixtureViews } from "./fixtureviews";
 import type { Backend, TakeHandlers } from "../src/api";
+import { type AutoContext, type AutoDay, MockSession, mockHome, newDay } from "./mockauto";
 import type { ItemChange, Library, LibraryPiece, PieceView, Profiles, Query, Review, Saved, SegmentSummary, SegmentView, TakeResult, TakeSummary } from "../src/types";
 
 interface FixtureTake {
@@ -41,8 +42,17 @@ export function mockBackend(): Backend {
     tempos: Map<number, number>;
     /** Practice status of each piece set, by library piece id. */
     statuses: Map<number, LibraryPiece["status"]>;
+    /** Auto schedule: today's skips and what was played, and the session under way. */
+    day: AutoDay;
+    session: MockSession | null;
   }
-  const fresh = () => ({ archived: new Set<number>(), tempos: new Map<number, number>(), statuses: new Map<number, LibraryPiece["status"]>() });
+  const fresh = () => ({
+    archived: new Set<number>(),
+    tempos: new Map<number, number>(),
+    statuses: new Map<number, LibraryPiece["status"]>(),
+    day: newDay(),
+    session: null as MockSession | null,
+  });
   const profiles: MockProfile[] = [{ id: "default", name: "Default", added: new Set(["schumann-op68-18"]), recorded: [], reviews: new Map(), imported: true, ...fresh() }];
   let open = profiles[0];
   const listing = (): Profiles => ({
@@ -98,7 +108,9 @@ export function mockBackend(): Backend {
           });
         const piece_id = pieceIdOf(p, index, added);
         const status = (piece_id !== null && open.statuses.get(piece_id)) || p.status;
-        return { ...p, added, piece_id, status, groups, ...progress(groups.flatMap((g) => g.variants)) };
+        // Archived segments are listed apart, to be restored.
+        const archived = (added ? p.groups : []).filter((g) => open.archived.has(g.id)).map((g) => g.variants.find((v) => v.id === g.id) ?? g.variants[0]);
+        return { ...p, added, piece_id, status, groups, archived, ...progress(groups.flatMap((g) => g.variants)) };
       });
     const tags = new Map<string, number>();
     for (const t of pieces.flatMap((p) => p.tags)) tags.set(t, (tags.get(t) ?? 0) + 1);
@@ -142,7 +154,33 @@ export function mockBackend(): Backend {
 
   const summary = (t: FixtureTake): TakeSummary => ({ ...t.result.take, labelled: open.reviews.has(t.saved.take_id) });
 
-  return {
+  /** Ids of takes made up, after the fixtures'. */
+  let madeUpIds = 1000;
+  const madeUp = (segment: number, wait: boolean): FixtureTake => {
+    const graded = pool.filter((t) => t.result.evaluation.outcome.status === "graded");
+    const from = wait ? pool.find((t) => t.result.evaluation.outcome.status !== "graded")! : graded[madeUpIds % graded.length];
+    const id = ++madeUpIds;
+    const copy = JSON.parse(JSON.stringify(from)) as FixtureTake;
+    copy.segment = segment;
+    copy.saved.take_id = id;
+    copy.result.take.id = id;
+    copy.result.take.segment_id = segment;
+    copy.result.headline = copy.result.headline.replace(/^Take \d+/, `Take ${id}`);
+    return copy;
+  };
+
+  const auto: AutoContext = {
+    library,
+    take(id) {
+      const t = open.recorded.find((x) => x.saved.take_id === id);
+      return t && { segment: t.segment, grade: t.result.take.grade };
+    },
+    setTargetTempo: (id, bpm) => backend.setTargetTempo(id, bpm),
+    archiveSegment: (id) => backend.archiveSegment(id),
+    minutes: () => ({ week: 42 + open.recorded.length * 0.5, today: open.recorded.length * 0.5 }),
+  };
+
+  const backend: Backend = {
     async library(): Promise<Library> {
       // As the backend: each library sent has a version of its own, and
       // a search arranges the one sent last.
@@ -198,7 +236,10 @@ export function mockBackend(): Backend {
       // Kept for the end-to-end test.
       (window as unknown as { lastTake?: unknown }).lastTake = req;
       const s = await this.segment(req.segment);
-      const take = pool.find((t) => t.segment === req.segment && !open.recorded.includes(t));
+      // The fixtures' takes first; after them, in an Auto-schedule
+      // session, one made up from a fixture take (an ungraded one for wait
+      // mode), so the session can go on.
+      const take = pool.find((t) => t.segment === req.segment && !open.recorded.includes(t)) ?? (open.session ? madeUp(req.segment, req.wait) : undefined);
       const beat = (s.cue.beat * s.target_bpm) / (req.tempo ?? s.target_bpm) * 1000;
       const timers: number[] = [];
       const at = (ms: number, f: () => void) => timers.push(window.setTimeout(f, ms));
@@ -326,7 +367,28 @@ export function mockBackend(): Backend {
     async onTake(h) {
       handlers = h;
     },
+    async autoHome() {
+      return mockHome(auto, open.day);
+    },
+    async sessionStart(minutes) {
+      if (!(minutes > 0 && minutes <= 240)) throw new Error(`a session lasts between a minute and four hours, not ${minutes} minutes`);
+      open.session = new MockSession(auto, open.day, minutes);
+      return open.session.show();
+    },
+    async sessionView() {
+      return open.session ? open.session.show() : null;
+    },
+    async sessionAct(action) {
+      if (!open.session) throw new Error("No Auto-schedule session is under way.");
+      // Kept for the end-to-end test.
+      ((globalThis as { sessionActions?: unknown[] }).sessionActions ??= []).push(action);
+      return open.session.act(action);
+    },
+    async sessionFinish() {
+      open.session = null;
+    },
   };
+  return backend;
 }
 
 /** The onsets of a segment in playing order, from its note table: each

@@ -201,9 +201,30 @@ input[type="checkbox"]:checked::after {
     "keys";
 }
 
-#app[data-screen="library"] > :is(#topbar, #stage, #panel),
-#app[data-screen="practice"] > #library {
+#app[data-screen="auto"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "auto"
+    "keys";
+}
+
+#app[data-screen="library"] > :is(#topbar, #stage, #panel, #auto),
+#app[data-screen="auto"] > :is(#topbar, #stage, #panel, #library),
+#app[data-screen="practice"] > :is(#library, #auto) {
   display: none;
+}
+
+#auto {
+  grid-area: auto;
+  overflow-y: auto;
+  padding: 20px 24px 32px;
+}
+
+#auto > * {
+  max-width: 1180px;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 #app.focus {
@@ -1988,4 +2009,303 @@ button:disabled {
 .ghost.uneven {
   text-align: left;
   font-size: 0.85rem;
+}
+
+/* ------------------------------------------------------- practice status */
+
+/* A piece card, with its practice status under it once added. */
+.piece-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.piece-card > .piece {
+  flex: 1;
+}
+
+.piece-card.with-status > .piece {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.piece-card > .status-control {
+  border-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.status-control > button {
+  font-size: 0.85rem;
+}
+
+.status-control.compact > button {
+  padding: 4px 8px;
+}
+
+.topbar-row > .status-control {
+  flex: none;
+  width: 290px;
+}
+
+@media (max-width: 900px) {
+  .topbar-row > .status-control {
+    width: 220px;
+  }
+}
+
+.segment-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+button.armed {
+  border-color: var(--again);
+  color: var(--again);
+}
+
+/* ----------------------------------------------------------- auto schedule */
+
+/* Auto schedule · Free play, in the heads of both home screens. */
+.library-head > .segmented {
+  flex: none;
+  width: 300px;
+}
+
+.auto-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.auto-card {
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.auto-card h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.auto-card h3 {
+  margin: 4px 0 0;
+  font-size: 0.95rem;
+}
+
+.auto-card p {
+  margin: 0;
+}
+
+.auto-card.start,
+.auto-card.end {
+  border-color: var(--accent);
+}
+
+.auto-card.pieces {
+  grid-column: 1 / -1;
+}
+
+.start-session {
+  min-height: 56px;
+  font-size: 1.1rem;
+}
+
+.empty-state {
+  background: var(--tint);
+}
+
+.health-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.health-cell {
+  display: grid;
+  gap: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.health-cell strong {
+  font-size: 1.6rem;
+  line-height: 1.1;
+}
+
+.health-cell.health-learning strong {
+  color: var(--hard);
+}
+
+.health-cell.health-solid strong {
+  color: var(--good);
+}
+
+.health-cell.health-needs_refresh strong {
+  color: var(--easy);
+}
+
+.health-cell.minutes strong {
+  font-size: 1.25rem;
+}
+
+.auto-pieces {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.auto-pieces li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.auto-piece-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.auto-pieces .status-control {
+  flex: none;
+  width: 290px;
+}
+
+.extras {
+  display: grid;
+  gap: 8px;
+}
+
+.extra {
+  display: grid;
+  gap: 2px;
+  min-height: 56px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  text-align: left;
+}
+
+@media (hover: hover) {
+  .extra:hover {
+    border-color: var(--accent);
+  }
+}
+
+@media (max-width: 900px) {
+  .auto-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .health-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .library-head {
+    flex-wrap: wrap;
+  }
+}
+
+/* A session's bar above the score: the time left and how much is used. */
+.session-meta {
+  display: grid;
+  justify-items: end;
+  flex: none;
+}
+
+.session-clock {
+  font-weight: 800;
+  font-size: 1.1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-progress {
+  height: 4px;
+  margin: 0 -16px;
+  background: var(--line);
+}
+
+.session-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 1s linear;
+}
+
+.step-card {
+  display: grid;
+  gap: 4px;
+  border-left: 4px solid var(--accent);
+}
+
+.step-card.kind-cold_review,
+.step-card.kind-probe {
+  border-left-color: var(--easy);
+}
+
+.step-card.kind-repair {
+  border-left-color: var(--again);
+}
+
+.step-card.kind-play_through {
+  border-left-color: var(--good);
+}
+
+.step-what {
+  font-weight: 800;
+  font-size: 1.1rem;
+}
+
+.step-why {
+  line-height: 1.35;
+}
+
+.session-toggles {
+  display: grid;
+  gap: 6px;
+}
+
+.chips.ladder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chips.ladder .chip-toggle {
+  min-height: var(--tap);
+  padding: 4px 12px;
+}
+
+.session-tempo {
+  max-width: 260px;
+}
+
+.session-escape {
+  flex-wrap: wrap;
+}
+
+button.secondary {
+  min-height: var(--tap);
+  border: 2px solid var(--accent);
+  border-radius: 10px;
+  background: none;
+  color: var(--accent);
+  font-weight: 800;
+}
+
+button.wide {
+  width: 100%;
 }

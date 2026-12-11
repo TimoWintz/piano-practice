@@ -2,6 +2,7 @@
 // and setScreen, through which every change of phase or screen goes.
 
 import type { Backend } from "./api";
+import { renderAuto } from "./auto";
 import { loadFilter } from "./catalogue";
 import { $, h } from "./dom";
 import { VirtualPiano } from "./keys";
@@ -13,7 +14,7 @@ import { ScoreView } from "./score";
 import { loadSettings, storageGet } from "./storage";
 import { Synth } from "./synth";
 import { clearWait, updateRecording } from "./take";
-import type { Library, Ports, Profiles, SegmentView, TakeSummary } from "./types";
+import type { Home, Library, Ports, Profiles, SegmentView, SessionView, TakeSummary } from "./types";
 
 export const state = {
   api: null as unknown as Backend,
@@ -25,7 +26,22 @@ export const state = {
   shown: [] as number[],
   /** The library's level, tag and order controls are shown. */
   filtersOpen: false,
-  screen: "library" as Screen,
+  /** Auto schedule (the planner picks) or Free play (the player does). */
+  mode: "auto" as "auto" | "free",
+  /** Auto schedule's home: repertoire health and weekly minutes. */
+  home: null as Home | null,
+  /** The Auto-schedule session under way, as last sent, and when (for
+   * its clock). */
+  session: null as SessionView | null,
+  sessionAt: 0,
+  /** The minutes picked for the next session; kept between runs. */
+  budget: Number(storageGet("budget") ?? 15) || 15,
+  /** The step's metronome and wait mode, as the planner suggested them or
+   * the player switched them, for the step they were set for. */
+  stepOpts: null as { key: string; metronome: boolean; wait: boolean } | null,
+  /** A session request is on its way: its buttons wait. */
+  sessionBusy: false,
+  screen: "auto" as Screen,
   view: null as SegmentView | null,
   ports: null as Ports | null,
   portsError: null as string | null,
@@ -94,7 +110,14 @@ export function setScreen(s: Screen) {
   state.screen = s;
   $("app").dataset.screen = s;
   if (s === "library") renderLibrary();
+  else if (s === "auto") renderAuto();
   else renderTopbar();
+}
+
+/** Whether an Auto-schedule session is under way: the practice screen is
+ * its wrapper. */
+export function inSession(): boolean {
+  return state.mode === "auto" && state.session !== null;
 }
 
 export function fail(e: unknown) {

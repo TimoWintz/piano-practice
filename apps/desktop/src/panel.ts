@@ -1,6 +1,7 @@
 // The panel beside the score: what it shows in each phase, and before a
 // take, the hand and tempo variants, where it starts, and the take's options.
 
+import { sessionPanel, sessionTakeOptions } from "./auto";
 import { tagLabel } from "./catalogue";
 import { $, barsLabel, capitalize, credit, gradeChip, gradeDot, h, holdButton, segmented, stopHold } from "./dom";
 import { syncKeyboard } from "./keyboard";
@@ -10,6 +11,7 @@ import { currentGroup, selectSegment } from "./practice";
 import { openTake, reportPanel } from "./review";
 import { openSettings } from "./settings";
 import { score, state } from "./state";
+import { segmentControls } from "./status";
 import { type Settings, storageSet } from "./storage";
 import { recordingPanel, startTake, stopButton } from "./take";
 import type { Hands } from "./types";
@@ -32,7 +34,8 @@ export function renderPanel() {
       el.append(...previewPanel(p));
       break;
     case "ready":
-      el.append(...readyPanel());
+      // In a session, the step and its escape hatches.
+      el.append(...(sessionTakeOptions() ? sessionPanel() : readyPanel()));
       break;
     case "starting":
       el.append(h("div", { class: "recbar" }, h("span"), h("div", { class: "big-status" }, "Opening the piano…"), stopButton()));
@@ -161,6 +164,7 @@ export function readyPanel(): Node[] {
       ),
     );
   }
+  out.push(...segmentControls());
   out.push(...credit(v.credit));
   return out;
 }

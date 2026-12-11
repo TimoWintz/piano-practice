@@ -3,6 +3,7 @@
 
 import { $, h } from "./dom";
 import { releaseKeys } from "./keyboard";
+import { refreshHome } from "./auto";
 import { refreshLibrary } from "./library";
 import { isFocus } from "./phase";
 import { reviewSaving } from "./review";
@@ -12,8 +13,10 @@ import type { Profiles } from "./types";
 
 /** On the pieces screen, whose pieces they are; tapping it opens Profiles. */
 export function renderProfileButton() {
-  const el = document.getElementById("library-profile");
-  if (!el) return;
+  for (const el of document.querySelectorAll<HTMLElement>("#library-profile, #auto-profile")) profileButton(el);
+}
+
+function profileButton(el: HTMLElement) {
   el.innerHTML = "";
   const name = state.library?.profile;
   if (!name) return;
@@ -135,14 +138,18 @@ export async function changeProfile(act: () => Promise<Profiles>) {
   state.tempo = null;
   setPhase({ kind: "empty" });
   state.library = null;
+  // The session and the home were the other profile's.
+  state.session = null;
+  state.home = null;
   closeProfiles(false);
-  setScreen("library");
+  setScreen(state.mode === "auto" ? "auto" : "library");
   try {
     await refreshLibrary();
+    if (state.mode === "auto") await refreshHome();
   } catch (e) {
     fail(e);
   }
-  document.querySelector<HTMLElement>("#library .profile-open")?.focus();
+  document.querySelector<HTMLElement>(`#${state.mode === "auto" ? "auto" : "library"} .profile-open`)?.focus();
 }
 
 export async function saveProfileName() {
