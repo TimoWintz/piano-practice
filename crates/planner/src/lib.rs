@@ -24,6 +24,17 @@
 //! most [`tuning::CLOSER_MAX_SHARE`] of the budget). When [`Session::next`]
 //! returns `None`, [`Session::ended`] says why ([`End`]).
 //!
+//! A session that runs dry with time left ([`End::NothingToOffer`]) offers
+//! optional extras ([`Session::extras`]): a play-through, more warm
+//! practice on segments in acquisition, or one more new segment beyond the
+//! daily caps. They are never cold reviews, and never start on their own:
+//! the player picks one ([`Session::pick`]), and it runs like any step.
+//!
+//! `Next item` skips an item for the practice day. The planner keeps no
+//! state between sessions: the caller persists the day's skips
+//! ([`Session::skipped`]) and passes them to every session it starts that
+//! day ([`Session::with_skipped`]).
+//!
 //! # Ranking
 //!
 //! Only pieces that are `Active` (new segments, acquisition and reviews) or
@@ -94,6 +105,9 @@ pub enum Phase {
     Opener,
     Core,
     Closer,
+    /// An optional extra the player picked after the session ran dry
+    /// ([`Session::extras`]).
+    Extra,
 }
 
 /// The next thing to play.
@@ -138,7 +152,10 @@ pub enum End {
     /// The play-through closer was the last step.
     Closed,
     /// Time is left, but nothing is worth offering: nothing due, nothing
-    /// to learn in Active pieces (or too little time for what is).
+    /// to learn in Active pieces (or too little time for what is). If the
+    /// session ran dry this way, [`Session::extras`] lists what the player
+    /// may still pick. A closer offered because the core ran dry ends the
+    /// session this way too, not as [`End::Closed`].
     NothingToOffer,
 }
 
@@ -181,10 +198,13 @@ pub struct Session {
     started: DateTime<Utc>,
     block: Option<Block>,
     done: Vec<Done>,
-    /// Base items skipped (`Next item`).
+    /// Base items skipped for today (`Next item`), this session's and those
+    /// carried in ([`Session::with_skipped`]).
     skipped: BTreeSet<i64>,
     /// The closer has been offered: the session ends after it.
     closed: bool,
+    /// The core ran out of material before the budget was spent.
+    ran_dry: bool,
     /// The practice day the session belongs to, fixed at its first step,
     /// so a session crossing the day boundary keeps its caps and its cold
     /// reviews.
@@ -244,21 +264,26 @@ impl Session {
             done: Vec::new(),
             skipped: BTreeSet::new(),
             closed: false,
+            ran_dry: false,
             day: None,
             played: Vec::new(),
             ended: None,
         }
     }
 
-    /// Carry the items skipped in an earlier session of the same practice
-    /// day ([`Session::skipped`]) into this one: `Next item` is for today.
+    /// The items skipped for today in earlier sessions of the same practice
+    /// day. `Next item` skips an item for the rest of the practice day, but
+    /// the planner keeps no state between sessions: the caller must persist
+    /// the day's skips ([`Session::skipped`]) and pass them in here to every
+    /// session it starts that practice day.
     pub fn with_skipped(mut self, items: impl IntoIterator<Item = i64>) -> Session {
         self.skipped.extend(items);
         self
     }
 
-    /// The base items skipped so far, to carry into a later session of the
-    /// same practice day.
+    /// The base items skipped for today: those passed in
+    /// ([`Session::with_skipped`]) and those skipped in this session. The
+    /// caller persists them for the rest of the practice day.
     pub fn skipped(&self) -> &BTreeSet<i64> {
         &self.skipped
     }
@@ -299,10 +324,15 @@ impl Session {
             }
             self.finish_block();
         }
-        let end = if self.closed {
+        let end = if self.closed && !self.ran_dry {
             Some(End::Closed)
         } else if remaining < MIN_STEP_SECS {
             Some(End::BudgetSpent)
+        } else if self.ran_dry {
+            // Run dry (perhaps closing early, for want of anything else):
+            // from here on the player picks extras, nothing starts on its
+            // own.
+            Some(End::NothingToOffer)
         } else {
             None
         };
@@ -310,15 +340,17 @@ impl Session {
             self.ended = end;
             return None;
         }
-        let Some((c, phase)) = self.choose(l, remaining) else {
+        let Some((c, phase, dry)) = self.choose(l, remaining) else {
             // Something to offer that no longer fits, or nothing at all.
             self.ended = Some(if self.candidates(l).is_empty() {
+                self.ran_dry = true;
                 End::NothingToOffer
             } else {
                 End::BudgetSpent
             });
             return None;
         };
+        self.ran_dry |= dry;
         self.ended = None;
         self.closed |= phase == Phase::Closer;
         self.block = Some(Block {
@@ -377,10 +409,77 @@ impl Session {
         }
     }
 
-    /// `Next item`: leave an item (or the item a variant belongs to) for
-    /// the rest of the session, and ends its block if it is under way. To
-    /// keep it out for the rest of the practice day, carry
-    /// [`Session::skipped`] into the day's next session
+    /// Optional extras the player may pick once the session has run dry
+    /// ([`End::NothingToOffer`]) with time left: never offered on their
+    /// own, and never a cold review. In order:
+    ///
+    /// - a play-through (the closer's candidate);
+    /// - more warm practice on each segment in acquisition;
+    /// - one more new segment beyond the daily caps, the next in score
+    ///   order of an Active piece.
+    ///
+    /// Empty otherwise. Start one with [`Session::pick`].
+    pub fn extras(&self, l: &Learner) -> Vec<PlanStep> {
+        let remaining = self.remaining_secs(l.at().now);
+        if self.ended != Some(End::NothingToOffer) || remaining < MIN_STEP_SECS {
+            return Vec::new();
+        }
+        let today = self.today(l);
+        let mut out = Vec::new();
+        out.extend(self.closer(l, remaining, &[]));
+        out.extend(
+            l.items()
+                .filter(|i| {
+                    self.schedulable(l, i)
+                        && i.regime == Regime::Acquisition
+                        && l.piece_status(&i.piece) == PieceStatus::Active
+                })
+                .filter_map(|i| acquisition(l, today, i, None)),
+        );
+        if let Some(item) = self.next_new(l, false).and_then(|id| l.item(id)) {
+            let p = if self.exposed(item) {
+                None
+            } else {
+                probe(item)
+            };
+            out.extend(p.or_else(|| acquisition(l, today, item, None)));
+        }
+        out.iter()
+            .filter(|c| c.take_secs <= remaining && c.kind != Kind::ColdReview)
+            .map(|c| self.offer(l, c, Phase::Extra))
+            .collect()
+    }
+
+    /// Start an extra from [`Session::extras`]: it then runs like any step
+    /// (a mini-block included), through [`Session::next`] and
+    /// [`Session::record`]. When it is over, `next` returns `None` again
+    /// and [`Session::extras`] offers what is left. Returns the step to
+    /// play, or `None` if `extra` is not on offer now.
+    pub fn pick(&mut self, l: &Learner, extra: &PlanStep) -> Option<PlanStep> {
+        let offered = self.extras(l);
+        let step = offered
+            .into_iter()
+            .find(|s| s.base_id == extra.base_id && s.kind == extra.kind)?;
+        let item = l.item(step.base_id)?;
+        self.closed |= step.kind == Kind::PlayThrough;
+        self.ended = None;
+        self.block = Some(Block {
+            base: step.base_id,
+            piece: item.piece.clone(),
+            kind: step.kind,
+            phase: Phase::Extra,
+            start: step.step,
+            chosen: None,
+            takes: 0,
+            agains_in_row: 0,
+        });
+        Some(step)
+    }
+
+    /// `Next item`: skip an item (or the item a variant belongs to) for
+    /// today, ending its block if it is under way. It stays out of this
+    /// session; for the rest of the practice day, the caller persists
+    /// [`Session::skipped`] and passes it to each later session that day
     /// ([`Session::with_skipped`]).
     pub fn skip(&mut self, l: &Learner, item_id: i64) {
         let Some((base, _)) = l.base_of(item_id) else {
@@ -524,7 +623,7 @@ impl Session {
                 return None;
             }
         }
-        let room = if b.phase == Phase::Closer {
+        let room = if matches!(b.phase, Phase::Closer | Phase::Extra) {
             remaining
         } else {
             remaining - self.closer_reserve(l)
@@ -548,8 +647,12 @@ impl Session {
             )
     }
 
-    /// Every step the planner could offer now.
-    fn candidates(&self, l: &Learner) -> Vec<Candidate> {
+    /// The new segment to start, if any: the next in score order of the
+    /// Active piece with the least on its ladder, then the one that started
+    /// something longest ago, so every piece gets its turn. With `caps`,
+    /// within the daily and concurrent caps on new material; without, one
+    /// more beyond them (an extra).
+    fn next_new(&self, l: &Learner, caps: bool) -> Option<i64> {
         let today = self.today(l);
         let acquiring = |piece: Option<&str>| {
             l.items()
@@ -577,24 +680,26 @@ impl Session {
                 })
                 .count()
         };
-        // The new segment to start, if any: the next in score order of the
-        // Active piece with the least on its ladder, then the one that
-        // started something longest ago, so every piece gets its turn.
-        let new = if acquiring(None) < MAX_ACQUIRING && new_today(None) < NEW_PER_DAY {
-            let pieces: BTreeSet<&str> = l
-                .items()
-                .filter(|i| l.piece_status(&i.piece) == PieceStatus::Active)
-                .map(|i| i.piece.as_str())
-                .collect();
-            pieces
-                .into_iter()
-                .filter(|p| new_today(Some(p)) < NEW_PER_PIECE_PER_DAY)
-                .filter_map(|p| Some((p, self.first_new_of_piece(l, p)?)))
-                .min_by_key(|(p, _)| (acquiring(Some(p)), started(p), new_today(Some(p)), *p))
-                .map(|(_, id)| id)
-        } else {
-            None
-        };
+        if caps && (acquiring(None) >= MAX_ACQUIRING || new_today(None) >= NEW_PER_DAY) {
+            return None;
+        }
+        let pieces: BTreeSet<&str> = l
+            .items()
+            .filter(|i| l.piece_status(&i.piece) == PieceStatus::Active)
+            .map(|i| i.piece.as_str())
+            .collect();
+        pieces
+            .into_iter()
+            .filter(|p| !caps || new_today(Some(p)) < NEW_PER_PIECE_PER_DAY)
+            .filter_map(|p| Some((p, self.first_new_of_piece(l, p)?)))
+            .min_by_key(|(p, _)| (acquiring(Some(p)), started(p), new_today(Some(p)), *p))
+            .map(|(_, id)| id)
+    }
+
+    /// Every step the planner could offer now.
+    fn candidates(&self, l: &Learner) -> Vec<Candidate> {
+        let today = self.today(l);
+        let new = self.next_new(l, true);
 
         let mut out = Vec::new();
         for item in l.items().filter(|i| self.schedulable(l, i)) {
@@ -647,8 +752,9 @@ impl Session {
             .map(|i| i.id)
     }
 
-    /// The next block to start, and its phase.
-    fn choose(&self, l: &Learner, remaining: f64) -> Option<(Candidate, Phase)> {
+    /// The next block to start, its phase, and whether the core has run
+    /// dry (a closer offered for want of anything else).
+    fn choose(&self, l: &Learner, remaining: f64) -> Option<(Candidate, Phase, bool)> {
         let all = self.candidates(l);
 
         // The cold reviews wanted today: never two sharing bars. A whole
@@ -683,7 +789,7 @@ impl Session {
                 .map(|c| (c.retrievability.unwrap_or(-1.0), *c))
                 .max_by(|(ra, a), (rb, b)| by_score(*ra, *rb, b.base, a.base));
             if let Some((_, c)) = opener {
-                return Some(((*c).clone(), Phase::Opener));
+                return Some(((*c).clone(), Phase::Opener, false));
             }
         }
 
@@ -693,7 +799,7 @@ impl Session {
         let reserve = self.closer_reserve(l);
         if remaining <= CLOSER_WINDOW_SECS.max(reserve) {
             if let Some(c) = self.closer(l, remaining, &wanted) {
-                return Some((c, Phase::Closer));
+                return Some((c, Phase::Closer, false));
             }
         }
         let room = remaining - reserve;
@@ -729,7 +835,7 @@ impl Session {
         let Some(best) = best else {
             return self
                 .closer(l, remaining, &wanted)
-                .map(|c| (c, Phase::Closer));
+                .map(|c| (c, Phase::Closer, true));
         };
         // Cold reviews before any warm-up of their bars.
         let first = if best.cold() {
@@ -741,7 +847,7 @@ impl Session {
                 .find(|w| w.overlaps(best) && w.est_secs <= room)
                 .unwrap_or(best)
         };
-        Some((first.clone(), Phase::Core))
+        Some((first.clone(), Phase::Core, false))
     }
 
     /// The seconds the core leaves free for the closer: the length of the
@@ -813,6 +919,7 @@ impl Session {
                 (s, kind, format!("{} · {s} (chosen)", label(kind)))
             }
             None if phase == Phase::Opener => (c.step, c.kind, format!("Opener · {}", c.reason)),
+            None if phase == Phase::Extra => (c.step, c.kind, format!("Extra · {}", c.reason)),
             None => (c.step, c.kind, c.reason.clone()),
         };
         // The variant to play: the step's, or the nearest the segment has;

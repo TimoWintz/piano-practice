@@ -834,3 +834,108 @@ fn a_long_whole_piece_still_closes_the_session() {
     let last = steps.last().unwrap();
     assert_eq!((last.kind, last.base_id), (Kind::PlayThrough, chain));
 }
+
+/// Run a session to its end; returns it.
+fn run_dry(sim: &mut Sim, minutes: f64) -> Session {
+    let mut s = Session::new(minutes, sim.now);
+    let mut grade = player();
+    while let Some(step) = s.next(&sim.learner()) {
+        let r = grade(&sim.learner(), &step);
+        sim.play(&mut s, &step, r);
+    }
+    s
+}
+
+#[test]
+fn a_small_library_offers_extras_once_it_runs_dry() {
+    let mut sim = Sim::new();
+    let p = sim.piece("p", PieceStatus::Active, 2, true);
+    for &seg in &sim.pieces[p].segments.clone() {
+        learnt(&mut sim, seg, 1);
+    }
+    let chain = sim.pieces[p].chain.unwrap();
+    sim.take(chain, Some(Good), true, Guidance::None);
+    // The next day nothing is due and nothing is left to learn.
+    sim.go_to_day(2);
+    let mut s = run_dry(&mut sim, 15.0);
+    assert_eq!(s.ended(), Some(planner::End::NothingToOffer));
+    assert!(s.remaining_secs(sim.now) > 60.0);
+    let l = sim.learner();
+    let extras = s.extras(&l);
+    assert!(!extras.is_empty());
+    assert!(extras
+        .iter()
+        .all(|e| e.phase == Phase::Extra && e.reason.starts_with("Extra · ")));
+    assert!(
+        extras.iter().all(|e| e.kind != Kind::ColdReview),
+        "{extras:?}"
+    );
+    let play = extras.iter().find(|e| e.kind == Kind::PlayThrough).unwrap();
+    // Picked, it runs through the normal flow, and the session ends again.
+    let step = s.pick(&l, play).unwrap();
+    assert_eq!(next(&sim, &mut s), Some(step.clone()));
+    sim.play(&mut s, &step, Some(Good));
+    assert_eq!(next(&sim, &mut s), None);
+    assert_eq!(s.ended(), Some(planner::End::NothingToOffer));
+    // Nothing is picked for the player.
+    assert_eq!(next(&sim, &mut s), None);
+}
+
+#[test]
+fn extras_are_only_offered_once_the_session_runs_dry() {
+    let mut sim = Sim::new();
+    sim.piece("p", PieceStatus::Active, 4, false);
+    let mut s = Session::new(15.0, sim.now);
+    let first = next(&sim, &mut s).unwrap();
+    assert!(s.extras(&sim.learner()).is_empty());
+    assert!(s.pick(&sim.learner(), &first).is_none());
+}
+
+#[test]
+fn extras_never_include_cold_reviews() {
+    let mut sim = Sim::new();
+    let m = sim.piece("m", PieceStatus::Maintaining, 3, true);
+    for &seg in &sim.pieces[m].segments.clone() {
+        learnt(&mut sim, seg, 1);
+    }
+    // Reviewed the day before: well known, not due, so nothing to review.
+    sim.go_to_day(2);
+    let s = run_dry(&mut sim, 15.0);
+    assert_eq!(s.ended(), Some(planner::End::NothingToOffer));
+    let extras = s.extras(&sim.learner());
+    assert!(
+        extras.iter().all(|e| !e.cold || e.kind == Kind::Probe),
+        "{extras:?}"
+    );
+    assert!(extras.iter().all(|e| e.kind != Kind::ColdReview));
+}
+
+#[test]
+fn the_new_segment_extra_is_next_in_score_order() {
+    let mut sim = Sim::new();
+    let p = sim.piece("p", PieceStatus::Active, 5, false);
+    let segs = sim.pieces[p].segments.clone();
+    // Today's two new segments, both clean probes straight into retention.
+    learnt(&mut sim, segs[0], 1);
+    learnt(&mut sim, segs[1], 1);
+    let mut s = run_dry(&mut sim, 15.0);
+    assert_eq!(s.ended(), Some(planner::End::NothingToOffer));
+    let l = sim.learner();
+    let extras = s.extras(&l);
+    let new: Vec<_> = extras.iter().filter(|e| e.kind == Kind::Probe).collect();
+    assert_eq!(new.len(), 1, "{extras:?}");
+    assert_eq!(new[0].base_id, segs[2]);
+    assert_eq!(new[0].reason, "Extra · New segment · cold probe");
+    // Picked and played, the segment is on the ladder. Nothing starts on
+    // its own: warm practice on it is the next extra on offer.
+    let step = s.pick(&l, new[0]).unwrap();
+    sim.play(&mut s, &step, Some(Hard));
+    assert_eq!(next(&sim, &mut s), None);
+    let extras = s.extras(&sim.learner());
+    let more = extras.iter().find(|e| e.kind == Kind::Acquisition).unwrap();
+    assert_eq!(more.base_id, segs[2]);
+    assert!(!more.cold);
+    // And the next new segment beyond the caps is the one after.
+    let new: Vec<_> = extras.iter().filter(|e| e.kind == Kind::Probe).collect();
+    assert_eq!(new[0].base_id, segs[3]);
+}
