@@ -1,8 +1,13 @@
 # piano-practice
 
-A piano practice app that grades MIDI performances against a score and, in
-later milestones, schedules practice with a spaced-repetition memory model.
+A piano practice app that grades MIDI performances against a score and
+schedules practice with a spaced-repetition memory model.
 See [docs/DESIGN.md](docs/DESIGN.md) for the design.
+
+**Milestone 2** adds scheduling: the desktop app opens on **Auto
+schedule**, which fills the time you have today, and keeps **Free play**
+beside it; `piano status`, `piano plan` and `piano piece status` inspect
+and steer it from the command line (see *Auto schedule* below).
 
 This is **milestone 1**, now done and validated: load a MusicXML piece,
 pick a segment, capture or replay a take, and get a report that locates
@@ -55,7 +60,9 @@ The window is made for a touchscreen as much as for a mouse: large
 buttons, no typing except in the optional search box, and several fingers
 at once on the on-screen piano.
 
-The window has two screens, so that each shows only what it is for.
+The window has two modes over one log, switched at the top of their home
+screens: **Auto schedule** (where it opens, see below) and **Free play**.
+Free play has two screens, so that each shows only what it is for.
 **The pieces** come first: every piece in the repertoire, as cards, with
 a search box and, folded behind **Filters**, level, tag and order. Tapping
 a piece not added yet previews it: its score, with the segments adding it
@@ -202,6 +209,53 @@ desktop app starts.
 
 See [repertoire/README.md](repertoire/README.md) for the sources, licences
 and what the practice editions leave out.
+
+## Auto schedule
+
+Auto schedule practises only the pieces you mark **Active** (new segments
+are started, learnt ones reviewed) or **Maintaining** (reviews only). A
+piece is **Paused** (Free play only) until you say otherwise: set it on
+the piece's card or above its score in Free play, on the Auto-schedule
+home, or with `piano piece status schumann-op68-18 active`.
+
+The home screen asks how long you have (10, 15, 20 or 30 minutes) and
+shows the repertoire's health (learning, solid, needs refresh) and your
+minutes this week; there are no streaks and no overdue counts. **Start
+session** hands over to the planner: each step opens on the score with
+why it was chosen now, the time left above it and the takes so far.
+
+- A **cold review** is one unguided pass, no metronome. A **new segment**
+  starts with a cold probe at both hands, full tempo; if it goes well it
+  is learnt already. **Start on ladder** skips the probe.
+- **Learning** and **repair** steps run short mini-blocks on the ladder
+  (right hand, left hand, both hands, at 60, 80 and 100 %), with the
+  metronome on. **Step down**, **Step up** or a step of the ladder change
+  it for the block.
+- **Wait mode** is switched on when the planner suggests it (a 60 % take
+  that fell apart); a completed wait-mode pass brings back the timed 60 %
+  step. Metronome and wait mode can always be switched.
+- **Next item** skips the item for the rest of the practice day (until
+  4 a.m.), in every session that day. The **target tempo** `−`/`+` and
+  **Archive segment** re-plan at once.
+- After each take its report shows; **Continue** goes on to what the
+  planner picks next, from the log as it now is.
+- The session ends with an optional **play-through** (a warm, graded take
+  with its report) or **Finish now**. If it runs out of things to do with
+  time left it says *All caught up for today* and offers extras (a
+  play-through, more warm practice, one more new segment), which start
+  only if you pick one.
+
+From the command line:
+
+```bash
+piano status                     # health, minutes this week, pieces, where each item stands
+piano status --all --json        # paused pieces' items too, as JSON
+piano plan --minutes 20          # what a 20-minute session would pick, and why
+piano piece status <piece> maintaining   # active, maintaining or paused; without one, shows it
+```
+
+`piano plan` imagines every take going well and writes nothing: a real
+session re-plans after every take.
 
 ## Use
 
@@ -354,13 +408,17 @@ crates/midi_io  timestamped takes, take files, live capture (midir)
 crates/eval     alignment, metrics, rating
 crates/store    append-only SQLite event log: pieces, items and their settings, takes
 crates/practice the loop both apps share: cue, capture, saving and labelling takes
+crates/learner  learning state rebuilt from the log: FSRS, the ladder, health
+crates/planner  time-budgeted Auto-schedule sessions: what to play next, and why
+crates/schedule Auto schedule for the apps: the session wrapper, day skips, status, plan
 apps/cli        the `piano` binary
 apps/desktop    the desktop app: Tauri 2, TypeScript, Verovio 6.4.1 (bundled)
 corpus/         replay corpus: scores, takes, annotated cases
 repertoire/     starter pieces: Mutopia sources, MusicXML, segments, build.py
 ```
 
-The `learner` and `planner` crates come with milestone 2.
+The window's TypeScript types are generated from the Rust ones; rewrite
+them with `UPDATE_BINDINGS=1 cargo test -p schedule --test bindings`.
 
 MusicXML is read with `roxmltree` instead of the `musicxml` crate named in the
 design. A small reader of our own makes it easier to report exactly which

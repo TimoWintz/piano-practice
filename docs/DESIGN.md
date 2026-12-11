@@ -126,7 +126,7 @@ The planner fills the time the learner has today, and nothing is ever shown as o
 - **Implicit credit.** Log which passages the player actually reached in a seam, chain or tune, including an end-of-session play-through. Those exposures determine which later attempts can count as cold. In the planner, recent indirect credit (for example, a clean whole-piece `all` chain review) discounts priority for covered component segments without mutating their direct FSRS review history.
 - **Re-entry after a break.** Continuous FSRS retrievability handles gaps naturally in Milestone 2. Later, a 3 to 5 minute diagnostic of cold plays near the edge of competence can update the model after long breaks, followed by a short consolidation phase before new material; beginners step back down the skill graph rather than resume where they stopped.
 - **No streaks.** Progress shows as repertoire health and weekly minutes, so a missed week does not read as failure.
-- **Transparent choices and escape hatches.** Each item shows why it was chosen now. Inside a session, the learner can skip an item for today (`Next item`), step up/down or pick a variant manually during an acquisition block, adjust the segment's target tempo inline, or archive an awkward segment. Later, the learner also sees their own retention for interleaved versus blocked passages.
+- **Transparent choices and escape hatches.** Each item shows why it was chosen now. Inside a session, the learner can skip an item for today (`Next item`), step up/down or pick a variant manually during an acquisition block, adjust the segment's target tempo inline, or archive an awkward segment. The planner keeps no state between sessions, so the day's skips are kept with the profile (outside the event log) and apply to every session that practice day. A session that runs out of material with time left says so and offers optional extras (a play-through, more warm practice, one more new segment); none starts on its own. Later, the learner also sees their own retention for interleaved versus blocked passages.
 - **N-of-1 experiments.** Some schedule choices are randomised within the user: interleaved versus blocked, short versus long spacing. A hierarchical model pools information across items and pieces.
 
 ### Session shape
@@ -210,6 +210,7 @@ piano/
     eval/     # alignment, metrics, rating mapping
     learner/  # fsrs wrapper, acquisition controller (tempo ladder)
     planner/  # session for a time budget, interleaving constraints
+    schedule/ # the apps' side of Auto schedule: session wrapper, day skips, status
     store/    # append-only SQLite event log, state recomputation
   apps/
     cli/      # milestone 1
