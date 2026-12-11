@@ -1468,6 +1468,33 @@ button:disabled {
   margin: 6px 0;
 }
 
+/* Report: a comment for the saved report, big enough for a finger. */
+.report-label {
+  display: block;
+  margin: 12px 0 4px;
+  font-weight: 700;
+}
+
+.report-comment {
+  display: block;
+  width: 100%;
+  min-height: calc(var(--tap) * 2);
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  font: inherit;
+  font-size: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--ink);
+  resize: vertical;
+}
+
+.report-saved code {
+  word-break: break-all;
+  font-size: 0.8rem;
+}
+
 /* The finding of a note or marker tapped on the score. */
 .finding.lit {
   animation: lit 1.6s ease-out;

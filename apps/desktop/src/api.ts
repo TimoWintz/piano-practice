@@ -20,6 +20,7 @@ import type {
   TakeResult,
   TakeSummary,
   Rating,
+  ReportSaved,
   Review,
 } from "./types";
 
@@ -54,6 +55,10 @@ export interface Backend {
   takeResult(takeId: number): Promise<TakeResult>;
   /** Save the player's review of a take; a null rating agrees with the evaluator's. */
   reviewTake(takeId: number, rating: Rating | null, disputed: number[], missed: Slip[]): Promise<Review>;
+  /** Write a take's report, with the player's comment, to a text file. */
+  reportTake(takeId: number, comment: string): Promise<ReportSaved>;
+  /** Open the folder of reports in the file manager. */
+  openReports(): Promise<void>;
   profiles(): Promise<Profiles>;
   /** Open another profile: its pieces, segments and takes. */
   switchProfile(id: string): Promise<Profiles>;
@@ -84,6 +89,8 @@ async function tauriBackend(): Promise<Backend> {
     takes: (segment) => invoke("takes", { segment }),
     takeResult: (takeId) => invoke("take_result", { takeId }),
     reviewTake: (takeId, rating, disputed, missed) => invoke("review_take", { takeId, rating, disputed, missed }),
+    reportTake: (takeId, comment) => invoke("report_take", { takeId, comment }),
+    openReports: () => invoke("open_reports"),
     profiles: () => invoke("profiles"),
     switchProfile: (id) => invoke("switch_profile", { id }),
     createProfile: (name) => invoke("create_profile", { name }),

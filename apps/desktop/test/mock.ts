@@ -287,6 +287,14 @@ export function mockBackend(): Backend {
       open.reviews.set(takeId, r);
       return r;
     },
+    async reportTake(takeId, comment) {
+      if (!open.recorded.some((x) => x.saved.take_id === takeId)) throw new Error(`no take ${takeId}`);
+      // The e2e test reads what the window sent.
+      ((globalThis as { mockReports?: { takeId: number; comment: string }[] }).mockReports ??= []).push({ takeId, comment });
+      const dir = "/home/player/.local/share/piano-practice/reports";
+      return { dir, path: `${dir}/take-${takeId}-${open.id}-20261210-101500.txt` };
+    },
+    async openReports() {},
     async profiles() {
       return listing();
     },

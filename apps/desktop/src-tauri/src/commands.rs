@@ -4,7 +4,7 @@
 //! window as `take:event`, then the take is evaluated and saved, and the
 //! window gets `take:saved` (or `take:error`). The window shows the report
 //! straight away, and the player can correct the grade or the findings
-//! (`review_take`).
+//! (`review_take`), or write a take's report to a file (`report_take`).
 //!
 //! Commands that read or write the log, or parse a score, run on a thread
 //! of their own (see [`blocking`]), not on the main thread, which draws the
@@ -24,6 +24,7 @@ use practice::labels::Annotated;
 use practice::pipeline::{self, load_segment};
 use practice::profiles::{self, Profile};
 use practice::repertoire;
+use practice::take_report::{self, ReportSaved};
 use practice::view::{piece_view, segment_view, PieceView, SegmentView};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -89,6 +90,31 @@ impl Log {
         self.writer.lock().map_err(err)
     }
 
+    /// Where the reports of this log's takes go: `reports` in the
+    /// profiles' directory, or beside the log `$PIANO_DB` names.
+    fn reports_dir(&self) -> PathBuf {
+        match &self.profile {
+            Some((dir, _)) => dir.join(REPORTS),
+            None => self
+                .path
+                .parent()
+                .map_or_else(|| PathBuf::from(REPORTS), |d| d.join(REPORTS)),
+        }
+    }
+
+    /// What a report's file name says the take belongs to: the profile's
+    /// id, or the stem of the log `$PIANO_DB` names.
+    fn report_tag(&self) -> String {
+        match &self.profile {
+            Some((_, p)) => p.id.clone(),
+            None => self
+                .path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        }
+    }
+
     /// The open profile's name, read from its log each time: the CLI may
     /// have renamed it.
     fn name(&self, st: &Store) -> anyhow::Result<String> {
@@ -111,6 +137,9 @@ fn open_store(path: &Path) -> anyhow::Result<Store> {
     // repertoire segments take the library's names and tempos.
     practice::open_log(path)
 }
+
+/// The folder of take reports.
+const REPORTS: &str = "reports";
 
 /// The file in the profiles' directory naming the profile used last.
 const LAST_PROFILE: &str = "last-profile";
@@ -479,6 +508,53 @@ pub async fn review_take(
         let log = state.log()?;
         let st = log.write()?;
         app::review_take(&st, take_id, rating, &disputed, missed).map_err(anyhow_err)
+    })
+    .await
+}
+
+/// Write a take's report to a text file for further analysis: the take's
+/// settings, the player's comment and grade, the full evaluation and the
+/// captured MIDI (see `practice::take_report`). A grade the player gives in
+/// the report is saved with `review_take` first, as any correction is.
+#[tauri::command]
+pub async fn report_take(app: AppHandle, take_id: i64, comment: String) -> Res<ReportSaved> {
+    blocking(app, move |state| {
+        let log = state.log()?;
+        let st = log.read()?;
+        let name = log.name(&st).map_err(anyhow_err)?;
+        take_report::save(
+            &st,
+            &log.reports_dir(),
+            take_id,
+            &log.report_tag(),
+            &name,
+            &comment,
+        )
+        .map_err(anyhow_err)
+    })
+    .await
+}
+
+/// Open the folder of take reports in the system's file manager.
+#[tauri::command]
+pub async fn open_reports(app: AppHandle) -> Res<()> {
+    blocking(app, |state| {
+        let dir = state.log()?.reports_dir();
+        std::fs::create_dir_all(&dir).map_err(err)?;
+        let opener = if cfg!(target_os = "windows") {
+            "explorer"
+        } else if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        let mut child = std::process::Command::new(opener)
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("opening {}: {e}", dir.display()))?;
+        // Reaped once it exits, so no process is left behind per click.
+        std::thread::spawn(move || child.wait());
+        Ok(())
     })
     .await
 }

@@ -14,6 +14,33 @@ use std::path::Path;
 
 pub const TAKE_FORMAT: &str = "piano-take/1";
 
+/// The lines around a take file written inside another text file, such as
+/// a report the desktop app saves: [`RawTake::load`] reads the take
+/// between them, so such a file can be replayed as it is.
+pub const EMBED_BEGIN: &str = "-----BEGIN piano-take/1-----";
+pub const EMBED_END: &str = "-----END piano-take/1-----";
+
+/// The take file between [`EMBED_BEGIN`] and [`EMBED_END`] in `text`, if
+/// it has one. Each marker must be a line of its own, and the last take
+/// in the file is the one read: text written before it (a comment that
+/// quotes another report, say) cannot hide it.
+pub fn embedded_take(text: &str) -> Option<&str> {
+    let mut lines = Vec::new();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        lines.push((at, line.trim_end_matches(['\n', '\r'])));
+        at += line.len();
+    }
+    let begin = lines.iter().rposition(|(_, l)| *l == EMBED_BEGIN)?;
+    let end = begin
+        + 1
+        + lines[begin + 1..]
+            .iter()
+            .position(|(_, l)| *l == EMBED_END)?;
+    let start = lines.get(begin + 1).map_or(text.len(), |(a, _)| *a);
+    Some(text[start..lines[end].0].trim())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimedMessage {
     /// Microseconds from the start of the take.
@@ -100,7 +127,9 @@ impl RawTake {
     pub fn load(path: &Path) -> Result<RawTake> {
         let text =
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        Self::from_json(&text).with_context(|| format!("parsing take {}", path.display()))
+        // A report with a take inside it reads as that take.
+        let json = embedded_take(&text).unwrap_or(&text);
+        Self::from_json(json).with_context(|| format!("parsing take {}", path.display()))
     }
 
     pub fn from_json(text: &str) -> Result<RawTake> {
@@ -251,5 +280,32 @@ mod tests {
         assert_eq!(t.messages.len(), 4);
         let back = RawTake::from_json(&t.to_json()).unwrap();
         assert_eq!(back, t);
+    }
+
+    #[test]
+    fn a_take_inside_a_report_loads() {
+        let t = RawTake::from_json(
+            r#"{"format":"piano-take/1","messages":[[0,[144,60,70]],[400,[128,60,0]]]}"#,
+        )
+        .unwrap();
+        let text = format!(
+            "Comment: fine\n\n{EMBED_BEGIN}\n{}{EMBED_END}\n",
+            t.to_json()
+        );
+        assert_eq!(embedded_take("no take here"), None);
+        // Markers inside lines are not markers, and an earlier pair (a
+        // quoted take) does not hide the take.
+        let quoted = format!("> {EMBED_BEGIN}\n{EMBED_BEGIN}\nnot json\n{EMBED_END}\n{text}");
+        assert_eq!(
+            RawTake::from_json(embedded_take(&quoted).unwrap()).unwrap(),
+            t
+        );
+        assert_eq!(embedded_take(&format!("{EMBED_BEGIN}\n{{}}\n")), None);
+        let dir = std::env::temp_dir().join(format!("midi-io-embed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("report.txt");
+        std::fs::write(&p, text).unwrap();
+        assert_eq!(RawTake::load(&p).unwrap(), t);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -15,6 +15,7 @@ pub mod profiles;
 pub mod repertoire;
 pub mod report;
 pub mod score_facts;
+pub mod take_report;
 pub mod variants;
 pub mod view;
 pub mod wait;
