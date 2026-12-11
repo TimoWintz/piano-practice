@@ -1,0 +1,18 @@
+[package]
+name = "planner"
+description = "Dynamic, time-budgeted Auto-schedule sessions over the learner's state: what to play next, and why"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+chrono = { workspace = true, features = ["serde"] }
+score.workspace = true
+eval.workspace = true
+store.workspace = true
+learner.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+practice.workspace = true

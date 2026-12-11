@@ -113,6 +113,33 @@ pub enum ItemKind {
     Chain,
 }
 
+/// The unfolded measures an item covers, first and last inclusive (as
+/// `store::SegmentRow` holds them): where it sits in the score, and which
+/// items share bars. Unfolded: two passes of one repeat are different
+/// measures here, though they play the same written bars (the same
+/// material, to `practice::history`, which decides what is cold).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Bars {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Bars {
+    pub fn new(start: usize, end: usize) -> Bars {
+        Bars { start, end }
+    }
+
+    /// Whether the two spans share a measure.
+    pub fn overlaps(self, other: Bars) -> bool {
+        self.start <= other.end && other.start <= self.end
+    }
+
+    /// How many unfolded measures it covers.
+    pub fn measures(self) -> usize {
+        self.end.saturating_sub(self.start) + 1
+    }
+}
+
 /// An item of the log as the learner needs it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemDef {
@@ -127,6 +154,8 @@ pub struct ItemDef {
     pub archived: bool,
     /// For a chain, the items it is made of.
     pub prerequisites: Vec<i64>,
+    /// The unfolded measures it covers.
+    pub bars: Bars,
 }
 
 /// A take as the learner needs it, its cold-review decision and credit
@@ -271,6 +300,8 @@ pub struct ItemState {
     /// The score revision of its piece.
     pub piece: String,
     pub archived: bool,
+    /// The unfolded measures it covers: its place in the score.
+    pub bars: Bars,
     pub regime: Regime,
     /// In acquisition, the ladder step to practise.
     pub step: Option<Step>,
@@ -300,6 +331,15 @@ pub struct ItemState {
     pub takes: u32,
     /// The latest take of it or its variants.
     pub last_played: Option<DateTime<Utc>>,
+    /// The practice day of that take.
+    pub last_day: Option<NaiveDate>,
+    /// The practice day of the first take of it or its variants: when it
+    /// was started.
+    pub started_on: Option<NaiveDate>,
+    /// How long a timed take of it lasts at full tempo, in seconds: the mean
+    /// of its timed takes and its variants' played to the end, each scaled
+    /// to full tempo.
+    pub take_secs: Option<f64>,
     pub last_credit: Option<Credit>,
     /// Whether any of its material was played today, directly or as part
     /// of another item: if so, a take of it today cannot be a cold review.
@@ -343,6 +383,7 @@ impl ItemState {
             kind: def.kind,
             piece: def.piece.clone(),
             archived: def.archived,
+            bars: def.bars,
             regime: Regime::Unseen,
             step: None,
             memory: None,
@@ -356,6 +397,9 @@ impl ItemState {
             wait_suggested: false,
             takes: 0,
             last_played: None,
+            last_day: None,
+            started_on: None,
+            take_secs: None,
             last_credit: None,
             played_today: false,
         }
@@ -593,6 +637,8 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
 
     let mut minutes: BTreeMap<NaiveDate, f64> = BTreeMap::new();
     let mut scratch: BTreeMap<i64, Scratch> = BTreeMap::new();
+    // Each base item's timed takes: total seconds at full tempo, and count.
+    let mut timed: BTreeMap<i64, (f64, u32)> = BTreeMap::new();
     for t in takes {
         *minutes.entry(t.day).or_default() += t.duration_ms / 60_000.0;
         let base_step = match items.get(&t.item_id) {
@@ -622,6 +668,17 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
         let item = items.get_mut(&base).expect("variants point at items");
         item.takes += 1;
         item.last_played = Some(t.at);
+        item.last_day = Some(t.day);
+        item.started_on.get_or_insert(t.day);
+        if t.guidance != Guidance::Wait
+            && t.reached_end
+            && t.duration_ms > 0.0
+            && step.tempo_percent > 0
+        {
+            let e = timed.entry(base).or_default();
+            e.0 += t.duration_ms / 1000.0 * step.tempo_percent as f64 / 100.0;
+            e.1 += 1;
+        }
         item.played_today |= t.day == at.today;
         match item.kind {
             ItemKind::Chain => {
@@ -637,6 +694,11 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
         }
     }
 
+    for (id, (secs, n)) in timed {
+        if let Some(item) = items.get_mut(&id) {
+            item.take_secs = Some(secs / n as f64);
+        }
+    }
     for item in items.values_mut() {
         if item.repair.is_some_and(|r| r.day != at.today) {
             item.repair = None;

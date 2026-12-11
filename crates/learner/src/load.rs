@@ -1,6 +1,6 @@
 //! Gathering a rebuild's [`Input`] from the event log.
 
-use crate::{rebuild, At, Input, ItemDef, ItemKind, Learner, Step, TakeRecord};
+use crate::{rebuild, At, Bars, Input, ItemDef, ItemKind, Learner, Step, TakeRecord};
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
 use eval::Rating;
@@ -46,6 +46,7 @@ pub fn gather(st: &Store) -> Result<Input> {
                 piece: r.score_revision.clone(),
                 archived: r.archived,
                 prerequisites: chains.get(&r.id).cloned().unwrap_or_default(),
+                bars: Bars::new(r.unfolded_start, r.unfolded_end),
             })
         })
         .collect();
