@@ -210,7 +210,7 @@ fn step_line(s: &StepView) -> String {
 
 pub fn plan(st: &Store, minutes: f64, json: bool) -> Result<()> {
     anyhow::ensure!(
-        minutes.is_finite() && minutes > 0.0 && minutes <= 240.0,
+        minutes.is_finite() && (1.0..=240.0).contains(&minutes),
         "--minutes must be between 1 and 240"
     );
     let p = schedule::preview(st, at_now(), minutes)?;

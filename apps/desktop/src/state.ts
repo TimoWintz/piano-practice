@@ -14,7 +14,7 @@ import { ScoreView } from "./score";
 import { loadSettings, storageGet } from "./storage";
 import { Synth } from "./synth";
 import { clearWait, updateRecording } from "./take";
-import type { Home, Library, Ports, Profiles, SegmentView, SessionView, TakeSummary } from "./types";
+import type { Home, Library, Ports, Profiles, SegmentView, SessionView, StepView, TakeSummary } from "./types";
 
 export const state = {
   api: null as unknown as Backend,
@@ -39,6 +39,9 @@ export const state = {
   /** The step's metronome and wait mode, as the planner suggested them or
    * the player switched them, for the step they were set for. */
   stepOpts: null as { key: string; metronome: boolean; wait: boolean } | null,
+  /** The session's step last recorded: what the top bar names during its
+   * take and report. */
+  playedStep: null as StepView | null,
   /** A session request is on its way: its buttons wait. */
   sessionBusy: false,
   screen: "auto" as Screen,

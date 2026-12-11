@@ -51,6 +51,40 @@ impl Lib {
         self.segments.iter().find(|(b, _)| b == bars).unwrap().1
     }
 
+    /// Every expected note of `item` at its target tempo, in a wait-mode
+    /// take: a completed pass.
+    fn wait_pass(&mut self, item: i64) -> i64 {
+        let l = practice::pipeline::load_segment(&self.st, item).unwrap();
+        let ms_per_quarter = 60_000.0 / l.row.target_bpm;
+        let mut messages = Vec::new();
+        for n in l.segment.expected_notes(&l.score) {
+            let q = *n.onset.numer() as f64 / *n.onset.denom() as f64;
+            let on = (1000.0 + q * ms_per_quarter) * 1000.0;
+            messages.push(midi_io::TimedMessage {
+                t_us: on as u64,
+                bytes: vec![0x90, n.pitch, 64],
+            });
+            messages.push(midi_io::TimedMessage {
+                t_us: (on + 0.8 * ms_per_quarter * 1000.0) as u64,
+                bytes: vec![0x80, n.pitch, 0],
+            });
+        }
+        messages.sort_by_key(|m| (m.t_us, m.bytes[0] == 0x90));
+        let end_us = messages.last().unwrap().t_us + 1_000_000;
+        let raw = midi_io::RawTake {
+            device: None,
+            messages,
+            end_us,
+            capture_failure: None,
+        };
+        let s = TakeSettings {
+            guidance: Guidance::Wait,
+            source: "test".into(),
+            ..Default::default()
+        };
+        save_take(&mut self.st, item, raw, &s).unwrap().take_id
+    }
+
     /// Play `item` (with the fixture take) as the step says, and return
     /// the take's id.
     fn play(&mut self, item: i64, cold: bool, guidance: Guidance) -> i64 {
@@ -186,10 +220,25 @@ fn skips_last_the_practice_day_across_sessions() {
     let l = learner::load(&lib.st, now).unwrap();
     assert_eq!(overview::home(&lib.st, &l).unwrap().skipped_today, 1);
 
+    // A skip made past 4 a.m. in that session counts for the new day.
+    // (A minute on, but past the day boundary.)
+    let later = At::new(
+        now.now + Duration::minutes(1),
+        now.today + Duration::days(1),
+    );
+    let skipped_later = again.act(&lib.st, later, Action::Skip).unwrap();
+    assert!(skipped_later.skipped >= 2);
+    assert_eq!(skips::load(&lib.st, later.today).len(), 1);
+    assert!(skips::load(&lib.st, now.today).is_empty());
+
     // The next practice day it is back.
     let tomorrow = At::new(now.now + Duration::days(1), now.today + Duration::days(1));
-    let mut next_day = AutoSession::start(&lib.st, tomorrow, 10.0).unwrap();
-    let v = next_day.view(&lib.st, tomorrow).unwrap();
+    let after = At::new(
+        tomorrow.now + Duration::days(1),
+        tomorrow.today + Duration::days(1),
+    );
+    let mut next_day = AutoSession::start(&lib.st, after, 10.0).unwrap();
+    let v = next_day.view(&lib.st, after).unwrap();
     assert_eq!(v.skipped, 0);
     assert_eq!(v.step.unwrap().base_id, first.base_id);
 }
@@ -284,6 +333,7 @@ fn with_nothing_active_the_session_suggests_activating_a_piece() {
     assert!(v.suggest_activate);
     assert!(v.message.unwrap().contains("no piece is Active"));
     assert!(AutoSession::start(&lib.st, at(), 0.0).is_err());
+    assert!(AutoSession::start(&lib.st, at(), 0.5).is_err());
 }
 
 #[test]
@@ -294,6 +344,17 @@ fn a_session_can_be_saved_and_resumed() {
     let json = serde_json::to_string(&s).unwrap();
     let mut back: AutoSession = serde_json::from_str(&json).unwrap();
     assert_eq!(back.view(&lib.st, at()).unwrap().step, v.step);
+
+    // Kept in the profile, it survives quitting the app, for its day.
+    assert!(AutoSession::resume(&lib.st, at()).is_none());
+    s.save(&lib.st).unwrap();
+    let mut kept = AutoSession::resume(&lib.st, at()).unwrap();
+    assert_eq!(kept.view(&lib.st, at()).unwrap().step, v.step);
+    let now = at();
+    let tomorrow = At::new(now.now + Duration::days(1), now.today + Duration::days(1));
+    assert!(AutoSession::resume(&lib.st, tomorrow).is_none());
+    AutoSession::forget(&lib.st).unwrap();
+    assert!(AutoSession::resume(&lib.st, at()).is_none());
 }
 
 #[test]
@@ -306,4 +367,50 @@ fn the_plan_preview_ends_and_says_why() {
     assert!(p.planned_secs > 0.0 && p.planned_secs <= 16.0 * 60.0);
     // A preview writes nothing.
     assert!(lib.st.takes(None).unwrap().is_empty());
+}
+
+#[test]
+fn an_again_at_60_suggests_wait_mode_and_a_wait_pass_brings_back_timed_60() {
+    // docs/DESIGN.md, Basic wait mode; #30 part 3.
+    let mut lib = Lib::new(PieceStatus::Active);
+    let mut s = AutoSession::start(&lib.st, at(), 30.0).unwrap();
+    let probe = s.view(&lib.st, at()).unwrap().step.unwrap();
+    assert_eq!(probe.kind, StepKind::Probe);
+    // The fixture take falls apart on these bars: Again, onto the ladder.
+    let take = lib.play(probe.item_id, true, Guidance::None);
+    let step = s
+        .act(&lib.st, at(), Action::Record { take_id: take })
+        .unwrap()
+        .step
+        .unwrap();
+    assert_eq!((step.base_id, step.tempo_percent), (probe.base_id, 60));
+    assert!(!step.wait_mode && step.metronome);
+
+    // Again at a timed 60 % step: wait mode is suggested, the metronome off.
+    let take = lib.play(step.item_id, false, Guidance::Metronome);
+    let v = s
+        .act(&lib.st, at(), Action::Record { take_id: take })
+        .unwrap();
+    let wait = v.step.unwrap();
+    assert_eq!((wait.base_id, wait.tempo_percent), (probe.base_id, 60));
+    assert!(wait.wait_mode && !wait.metronome, "{wait:?}");
+    assert!(
+        wait.reason.contains("wait mode suggested"),
+        "{}",
+        wait.reason
+    );
+
+    // A completed wait-mode pass: the same 60 % step, timed again.
+    let take = lib.wait_pass(wait.item_id);
+    let l = learner::load(&lib.st, at()).unwrap();
+    assert!(!l.item(probe.base_id).unwrap().wait_suggested);
+    let v = s
+        .act(&lib.st, at(), Action::Record { take_id: take })
+        .unwrap();
+    let timed = v.step.unwrap();
+    assert_eq!(
+        (timed.base_id, timed.item_id),
+        (probe.base_id, wait.item_id)
+    );
+    assert!(!timed.wait_mode && timed.metronome, "{timed:?}");
 }

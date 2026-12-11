@@ -770,6 +770,11 @@ await lines.close();
   let stepTake = await playStep();
   check(stepTake.cold === true && stepTake.metronome === false && stepTake.wait === false, `the cold review is asked for cold, without the metronome (${JSON.stringify(stepTake)})`);
   check(await auto.getByRole("button", { name: "Continue ›" }).isVisible(), "its report shows, with Continue");
+  await auto.waitForFunction(() => document.querySelector("#topbar .session-meta")?.textContent.includes("1 take"));
+  check(
+    (await auto.locator("#topbar .seg-line").textContent()).startsWith("Bars 1–4") && !(await auto.getByRole("button", { name: "Record again" }).count()),
+    "above its report the bar still names the step played, and the take is counted",
+  );
   await shot("24-session-report", auto);
   await auto.getByRole("button", { name: "Continue ›" }).click();
 
@@ -813,7 +818,10 @@ await lines.close();
   await shot("27-session-closer", auto);
   stepTake = await playStep("Play it");
   check(stepTake.cold === false && stepTake.metronome === false, "the play-through is a warm take, and its report shows");
-  await auto.getByRole("button", { name: "Continue ›" }).click();
+  const seeHow = auto.getByRole("button", { name: "See how it went ›" });
+  await seeHow.waitFor();
+  check(await seeHow.isVisible(), "after the closer, its report leads to how the session went");
+  await seeHow.click();
   await autoCard("That's the session").waitFor();
   check((await autoCard("That's the session").textContent()).includes("3 takes"), "the session ends after the closer");
   await auto.getByRole("button", { name: "Finish" }).click();

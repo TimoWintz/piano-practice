@@ -1024,8 +1024,10 @@ fn auto_schedule_status_plan_and_piece_status() {
     let p = json(&out);
     assert_eq!(p["steps"][0]["kind"], "probe");
     assert!(p["end"].is_string());
-    let (ok, out) = piano(&db, &["plan", "--minutes", "0"]);
-    assert!(!ok, "{out}");
+    for bad in ["0", "0.5", "241"] {
+        let (ok, out) = piano(&db, &["plan", "--minutes", bad]);
+        assert!(!ok && out.contains("between 1 and 240"), "{out}");
+    }
     // Nothing was played.
     let (ok, out) = piano(&db, &["takes"]);
     assert!(ok, "{out}");

@@ -203,6 +203,9 @@ pub enum Action {
     },
 }
 
+/// The `meta` key a session under way is kept under.
+const SESSION_KEY: &str = "auto_schedule_session";
+
 /// One Auto-schedule session.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AutoSession {
@@ -219,7 +222,7 @@ impl AutoSession {
     /// A session of `minutes` starting at `at`, with the day's earlier
     /// skips.
     pub fn start(st: &Store, at: At, minutes: f64) -> Result<AutoSession> {
-        if !(minutes.is_finite() && minutes > 0.0 && minutes <= 240.0) {
+        if !(minutes.is_finite() && (1.0..=240.0).contains(&minutes)) {
             bail!("a session lasts between a minute and four hours, not {minutes} minutes");
         }
         let skipped = crate::skips::load(st, at.today);
@@ -234,6 +237,24 @@ impl AutoSession {
 
     pub fn started(&self) -> DateTime<Utc> {
         self.started
+    }
+
+    /// Keep the session in the profile's state, so quitting the app does not
+    /// lose it: its block, its closer and its counts.
+    pub fn save(&self, st: &Store) -> Result<()> {
+        st.set_meta_value(SESSION_KEY, &serde_json::to_string(self)?)
+    }
+
+    /// The session kept with [`AutoSession::save`], if it started on the
+    /// practice day of `at` and has not been forgotten.
+    pub fn resume(st: &Store, at: At) -> Option<AutoSession> {
+        let s: AutoSession = serde_json::from_str(&st.meta_value(SESSION_KEY).ok()??).ok()?;
+        (s.day == at.today).then_some(s)
+    }
+
+    /// The session is over: nothing to resume.
+    pub fn forget(st: &Store) -> Result<()> {
+        st.set_meta_value(SESSION_KEY, "")
     }
 
     /// The session now: the step to play, or why it is over.
@@ -280,8 +301,11 @@ impl AutoSession {
                 }
             }
             Action::Skip => {
-                self.session.skip(&l, base()?);
-                crate::skips::save(st, self.day, self.session.skipped())?;
+                let b = base()?;
+                self.session.skip(&l, b);
+                // For the practice day it was made in, even in a session
+                // that started the day before.
+                crate::skips::save(st, at.today, &[b].into())?;
             }
             Action::StepUp => {
                 self.session

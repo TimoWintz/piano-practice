@@ -76,7 +76,9 @@ export function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
   out.push(
     inSession()
       ? // In a session the planner picks what comes next.
-        h("div", { class: "row" }, continueButton(), h("button", { class: "ghost", onclick: () => void startTake() }, "Record again"))
+        // (no Record again: Continue offers the item again if its block
+        // goes on, with the step's own options)
+        h("div", { class: "row" }, continueButton())
       : h(
           "div",
           { class: "row" },

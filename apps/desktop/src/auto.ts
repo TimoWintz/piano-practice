@@ -8,6 +8,7 @@
 // target tempo, archiving the segment, an extra once it runs dry.
 
 import { $, barsLabel, h, segmented } from "./dom";
+import { refreshLibrary } from "./library";
 import { renderTopbar, selectSegment } from "./practice";
 import { renderProfileButton } from "./profiles";
 import { settingsButton } from "./settings";
@@ -319,18 +320,27 @@ export async function startSession() {
 let recording: Promise<void> | null = null;
 
 /** A take was saved: the session learns of it (the learner is rebuilt from
- * the log, and the planner picks again) while its report shows. */
+ * the log, and the planner picks again) while its report shows. If that
+ * fails, the session is fetched again rather than left on a stale step. */
 export function recordInSession(takeId: number) {
   if (!inSession()) return;
   recording = (async () => {
     try {
       setSession(await state.api.sessionAct({ action: "record", take_id: takeId }));
-      // The count of takes above the report.
-      if (state.screen === "practice") renderTopbar();
     } catch (e) {
       fail(e);
+      try {
+        setSession(await state.api.sessionView());
+      } catch {
+        // The error above says what went wrong.
+      }
     } finally {
       recording = null;
+      // The take count above the report, and its Continue button.
+      if (state.screen === "practice") {
+        renderTopbar();
+        if (state.phase.kind === "report") setPhase(state.phase);
+      }
     }
   })();
 }
@@ -377,8 +387,11 @@ export async function act(action: Action) {
     return;
   }
   state.sessionBusy = false;
-  // A new target tempo or an archive changes the segment's view.
-  await openStep(action.action === "tempo" || action.action === "archive" || before?.item_id !== state.session?.step?.item_id);
+  // A new target tempo or an archive changes the segment's view, and the
+  // library Free play shows.
+  const changed = action.action === "tempo" || action.action === "archive";
+  if (changed) void refreshLibrary().catch(fail);
+  await openStep(changed || before?.item_id !== state.session?.step?.item_id);
 }
 
 /** Draw what shows again, after a session request. */
@@ -429,7 +442,10 @@ const PHASE: Record<StepView["phase"], string | null> = { opener: "Opener", core
  * why, the time left and how far the session has come. */
 export function sessionTopbar(): HTMLElement[] {
   const v = state.session!;
-  const step = v.step;
+  // During a take and its report, the step played: the planner may have
+  // moved on already.
+  const played = state.phase.kind !== "ready" && state.playedStep?.item_id === state.view?.segment_id ? state.playedStep : null;
+  const step = played ?? v.step;
   const elapsed = Math.min(1, 1 - remaining(v) / Math.max(1, v.budget_secs));
   const time = h("span", { id: "session-clock", class: "session-clock" }, `${clock(remaining(v))} left`);
   const bar = h("div", { class: "session-progress", role: "progressbar", "aria-label": "Session time used", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(elapsed * 100)) }, h("span", { style: `width: ${(elapsed * 100).toFixed(1)}%` }));

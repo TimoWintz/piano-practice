@@ -121,7 +121,10 @@ export async function startTake() {
   const s = state.settings;
   // In a session, the step's cold, metronome and wait mode; else the
   // take options'.
-  const o = sessionTakeOptions() ?? { cold: s.cold && !s.wait, metronome: s.metronome && !s.wait, wait: s.wait };
+  const session = sessionTakeOptions();
+  const o = session ?? { cold: s.cold && !s.wait, metronome: s.metronome && !s.wait, wait: s.wait };
+  // The session's step being played, which its top bar names until the next.
+  if (session) state.playedStep = state.session?.step ?? null;
   score.setResults([], []);
   takeAsked = false;
   setPhase({ kind: "starting" });

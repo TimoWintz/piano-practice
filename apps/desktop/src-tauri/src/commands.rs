@@ -6,7 +6,8 @@
 //! straight away, and the player can correct the grade or the findings
 //! (`review_take`), or write a take's report to a file (`report_take`).
 //!
-//! Auto schedule keeps one session at a time ([`AppState::session`]): the
+//! Auto schedule keeps one session at a time ([`AppState::session`], also
+//! saved in the profile so quitting does not lose it): the
 //! window starts it, asks what to play, and tells it each take saved and
 //! each escape hatch used (`session_act`). The clock is read once per
 //! command ([`at_now`]), and everything below gets that time.
@@ -611,7 +612,9 @@ fn open_profile(
     let dir = dir.clone();
     let p = pick(&dir).map_err(anyhow_err)?;
     *log = Arc::new(Log::profile(dir, p).map_err(anyhow_err)?);
-    // The library sent, and the session, were the other profile's.
+    // The library sent, and the session, were the other profile's (one
+    // under way stays kept in that profile). Locks are taken log first,
+    // then session, everywhere.
     *state.library.lock().map_err(err)? = None;
     *state.session.lock().map_err(err)? = None;
     drop(running);
@@ -669,31 +672,41 @@ pub async fn auto_home(app: AppHandle) -> Res<Home> {
 }
 
 /// Start an Auto-schedule session of `minutes`, in place of any under way.
+/// It is kept in the profile, so quitting the app does not lose it.
 #[tauri::command]
 pub async fn session_start(app: AppHandle, minutes: f64) -> Res<SessionView> {
     blocking(app, move |state| {
+        // The log before the session: a profile switch takes them in that
+        // order too.
         let log = state.log()?;
-        let st = log.read()?;
+        let mut session = state.session.lock().map_err(err)?;
+        let st = log.write()?;
         let at = at_now();
         let mut s = AutoSession::start(&st, at, minutes).map_err(anyhow_err)?;
         let view = s.view(&st, at).map_err(anyhow_err)?;
-        *state.session.lock().map_err(err)? = Some(s);
+        s.save(&st).map_err(anyhow_err)?;
+        *session = Some(s);
         Ok(view)
     })
     .await
 }
 
-/// The session under way, if any: what to play now.
+/// The session under way, if any: what to play now. One left when the app
+/// quit is taken up again, if it started on this practice day.
 #[tauri::command]
 pub async fn session_view(app: AppHandle) -> Res<Option<SessionView>> {
     blocking(app, |state| {
+        let log = state.log()?;
         let mut session = state.session.lock().map_err(err)?;
+        let st = log.read()?;
+        let at = at_now();
+        if session.is_none() {
+            *session = AutoSession::resume(&st, at);
+        }
         let Some(s) = session.as_mut() else {
             return Ok(None);
         };
-        let log = state.log()?;
-        let st = log.read()?;
-        s.view(&st, at_now()).map(Some).map_err(anyhow_err)
+        s.view(&st, at).map(Some).map_err(anyhow_err)
     })
     .await
 }
@@ -703,15 +716,17 @@ pub async fn session_view(app: AppHandle) -> Res<Option<SessionView>> {
 #[tauri::command]
 pub async fn session_act(app: AppHandle, action: Action) -> Res<SessionView> {
     blocking(app, move |state| {
+        let log = state.log()?;
         let mut session = state.session.lock().map_err(err)?;
         let s = session
             .as_mut()
             .ok_or("No Auto-schedule session is under way.")?;
-        // A tempo, an archive and a skip are written: the writer's
-        // connection.
-        let log = state.log()?;
+        // A tempo, an archive and a skip are written, and the session is
+        // kept: the writer's connection.
         let st = log.write()?;
-        s.act(&st, at_now(), action).map_err(anyhow_err)
+        let view = s.act(&st, at_now(), action).map_err(anyhow_err)?;
+        s.save(&st).map_err(anyhow_err)?;
+        Ok(view)
     })
     .await
 }
@@ -720,8 +735,11 @@ pub async fn session_act(app: AppHandle, action: Action) -> Res<SessionView> {
 #[tauri::command]
 pub async fn session_finish(app: AppHandle) -> Res<()> {
     blocking(app, |state| {
-        *state.session.lock().map_err(err)? = None;
-        Ok(())
+        let log = state.log()?;
+        let mut session = state.session.lock().map_err(err)?;
+        *session = None;
+        let st = log.write()?;
+        AutoSession::forget(&st).map_err(anyhow_err)
     })
     .await
 }
