@@ -25,6 +25,8 @@ midi_io = { workspace = true, default-features = false }
 eval.workspace = true
 store.workspace = true
 practice.workspace = true
+learner.workspace = true
+schedule.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

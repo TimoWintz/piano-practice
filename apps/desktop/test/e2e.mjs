@@ -2,6 +2,8 @@
 // `npm run dev` in one terminal, then `node test/e2e.mjs [screenshot-dir]`.
 // It records a take, checks the report colours the right notes, and corrects
 // the report: the grade, a finding, and a slip placed by clicking the score.
+// Then an Auto-schedule session: the home, a skip, a tempo change, wait
+// mode, the closer, and a session that runs dry with extras.
 
 import { mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -35,6 +37,8 @@ const logSounds = () => {
 };
 // Open a piece from the pieces screen, and one of its segments from the tabs.
 const openSegment = async (p, piece, bars, click = (l) => l.click()) => {
+  // The window opens on Auto schedule: pieces are opened in Free play.
+  if (await p.locator("#auto").isVisible()) await click(p.locator("#auto").getByRole("radio", { name: "Free play" }));
   if (await p.locator("#topbar .back").isVisible()) await click(p.getByRole("button", { name: "‹ Pieces" }));
   await click(p.getByRole("button", { name: new RegExp(`^Open ${piece}`) }));
   await p.waitForSelector("#topbar h2");
@@ -55,7 +59,8 @@ await page.addInitScript(() => {
   }).observe(document, { childList: true, subtree: true });
 });
 await page.goto(url);
-check(!(await page.locator("#score").isVisible()), "the window opens on the pieces, without a score");
+await page.waitForSelector("#auto h2");
+check((await page.locator("#auto").isVisible()) && !(await page.locator("#score").isVisible()), "the window opens on Auto schedule, without a score");
 await openSegment(page, "The Reaper", "Bars 5–8");
 check((await page.locator("#score .band").count()) === 4, "bars 5–8 are shaded");
 check(await page.getByText("RH D4 B4 · LH G3").isVisible(), "the cue names the first notes");
@@ -349,6 +354,8 @@ check((await titles()).join() === "Melody, Album for the Young op. 68 no. 1", "a
 check((await page.locator("#library-filters-count").textContent()) === "2", "the Filters button counts them");
 await shot("8-filter");
 await page.reload();
+// It opens on Auto schedule again; the pieces are in Free play.
+await page.locator("#auto").getByRole("radio", { name: "Free play" }).click();
 await page.waitForSelector("#library-list .piece");
 check((await titles()).length === 1 && (await page.locator('.level-toggle[data-level="2"]').getAttribute("aria-pressed")) === "true", "the filter is kept");
 await page.getByRole("button", { name: "Show all" }).click();
@@ -498,6 +505,7 @@ const prof = await browser.newPage({ viewport: { width: 1280, height: 800 }, dev
 prof.on("pageerror", (e) => errors.push(String(e)));
 prof.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 await prof.goto(url);
+await prof.locator("#auto").getByRole("radio", { name: "Free play" }).click();
 await prof.waitForSelector("#library-list .piece");
 const profileButton = prof.locator("#library .profile-open");
 const pieceButtons = async (verb) => (await prof.locator("#library-list .piece").evaluateAll((ps) => ps.map((p) => p.getAttribute("aria-label")))).filter((l) => l.startsWith(verb));
@@ -692,6 +700,150 @@ const later = await inView();
 check(later.first === "10,15" && later.unshaded === 0, `and its later lines are shaded too (${JSON.stringify(later)})`);
 await lines.locator("#panel .stop").click();
 await lines.close();
+
+// Auto schedule: the home screen, a short session with its escape hatches,
+// a run-dry session with extras, and Free play's practice-status and
+// archive controls.
+{
+  const auto = await browser.newPage({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: shots ? 2 : 1 });
+  auto.on("pageerror", (e) => errors.push(String(e)));
+  auto.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  await auto.goto(url);
+  await auto.waitForSelector("#auto h2");
+  const autoCard = (text) => auto.locator("#auto .auto-card", { hasText: text });
+  check(await autoCard("Everything is paused").isVisible(), "with every piece paused, Auto schedule says so");
+  check(await auto.getByRole("button", { name: "Start session" }).isDisabled(), "and has no session to start");
+  check(!(await auto.locator("#auto").textContent()).match(/streak|overdue/i), "no streaks or overdue counts");
+  await shot("20-auto-empty", auto);
+
+  // Free play: a piece's status on its card and above its score; archive and
+  // restore its bars.
+  await auto.locator("#auto").getByRole("radio", { name: "Free play" }).click();
+  await auto.waitForSelector("#library-list .piece");
+  const reaperCard = auto.locator("#library-list .piece-card", { hasText: "The Reaper" });
+  await reaperCard.getByRole("radio", { name: /: Active$/ }).click();
+  await auto.waitForFunction(() => document.querySelector('#library-list .piece-card [aria-label$=": Active"][aria-checked="true"]'));
+  check((await reaperCard.getByRole("radio", { name: /: Active$/ }).getAttribute("aria-checked")) === "true", "a piece card sets its practice status");
+  await openSegment(auto, "The Reaper", "Bars 1–4");
+  const headerStatus = auto.locator("#topbar .status-control");
+  check((await headerStatus.getByRole("radio", { name: /: Active$/ }).getAttribute("aria-checked")) === "true", "the piece's header shows its status too");
+  await shot("21-free-status", auto);
+  const archive = auto.locator("#panel .segment-tools button").first();
+  check((await archive.textContent()) === "Archive bars 1–4", "the open segment can be archived");
+  await archive.click();
+  check((await archive.textContent()) === "Archive? Tap again", "archiving asks first");
+  await archive.click();
+  await auto.waitForSelector("#panel .restore");
+  check(!(await auto.locator("#topbar .tab", { hasText: "Bars 1–4" }).count()), "an archived segment's tab goes");
+  await auto.getByRole("button", { name: "Restore bars 1–4" }).click();
+  await auto.waitForFunction(() => document.querySelector("#topbar .seg-line")?.textContent.startsWith("Bars 1–4"));
+  check(!(await auto.locator("#panel .restore").count()), "and comes back when restored");
+
+  // Back to Auto schedule: the second piece made Active from its home.
+  await auto.getByRole("button", { name: "‹ Pieces" }).click();
+  await auto.locator("#library").getByRole("radio", { name: "Auto schedule" }).click();
+  await auto.waitForSelector("#auto .health");
+  await auto.locator("#auto .auto-pieces li", { hasText: "Five-finger" }).getByRole("radio", { name: /: Active$/ }).click();
+  await auto.waitForFunction(() => document.querySelector("#auto .auto-pieces li:nth-child(2) [aria-checked='true']")?.textContent === "Active");
+  check(await autoCard("Your repertoire").getByText("this week").isVisible(), "the home shows the week's minutes");
+  check((await autoCard("Your repertoire").locator(".health-cell strong").allTextContents()).length === 4, "and the repertoire's health: learning, solid, needs refresh");
+  await auto.getByRole("radiogroup", { name: "Time budget" }).getByRole("radio", { name: "10 min" }).click();
+  await shot("22-auto-home", auto);
+  await auto.getByRole("button", { name: "Start session" }).click();
+
+  // 1. The opener: a cold review, metronome off.
+  const stepCard = auto.locator("#panel .step-card");
+  await stepCard.waitFor();
+  await auto.waitForSelector("#score g.measure");
+  check((await stepCard.textContent()).includes("Opener · Cold review"), `the session opens with a cold review and says why (${await stepCard.textContent()})`);
+  check((await auto.locator("#session-clock").textContent()).match(/^(10:00|9:5\d) left$/) !== null, "the time left shows above the score");
+  check(await auto.getByRole("progressbar", { name: "Session time used" }).isVisible(), "with how much is used");
+  await shot("23-session-opener", auto);
+  const playStep = async (button = "Record") => {
+    await auto.locator("#panel").getByRole("button", { name: button, exact: true }).click();
+    await auto.waitForSelector(".recbar .stop", { timeout: 15000 });
+    await auto.waitForTimeout(600);
+    await auto.locator(".recbar .stop").click();
+    await auto.waitForSelector("#panel .verdict", { timeout: 15000 });
+    return auto.evaluate(() => window.lastTake);
+  };
+  let stepTake = await playStep();
+  check(stepTake.cold === true && stepTake.metronome === false && stepTake.wait === false, `the cold review is asked for cold, without the metronome (${JSON.stringify(stepTake)})`);
+  check(await auto.getByRole("button", { name: "Continue ›" }).isVisible(), "its report shows, with Continue");
+  await auto.waitForFunction(() => document.querySelector("#topbar .session-meta")?.textContent.includes("1 take"));
+  check(
+    (await auto.locator("#topbar .seg-line").textContent()).startsWith("Bars 1–4") && !(await auto.getByRole("button", { name: "Record again" }).count()),
+    "above its report the bar still names the step played, and the take is counted",
+  );
+  await shot("24-session-report", auto);
+  await auto.getByRole("button", { name: "Continue ›" }).click();
+
+  // 2. Acquisition at both hands 60 %, wait mode suggested and on.
+  await auto.waitForFunction(() => document.querySelector("#panel .step-card")?.textContent.includes("wait mode suggested"));
+  const waitToggle = auto.getByLabel("Wait mode (suggested)");
+  check(await waitToggle.isChecked(), "a suggested wait mode is switched on");
+  check((await auto.locator("#topbar .seg-line").textContent()).includes("Both hands · 60%"), "at both hands, 60%");
+  // The target tempo, inline: the plan follows.
+  const target = Number(await auto.locator(".session-tempo strong").textContent());
+  await auto.getByRole("button", { name: "Faster target" }).click();
+  await auto.waitForFunction((t) => document.querySelector(".session-tempo strong")?.textContent === String(t + 2), target);
+  check(
+    (await auto.evaluate(() => window.sessionActions.some((a) => a.action === "tempo"))) && (await stepCard.textContent()).includes("Acquisition"),
+    `a new target tempo re-plans, on the same segment (${target} → ${target + 2} bpm)`,
+  );
+  await shot("25-session-wait", auto);
+  stepTake = await playStep();
+  check(stepTake.wait === true && stepTake.cold === false && stepTake.count_in === 0, "the take is played in wait mode");
+  await auto.getByRole("button", { name: "Continue ›" }).click();
+  await auto.waitForFunction(() => !document.querySelector("#panel .step-card")?.textContent.includes("wait mode suggested") && document.querySelector("#panel .step-card")?.textContent.includes("Both 60%"));
+  check(!(await auto.getByLabel("Wait mode").isChecked()) && (await auto.getByLabel("Metronome").isChecked()), "after a wait-mode pass: timed 60% again, with the metronome");
+  // Step down, then skip for today.
+  await auto.getByRole("button", { name: "‹ Step down" }).click();
+  await auto.waitForFunction(() => document.querySelector("#panel .step-card")?.textContent.includes("(chosen)"));
+  check((await auto.locator("#panel .ladder [aria-checked='true']").textContent()) === "LH 80%", "Step down picks the step below");
+  await auto.getByRole("button", { name: "Next item · skip for today" }).click();
+
+  // 3. A new segment: a cold probe, or straight onto the ladder.
+  await auto.waitForFunction(() => document.querySelector("#panel .step-card")?.textContent.includes("New segment"));
+  check(await auto.getByRole("button", { name: "Start on ladder" }).isVisible(), "a new segment offers its cold probe, and Start on ladder");
+  await shot("26-session-probe", auto);
+  await auto.getByRole("button", { name: "Start on ladder" }).click();
+  await auto.waitForFunction(() => document.querySelector("#panel .ladder [aria-checked='true']")?.textContent === "RH 60%");
+  check((await auto.locator("#topbar .seg-line").textContent()).includes("Right hand · 60%"), "Start on ladder goes to its bottom step");
+  await auto.getByRole("button", { name: "Next item · skip for today" }).click();
+
+  // 4. The closer: a play-through, or finish now.
+  await auto.waitForFunction(() => document.querySelector("#panel .step-card")?.textContent.includes("To finish"));
+  check(await auto.getByRole("button", { name: "Finish now" }).isVisible(), "the closer can be played or left");
+  await shot("27-session-closer", auto);
+  stepTake = await playStep("Play it");
+  check(stepTake.cold === false && stepTake.metronome === false, "the play-through is a warm take, and its report shows");
+  const seeHow = auto.getByRole("button", { name: "See how it went ›" });
+  await seeHow.waitFor();
+  check(await seeHow.isVisible(), "after the closer, its report leads to how the session went");
+  await seeHow.click();
+  await autoCard("That's the session").waitFor();
+  check((await autoCard("That's the session").textContent()).includes("3 takes"), "the session ends after the closer");
+  await auto.getByRole("button", { name: "Finish" }).click();
+  await autoCard("How long do you have?").waitFor();
+  check(await auto.getByText("2 items skipped for today.").isVisible(), "the skips last the day");
+
+  // A second session that day: all caught up, with extras to pick.
+  await auto.getByRole("button", { name: "Start session" }).click();
+  await autoCard("All caught up for today").waitFor();
+  const extras = await auto.locator("#auto .extra strong").allTextContents();
+  check(extras.includes("A play-through") && !extras.includes("More warm practice"), `a session that runs dry offers extras, none skipped today (${extras})`);
+  check(!(await auto.locator("#panel .step-card").isVisible()), "and starts none of them");
+  await shot("28-run-dry", auto);
+  await auto.locator("#auto .extra", { hasText: "A play-through" }).click();
+  await stepCard.waitFor();
+  check((await stepCard.textContent()).includes("Extra · Play-through"), "an extra starts when picked");
+  const skipped = await auto.evaluate(() => window.sessionActions.filter((a) => a.action === "skip").length);
+  check(skipped === 2, "two items were skipped");
+  await auto.getByRole("button", { name: "End session" }).click();
+  await autoCard("How long do you have?").waitFor();
+  await auto.close();
+}
 
 check((await page.evaluate(() => window.emptyLists)) === 0, "the list of pieces never showed up empty");
 check(errors.length === 0, `no errors in the page ${errors.join("; ")}`);

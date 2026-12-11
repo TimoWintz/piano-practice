@@ -1,12 +1,14 @@
 // One piece's practice: which segment is open (and the one last opened
 // in each piece), and the top bar with the piece and its segments as tabs.
 
+import { sessionTopbar, tickSessionClock } from "./auto";
 import { $, barsLabel, capitalize, gradeDot, h } from "./dom";
 import { releaseKeys } from "./keyboard";
 import { baseFor } from "./keys";
 import { isFocus } from "./phase";
 import { settingsButton } from "./settings";
-import { fail, nav, navIs, renderError, score, setPhase, setScreen, state } from "./state";
+import { pieceStatusControl } from "./status";
+import { fail, inSession, nav, navIs, renderError, score, setPhase, setScreen, state } from "./state";
 import { storageGet, storageSet } from "./storage";
 import type { LibraryPiece, SegmentGroup } from "./types";
 import { handName, variantAt } from "./variants";
@@ -101,6 +103,12 @@ export async function selectSegment(id: number): Promise<boolean> {
 export function renderTopbar() {
   const el = $("topbar");
   el.innerHTML = "";
+  // In a session: its own bar, with the time left and the way out.
+  if (inSession() && state.phase.kind !== "preview") {
+    el.append(...sessionTopbar());
+    tickSessionClock();
+    return;
+  }
   const back = h("button", { class: "ghost back", onclick: () => setScreen("library") }, "‹ Pieces");
   let title = "";
   let line: string[] = [];
@@ -153,8 +161,17 @@ export function renderTopbar() {
         )
       : [];
   }
+  // The open piece's practice status, beside its title.
+  const piece = ph.kind === "preview" ? undefined : currentPiece();
   el.append(
-    h("div", { class: "topbar-row" }, back, h("div", { class: "titles" }, h("h2", {}, title), h("div", { class: "seg-line" }, line.join(" · "))), settingsButton()),
+    h(
+      "div",
+      { class: "topbar-row" },
+      back,
+      h("div", { class: "titles" }, h("h2", {}, title), h("div", { class: "seg-line" }, line.join(" · "))),
+      piece ? pieceStatusControl(piece, true) : null,
+      settingsButton(),
+    ),
   );
   if (tabs.length > 1 || ph.kind === "preview") {
     const row = h("div", { class: "tabs", role: "group", "aria-label": "Segments" }, ...tabs);

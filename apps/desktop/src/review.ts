@@ -4,6 +4,7 @@
 // Report writes the take, its report, the player's grade and a comment to
 // a text file for further analysis (practice::take_report).
 
+import { continueButton } from "./auto";
 import { GRADE_LABEL, capitalize, h } from "./dom";
 import { RATINGS, SLIP_KINDS, type ScoreSpot, addSlip, describeSlip, hasRepeats, slipAt } from "./label";
 import { refreshLibrary } from "./library";
@@ -11,7 +12,7 @@ import { renderPanel } from "./panel";
 import type { Phase, ReportDraft, ReviewState } from "./phase";
 import { refreshTakes, selectSegment } from "./practice";
 import type { ScoreTarget } from "./score";
-import { fail, nav, navIs, navNow, score, setPhase, state } from "./state";
+import { fail, inSession, nav, navIs, navNow, score, setPhase, state } from "./state";
 import { startTake } from "./take";
 import { tempoChart } from "./tempochart";
 import type { Rating, ReportView, Review, Saved, Slip, TakeResult } from "./types";
@@ -73,12 +74,17 @@ export function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
   if (rv) out.push(reviewStatus(rv));
   out.push(...reportSection(p, grade));
   out.push(
-    h(
-      "div",
-      { class: "row" },
-      h("button", { class: "record", onclick: () => void startTake(), title: "Space" }, h("span", { class: "dot" }), "Record again"),
-      h("button", { class: "ghost", onclick: () => (score.setResults([], []), setPhase({ kind: "ready" })) }, "Done"),
-    ),
+    inSession()
+      ? // In a session the planner picks what comes next.
+        // (no Record again: Continue offers the item again if its block
+        // goes on, with the step's own options)
+        h("div", { class: "row" }, continueButton())
+      : h(
+          "div",
+          { class: "row" },
+          h("button", { class: "record", onclick: () => void startTake(), title: "Space" }, h("span", { class: "dot" }), "Record again"),
+          h("button", { class: "ghost", onclick: () => (score.setResults([], []), setPhase({ kind: "ready" })) }, "Done"),
+        ),
   );
   const pitch = view.findings.filter((f) => f.section === "notes");
   const flow = view.findings.filter((f) => f.section === "flow");

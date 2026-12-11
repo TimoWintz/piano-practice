@@ -1,0 +1,23 @@
+[package]
+name = "schedule"
+description = "Auto schedule for the apps: the session wrapper over the planner, the day's skips, repertoire health and the plan preview"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono = { workspace = true, features = ["serde"] }
+ts-rs.workspace = true
+score.workspace = true
+eval.workspace = true
+store.workspace = true
+practice.workspace = true
+learner.workspace = true
+planner.workspace = true
+
+[dev-dependencies]
+midi_io = { workspace = true, default-features = false }
+tempfile.workspace = true

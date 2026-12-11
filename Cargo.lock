@@ -2912,8 +2912,10 @@ dependencies = [
  "clap",
  "crossterm",
  "eval",
+ "learner",
  "midi_io",
  "practice",
+ "schedule",
  "score",
  "serde",
  "serde_json",
@@ -2926,9 +2928,12 @@ name = "piano-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "eval",
+ "learner",
  "midi_io",
  "practice",
+ "schedule",
  "score",
  "serde",
  "serde_json",
@@ -3372,6 +3377,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "schedule"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "eval",
+ "learner",
+ "midi_io",
+ "planner",
+ "practice",
+ "score",
+ "serde",
+ "serde_json",
+ "store",
+ "tempfile",
+ "ts-rs",
 ]
 
 [[package]]

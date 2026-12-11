@@ -6,6 +6,12 @@
 //! straight away, and the player can correct the grade or the findings
 //! (`review_take`), or write a take's report to a file (`report_take`).
 //!
+//! Auto schedule keeps one session at a time ([`AppState::session`], also
+//! saved in the profile so quitting does not lose it): the
+//! window starts it, asks what to play, and tells it each take saved and
+//! each escape hatch used (`session_act`). The clock is read once per
+//! command ([`at_now`]), and everything below gets that time.
+//!
 //! Commands that read or write the log, or parse a score, run on a thread
 //! of their own (see [`blocking`]), not on the main thread, which draws the
 //! window. The log has two connections: commands that only read use one,
@@ -26,6 +32,7 @@ use practice::profiles::{self, Profile};
 use practice::repertoire;
 use practice::take_report::{self, ReportSaved};
 use practice::view::{piece_view, segment_view, PieceView, SegmentView};
+use schedule::{Action, AutoSession, Home, SessionView};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, RwLock};
@@ -170,6 +177,8 @@ pub struct AppState {
     library: Mutex<Option<Arc<Library>>>,
     /// The version the next library sent gets.
     versions: AtomicU64,
+    /// The Auto-schedule session under way, in the open profile.
+    session: Mutex<Option<AutoSession>>,
 }
 
 impl AppState {
@@ -181,6 +190,7 @@ impl AppState {
             keys: Mutex::new(None),
             library: Mutex::new(None),
             versions: AtomicU64::new(1),
+            session: Mutex::new(None),
         })
     }
 
@@ -602,8 +612,11 @@ fn open_profile(
     let dir = dir.clone();
     let p = pick(&dir).map_err(anyhow_err)?;
     *log = Arc::new(Log::profile(dir, p).map_err(anyhow_err)?);
-    // The library sent was the other profile's.
+    // The library sent, and the session, were the other profile's (one
+    // under way stays kept in that profile). Locks are taken log first,
+    // then session, everywhere.
     *state.library.lock().map_err(err)? = None;
+    *state.session.lock().map_err(err)? = None;
     drop(running);
     list_profiles(&log)
 }
@@ -636,6 +649,97 @@ pub async fn rename_profile(app: AppHandle, id: String, name: String) -> Res<Pro
         };
         profiles::rename(dir, &id, &name).map_err(anyhow_err)?;
         list_profiles(&log)
+    })
+    .await
+}
+
+/// Now, and the practice day it falls in (rolling at 4 a.m. like the log):
+/// the one place the window's Auto schedule reads the clock.
+fn at_now() -> learner::At {
+    learner::At::local(chrono::Local::now())
+}
+
+/// The Auto-schedule home screen: repertoire health and weekly minutes.
+#[tauri::command]
+pub async fn auto_home(app: AppHandle) -> Res<Home> {
+    blocking(app, |state| {
+        let log = state.log()?;
+        let st = log.read()?;
+        let l = learner::load(&st, at_now()).map_err(anyhow_err)?;
+        schedule::home(&st, &l).map_err(anyhow_err)
+    })
+    .await
+}
+
+/// Start an Auto-schedule session of `minutes`, in place of any under way.
+/// It is kept in the profile, so quitting the app does not lose it.
+#[tauri::command]
+pub async fn session_start(app: AppHandle, minutes: f64) -> Res<SessionView> {
+    blocking(app, move |state| {
+        // The log before the session: a profile switch takes them in that
+        // order too.
+        let log = state.log()?;
+        let mut session = state.session.lock().map_err(err)?;
+        let st = log.write()?;
+        let at = at_now();
+        let mut s = AutoSession::start(&st, at, minutes).map_err(anyhow_err)?;
+        let view = s.view(&st, at).map_err(anyhow_err)?;
+        s.save(&st).map_err(anyhow_err)?;
+        *session = Some(s);
+        Ok(view)
+    })
+    .await
+}
+
+/// The session under way, if any: what to play now. One left when the app
+/// quit is taken up again, if it started on this practice day.
+#[tauri::command]
+pub async fn session_view(app: AppHandle) -> Res<Option<SessionView>> {
+    blocking(app, |state| {
+        let log = state.log()?;
+        let mut session = state.session.lock().map_err(err)?;
+        let st = log.read()?;
+        let at = at_now();
+        if session.is_none() {
+            *session = AutoSession::resume(&st, at);
+        }
+        let Some(s) = session.as_mut() else {
+            return Ok(None);
+        };
+        s.view(&st, at).map(Some).map_err(anyhow_err)
+    })
+    .await
+}
+
+/// A take saved, or an escape hatch: `Next item`, a step up or down or a
+/// variant picked, a target tempo, an archive, an extra.
+#[tauri::command]
+pub async fn session_act(app: AppHandle, action: Action) -> Res<SessionView> {
+    blocking(app, move |state| {
+        let log = state.log()?;
+        let mut session = state.session.lock().map_err(err)?;
+        let s = session
+            .as_mut()
+            .ok_or("No Auto-schedule session is under way.")?;
+        // A tempo, an archive and a skip are written, and the session is
+        // kept: the writer's connection.
+        let st = log.write()?;
+        let view = s.act(&st, at_now(), action).map_err(anyhow_err)?;
+        s.save(&st).map_err(anyhow_err)?;
+        Ok(view)
+    })
+    .await
+}
+
+/// End the session under way.
+#[tauri::command]
+pub async fn session_finish(app: AppHandle) -> Res<()> {
+    blocking(app, |state| {
+        let log = state.log()?;
+        let mut session = state.session.lock().map_err(err)?;
+        *session = None;
+        let st = log.write()?;
+        AutoSession::forget(&st).map_err(anyhow_err)
     })
     .await
 }

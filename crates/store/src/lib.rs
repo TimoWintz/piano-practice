@@ -874,6 +874,30 @@ impl Store {
         Ok(())
     }
 
+    /// A value the app keeps in the log's `meta` table, outside the event
+    /// log: the profile's own state, such as the items Auto schedule was
+    /// told to skip today.
+    pub fn meta_value(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// Keep a value in the `meta` table, replacing the one before. Keys the
+    /// store uses itself (`schema_version`, `profile_name`) are refused.
+    pub fn set_meta_value(&self, key: &str, value: &str) -> Result<()> {
+        if matches!(key, "schema_version" | "profile_name") {
+            bail!("meta key {key:?} belongs to the store");
+        }
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )?;
+        Ok(())
+    }
+
     /// Store a score revision; returns false if it was already there.
     pub fn put_score(
         &self,
@@ -1970,6 +1994,17 @@ mod tests {
 #[cfg(test)]
 mod migration {
     use super::*;
+
+    #[test]
+    fn app_state_is_kept_in_meta() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(s.meta_value("skips").unwrap(), None);
+        s.set_meta_value("skips", "a").unwrap();
+        s.set_meta_value("skips", "b").unwrap();
+        assert_eq!(s.meta_value("skips").unwrap().as_deref(), Some("b"));
+        assert!(s.set_meta_value("schema_version", "1").is_err());
+        assert!(s.set_meta_value("profile_name", "x").is_err());
+    }
 
     #[test]
     fn profile_name_can_be_set_and_changed() {
