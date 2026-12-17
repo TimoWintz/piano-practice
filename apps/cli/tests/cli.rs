@@ -970,7 +970,7 @@ fn auto_schedule_status_plan_and_piece_status() {
     let (ok, out) = piano(&db, &["plan"]);
     assert!(ok, "{out}");
     assert!(out.contains("nothing to play"), "{out}");
-    assert!(out.contains("no piece is active"), "{out}");
+    assert!(out.contains("every piece is paused"), "{out}");
 
     let (ok, out) = piano(&db, &["piece", "status", "hot-cross-buns", "active"]);
     assert!(ok, "{out}");

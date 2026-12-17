@@ -226,7 +226,7 @@ export class MockSession {
   async show(): Promise<SessionView> {
     const n = await this.next();
     const lib = await this.ctx.library();
-    const suggest = !lib.pieces.some((p) => p.added && p.status === "active");
+    const suggest = lib.pieces.filter((p) => p.added).every((p) => p.status === "paused");
     const extras = n ? [] : await this.extras();
     const message = n
       ? null
@@ -235,7 +235,7 @@ export class MockSession {
         : this.ended === "budget_spent"
           ? "Time's up for this session."
           : suggest
-            ? "Nothing more to practise: no piece is Active."
+            ? "Nothing to practise: every piece is paused."
             : "All caught up for today.";
     return {
       budget_secs: this.budget * 60,

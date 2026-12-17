@@ -165,7 +165,8 @@ pub struct SessionView {
     /// Once the session ran dry with time left: what the player may still
     /// pick. Never started on their own.
     pub extras: Vec<StepView>,
-    /// No piece is Active: suggest making one Active (or Maintaining).
+    /// Every piece is paused (or none was added): suggest making one
+    /// Active. A library of Maintaining pieces is just caught up.
     pub suggest_activate: bool,
     /// Items skipped for the rest of today.
     pub skipped: usize,
@@ -368,13 +369,13 @@ impl AutoSession {
         } else {
             Vec::new()
         };
-        let suggest_activate = !st.pieces()?.iter().any(|p| p.status == PieceStatus::Active);
+        let suggest_activate = st.pieces()?.iter().all(|p| p.status == PieceStatus::Paused);
         let message = end.map(|e| {
             match e {
                 End::Closed => "That's the session. Well played.",
                 End::BudgetSpent => "Time's up for this session.",
                 End::NothingToOffer if suggest_activate => {
-                    "Nothing more to practise: no piece is Active."
+                    "Nothing to practise: every piece is paused."
                 }
                 End::NothingToOffer => "All caught up for today.",
             }

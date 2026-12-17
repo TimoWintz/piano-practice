@@ -24,7 +24,8 @@ message: string | null,
  */
 extras: Array<StepView>, 
 /**
- * No piece is Active: suggest making one Active (or Maintaining).
+ * Every piece is paused (or none was added): suggest making one
+ * Active. A library of Maintaining pieces is just caught up.
  */
 suggest_activate: boolean, 
 /**

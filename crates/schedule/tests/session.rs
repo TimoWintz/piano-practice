@@ -324,16 +324,29 @@ fn a_session_that_runs_dry_offers_extras_and_the_closer() {
 }
 
 #[test]
-fn with_nothing_active_the_session_suggests_activating_a_piece() {
-    let lib = Lib::new(PieceStatus::Maintaining);
+fn with_every_piece_paused_the_session_suggests_activating_a_piece() {
+    let lib = Lib::new(PieceStatus::Paused);
     let mut s = AutoSession::start(&lib.st, at(), 10.0).unwrap();
     let v = s.view(&lib.st, at()).unwrap();
     assert!(v.step.is_none());
     assert_eq!(v.end, Some(SessionEnd::NothingToOffer));
     assert!(v.suggest_activate);
-    assert!(v.message.unwrap().contains("no piece is Active"));
+    assert!(v.message.unwrap().contains("every piece is paused"));
     assert!(AutoSession::start(&lib.st, at(), 0.0).is_err());
     assert!(AutoSession::start(&lib.st, at(), 0.5).is_err());
+}
+
+#[test]
+fn a_maintaining_only_library_is_just_caught_up() {
+    // Nothing learnt yet to review: the session runs dry at once, without
+    // asking for an Active piece.
+    let lib = Lib::new(PieceStatus::Maintaining);
+    let mut s = AutoSession::start(&lib.st, at(), 10.0).unwrap();
+    let v = s.view(&lib.st, at()).unwrap();
+    assert!(v.step.is_none());
+    assert_eq!(v.end, Some(SessionEnd::NothingToOffer));
+    assert!(!v.suggest_activate);
+    assert_eq!(v.message.as_deref(), Some("All caught up for today."));
 }
 
 #[test]

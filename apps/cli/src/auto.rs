@@ -237,14 +237,14 @@ pub fn plan(st: &Store, minutes: f64, json: bool) -> Result<()> {
         Some(SessionEnd::Closed) => println!("It ends with the play-through."),
         Some(SessionEnd::BudgetSpent) => println!("Then the time is up."),
         Some(SessionEnd::NothingToOffer) => {
-            if st.pieces()?.iter().any(|p| p.status == PieceStatus::Active) {
+            if st.pieces()?.iter().any(|p| p.status != PieceStatus::Paused) {
                 println!(
                     "Then it is all caught up for today, with {} left.",
                     clock(left)
                 );
             } else {
                 println!(
-                    "Then there is nothing more: no piece is active. \
+                    "Then there is nothing more: every piece is paused. \
                      `piano piece status <piece> active` starts new segments."
                 );
             }
