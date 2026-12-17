@@ -2,7 +2,7 @@
 //! a take's summary and result, the player's review of it, and the
 //! profiles. The Tauri commands are a thin layer over these, so they can be
 //! tested without a window, and their TypeScript types are generated from
-//! these (see `tests/bindings.rs`).
+//! these (see `crates/schedule/tests/bindings.rs`).
 
 use crate::capture::CaptureSettings;
 use crate::catalogue::{levels, tag_counts, Entry, Listed, TagCount};
@@ -74,6 +74,9 @@ pub struct LibraryPiece {
     /// Takes on any of them, and the grade of the one played last.
     pub takes: usize,
     pub last: Option<String>,
+    /// Its segments the player archived (not their variants): kept with
+    /// their takes, no longer offered, and can be restored.
+    pub archived: Vec<SegmentSummary>,
 }
 
 /// A segment and its hand and tempo variants: the same bars of the same
@@ -140,12 +143,17 @@ pub fn group_segments(segments: Vec<SegmentSummary>) -> Vec<SegmentGroup> {
 }
 
 impl LibraryPiece {
-    fn new(head: LibraryPiece, segments: Vec<SegmentSummary>) -> LibraryPiece {
+    fn new(
+        head: LibraryPiece,
+        segments: Vec<SegmentSummary>,
+        archived: Vec<SegmentSummary>,
+    ) -> LibraryPiece {
         let (takes, last) = progress(segments.iter());
         LibraryPiece {
             groups: group_segments(segments),
             takes,
             last,
+            archived,
             ..head
         }
     }
@@ -245,8 +253,10 @@ pub fn library(
     profile: String,
 ) -> Result<Library> {
     // Archived segments, and the variants of an archived segment, are kept
-    // in the log but no longer offered.
-    let all: Vec<_> = st.segments()?.into_iter().filter(|s| !s.archived).collect();
+    // in the log but no longer offered: an archived segment is listed apart,
+    // to be restored.
+    let (archived, all): (Vec<_>, Vec<_>) = st.segments()?.into_iter().partition(|s| s.archived);
+    let archived: Vec<_> = archived.into_iter().filter(|s| s.is_base()).collect();
     let stats = st.segment_take_stats()?;
     let chains = st.chains()?;
     let score_titles = st.score_titles()?;
@@ -257,6 +267,13 @@ pub fn library(
         .collect();
     let rows_of = |rev: &str| -> Vec<store::SegmentRow> {
         all.iter()
+            .filter(|s| s.score_revision == rev)
+            .cloned()
+            .collect()
+    };
+    let archived_of = |rev: &str| -> Vec<store::SegmentRow> {
+        archived
+            .iter()
             .filter(|s| s.score_revision == rev)
             .cloned()
             .collect()
@@ -295,6 +312,7 @@ pub fn library(
         pieces.push(LibraryPiece::new(
             head,
             summaries(&stats, &chains, rows_of(rev)),
+            summaries(&stats, &chains, archived_of(rev)),
         ));
     }
     // Pieces imported with the CLI, in the order they were added, even with
@@ -314,6 +332,7 @@ pub fn library(
         pieces.push(LibraryPiece::new(
             head,
             summaries(&stats, &chains, rows_of(rev)),
+            summaries(&stats, &chains, archived_of(rev)),
         ));
     }
     Ok(Library {
@@ -923,5 +942,24 @@ mod tests {
             (Hands::Both, 100, None)
         );
         assert!(lib.levels.contains(&3) && lib.tags.iter().any(|t| t.tag == "folk-song"));
+        assert!(reaper.archived.is_empty());
+
+        // An archived segment is listed apart, without its variants.
+        crate::items::archive_segment(&st, g.id).unwrap();
+        let lib = library(
+            &st,
+            &crate::catalogue::catalogue().unwrap(),
+            "x".into(),
+            "Default".into(),
+        )
+        .unwrap();
+        let reaper = lib
+            .pieces
+            .iter()
+            .find(|p| p.id.as_deref() == Some("schumann-op68-18"))
+            .unwrap();
+        assert!(!reaper.groups.iter().any(|x| x.spec == "5-8"));
+        let ids: Vec<i64> = reaper.archived.iter().map(|a| a.id).collect();
+        assert_eq!(ids, [g.id]);
     }
 }

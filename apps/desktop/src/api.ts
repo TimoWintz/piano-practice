@@ -3,9 +3,11 @@
 // window can be tried and tested without a piano.
 
 import type {
+  Action,
   Arrangement,
   CaptureEvent,
   ItemChange,
+  Home,
   Library,
   LibraryPiece,
   PieceStatusChange,
@@ -15,6 +17,7 @@ import type {
   Query,
   Saved,
   SegmentView,
+  SessionView,
   Slip,
   TakeRequest,
   TakeResult,
@@ -67,6 +70,15 @@ export interface Backend {
   renameProfile(id: string, name: string): Promise<Profiles>;
   /** Subscribe to the running take's events. */
   onTake(h: TakeHandlers): Promise<void>;
+  /** Auto schedule's home: repertoire health and weekly minutes. */
+  autoHome(): Promise<Home>;
+  /** Start an Auto-schedule session of so many minutes. */
+  sessionStart(minutes: number): Promise<SessionView>;
+  /** The session under way, if any. */
+  sessionView(): Promise<SessionView | null>;
+  /** A take saved, or an escape hatch used, in the session. */
+  sessionAct(action: Action): Promise<SessionView>;
+  sessionFinish(): Promise<void>;
 }
 
 async function tauriBackend(): Promise<Backend> {
@@ -95,6 +107,11 @@ async function tauriBackend(): Promise<Backend> {
     switchProfile: (id) => invoke("switch_profile", { id }),
     createProfile: (name) => invoke("create_profile", { name }),
     renameProfile: (id, name) => invoke("rename_profile", { id, name }),
+    autoHome: () => invoke("auto_home"),
+    sessionStart: (minutes) => invoke("session_start", { minutes }),
+    sessionView: () => invoke("session_view"),
+    sessionAct: (action) => invoke("session_act", { action }),
+    sessionFinish: () => invoke("session_finish"),
     async onTake(h) {
       await listen<CaptureEvent>("take:event", (e) => h.event(e.payload));
       await listen<Saved>("take:saved", (e) => h.saved(e.payload));

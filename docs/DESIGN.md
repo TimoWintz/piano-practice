@@ -26,7 +26,7 @@ The evidence for interleaving and for keeping success rates high is firmer than 
 
 | Finding | Evidence | Design consequence |
 | --- | --- | --- |
-| Interleaving beats blocked practice at retention, and learners misjudge it | [Abushanab & Bishara 2013](https://pubmed.ncbi.nlm.nih.gov/23508339/): 25 trained pianists were faster with blocked melodies during practice but faster with random-order ones 2 days later. [Carter & Grahn 2016](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4989027/): interleaved pieces rated better whenever ratings differed | The app chooses the order; self-ratings are not used for grading; the app explains why it switches |
+| Interleaving beats blocked practice at retention, and learners misjudge it | [Abushanab & Bishara 2013](https://pubmed.ncbi.nlm.nih.gov/23508339/): 25 trained pianists were faster with blocked melodies during practice but faster with random-order ones 2 days later. [Carter & Grahn 2016](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4989027/): interleaved pieces rated better whenever ratings differed | The app chooses the order and grades the take; the player only corrects a grade they see is wrong; the app explains why it switches |
 | Spacing is less established for motor skills | [2017 piano study](https://pmc.ncbi.nlm.nih.gov/articles/PMC5553926): no spacing effect with lags of 15 minutes or less; the authors call for longer lags | Spacing across days is treated as a hypothesis, tested within each user |
 | Sleep consolidates, and similar new material can interfere | [Duke & Davis 2006](https://www.bohrium.com/paper-details/procedural-memory-consolidation-in-the-performance-of-brief-keyboard-sequences/811914798185840641-5172): overnight gains; learning a second sequence on day 2 inhibited consolidation of the first | Cap similar new material per day (a hypothesis) |
 | Quality of practice matters more than quantity | Duke, Simmons & Cash 2009 ([summary](https://musicmark.org.uk/news/8-things-top-practicers-do-differently)): incorrect trials hurt, the proportion of correct trials helped; top players located errors, varied tempo, repeated until stable | The tempo controller keeps success high; items graduate only when stable |
@@ -67,7 +67,7 @@ Each piece in the library has a practice status — **Active** (learning new seg
 
 ### Two regimes
 
-- **Acquisition.** The app sets the tempo and guidance to keep the success rate in a target band. Metronome guidance is on by default for slower and one-hand steps, and off for full-tempo both-hands attempts (always toggleable). Basic wait mode is available during acquisition. An item acquired via the ladder graduates after clean (`Good` or `Easy`), unguided takes at target tempo on at least two different days. FSRS learns only from cold reviews: if the graduating take was a cold review, FSRS is initialised from it; if it was warm, the item enters retention without a memory state, awaiting its first cold review, which falls due the next practice day and initialises FSRS (an `Again` there counts as a lapse).
+- **Acquisition.** The app sets the tempo and guidance to keep the success rate in a target band. Metronome guidance is on by default for slower and one-hand steps, and off for full-tempo both-hands attempts (toggleable, except on cold reviews, which never offer it). Basic wait mode is available during acquisition. An item acquired via the ladder graduates after clean (`Good` or `Easy`), unguided takes at target tempo on at least two different days. FSRS learns only from cold reviews: if the graduating take was a cold review, FSRS is initialised from it; if it was warm, the item enters retention without a memory state, awaiting its first cold review, which falls due the next practice day and initialises FSRS (an `Again` there counts as a lapse).
 - **Retention.** The item has an FSRS memory state, rebuilt deterministically from the event log. A cold review is a direct, unguided attempt in keep-going mode, with feedback afterwards. The player must be playing that material for the first time that day. Material is a written bar in one hand: after the right hand alone, the left hand of the same bars is still cold. The passes of a repeat play the same written bars, so they count as the same material. For example, after playing bars 5–8 in a whole piece, an isolated take of bars 5–8 counts as practice. Schedule the cold review before any overlapping warm-up. If a segment and its chain are both due, choose one for the cold review. Later takes can still guide the acquisition loop.
 
 ### Hand and tempo variants
@@ -108,6 +108,8 @@ First check that the MIDI capture is usable. A device disconnect can look like a
 
 Define the minimum passing performance for the segment before the take. It requires a complete, continuous play-through within agreed limits for pitch errors, hesitations and minimum tempo. The minimum tempo can be lower than the target. Award the highest rating whose criteria are met. FSRS interprets Hard as successful recall with difficulty. [Anki manual](https://docs.ankiweb.net/deck-options.html#fsrs)
 
+The player sees the grade in the report and can correct it. A corrected grade overrides the evaluator's for scheduling: FSRS, ladder moves, graduation, lapses and repair all use the player's grade, and the planner records a session's take once its report is left, so a correction made there counts. The evaluator's grade and the correction are both kept, so validation still compares the two.
+
 | Rating | Cold attempt |
 | --- | --- |
 | Again | Stopped, restarted, or completed the passage below the passing standard |
@@ -126,7 +128,7 @@ The planner fills the time the learner has today, and nothing is ever shown as o
 - **Implicit credit.** Log which passages the player actually reached in a seam, chain or tune, including an end-of-session play-through. Those exposures determine which later attempts can count as cold. In the planner, recent indirect credit (for example, a clean whole-piece `all` chain review) discounts priority for covered component segments without mutating their direct FSRS review history.
 - **Re-entry after a break.** Continuous FSRS retrievability handles gaps naturally in Milestone 2. Later, a 3 to 5 minute diagnostic of cold plays near the edge of competence can update the model after long breaks, followed by a short consolidation phase before new material; beginners step back down the skill graph rather than resume where they stopped.
 - **No streaks.** Progress shows as repertoire health and weekly minutes, so a missed week does not read as failure.
-- **Transparent choices and escape hatches.** Each item shows why it was chosen now. Inside a session, the learner can skip an item for today (`Next item`), step up/down or pick a variant manually during an acquisition block, adjust the segment's target tempo inline, or archive an awkward segment. Later, the learner also sees their own retention for interleaved versus blocked passages.
+- **Transparent choices and escape hatches.** Each item shows why it was chosen now. Inside a session, the learner can skip an item for today (`Next item`), step up/down or pick a variant manually during an acquisition block, adjust the segment's target tempo inline, or archive an awkward segment. The planner keeps no state between sessions, so the day's skips are kept with the profile (outside the event log) and apply to every session that practice day. A session that runs out of material with time left says so and offers optional extras (a play-through, more warm practice, one more new segment); none starts on its own. Later, the learner also sees their own retention for interleaved versus blocked passages.
 - **N-of-1 experiments.** Some schedule choices are randomised within the user: interleaved versus blocked, short versus long spacing. A hierarchical model pools information across items and pieces.
 
 ### Session shape
@@ -210,6 +212,7 @@ piano/
     eval/     # alignment, metrics, rating mapping
     learner/  # fsrs wrapper, acquisition controller (tempo ladder)
     planner/  # session for a time budget, interleaving constraints
+    schedule/ # the apps' side of Auto schedule: session wrapper, day skips, status
     store/    # append-only SQLite event log, state recomputation
   apps/
     cli/      # milestone 1

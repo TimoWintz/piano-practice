@@ -2,6 +2,7 @@
 // above the score while it runs (updated in place, never redrawn), and the
 // capture events that move it on.
 
+import { sessionTakeOptions } from "./auto";
 import { h } from "./dom";
 import { flashWrongKey, releaseKeys, showExpectedKeys, windowSound } from "./keyboard";
 import { type Phase, type Recording, canRecord, capture } from "./phase";
@@ -118,6 +119,12 @@ export async function startTake() {
   const v = state.view;
   if (!v || !canRecord(state.phase)) return;
   const s = state.settings;
+  // In a session, the step's cold, metronome and wait mode; else the
+  // take options'.
+  const session = sessionTakeOptions();
+  const o = session ?? { cold: s.cold && !s.wait, metronome: s.metronome && !s.wait, wait: s.wait };
+  // The session's step being played, which its top bar names until the next.
+  if (session) state.playedStep = state.session?.step ?? null;
   score.setResults([], []);
   takeAsked = false;
   setPhase({ kind: "starting" });
@@ -138,18 +145,18 @@ export async function startTake() {
       segment: v.segment_id,
       keyboard: s.keyboard,
       // Wait mode is guidance: never a cold attempt.
-      cold: s.cold && !s.wait,
+      cold: o.cold && !o.wait,
       tempo: state.tempo,
       // Wait mode has no count-in, metronome or silence timeout.
-      count_in: s.wait ? 0 : s.countIn,
+      count_in: o.wait ? 0 : s.countIn,
       port: s.port,
       click_port: s.clickPort,
       click: s.click,
-      metronome: s.metronome && !s.wait,
+      metronome: o.metronome && !o.wait,
       silence: 4,
       seconds: null,
       stop_at_end: true,
-      wait: s.wait,
+      wait: o.wait,
     });
   } catch (e) {
     setPhase({ kind: "ready" });
@@ -163,7 +170,7 @@ export function onCaptureEvent(e: CaptureEvent) {
   if ((before.kind === "starting" || before.kind === "recording") && state.keyTake && windowSound() && state.settings.click !== "off") {
     if (e.event === "count" || e.event === "tick") synth.click(e.n === 1);
     // Without the metronome the count-in ends unheard, matching MIDI capture.
-    else if (e.event === "play" && state.settings.metronome && e.beat != null) synth.click(e.beat === 1);
+    else if (e.event === "play" && (sessionTakeOptions()?.metronome ?? state.settings.metronome) && e.beat != null) synth.click(e.beat === 1);
   }
   if (before.kind === "starting" || before.kind === "recording") showWait(e);
   const next = capture(before, e, Date.now());

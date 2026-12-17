@@ -6,9 +6,11 @@
     <title>Piano Practice</title>
   </head>
   <body>
-    <!-- Two screens: the pieces (#library), or one piece's practice (the
-         rest). During a take the score takes the whole window. -->
-    <div id="app" data-screen="library">
+    <!-- Three screens: Auto schedule's home (#auto), Free play's pieces
+         (#library), or one piece's practice (the rest), in Free play or as
+         a session's step. During a take the score takes the whole window. -->
+    <div id="app" data-screen="auto">
+      <section id="auto" aria-label="Auto schedule"></section>
       <section id="library" aria-label="Pieces"></section>
       <header id="topbar"></header>
       <main id="stage">

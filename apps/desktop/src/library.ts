@@ -2,12 +2,14 @@
 // arranges for them (practice::catalogue::Query). Opening, previewing and
 // adding a piece start here.
 
+import { modeSwitch } from "./auto";
 import { NO_FILTER, SORTS, type LibraryFilter, isFiltered, tagLabel, toQuery } from "./catalogue";
 import { $, gradeChip, h } from "./dom";
 import { isFocus } from "./phase";
 import { currentPiece, hasSegment, lastSegments, pieceKey, renderTopbar, selectSegment } from "./practice";
 import { renderProfileButton } from "./profiles";
 import { settingsButton } from "./settings";
+import { pieceStatusControl } from "./status";
 import { fail, nav, navIs, renderError, score, setPhase, setScreen, state } from "./state";
 import { storageSet } from "./storage";
 import type { Library, LibraryPiece } from "./types";
@@ -64,7 +66,7 @@ export function renderLibrary() {
   const lib = state.library;
   if (!lib || !document.getElementById("library-list")) {
     el.innerHTML = "";
-    el.append(h("div", { class: "library-head" }, h("h1", {}, "Piano Practice"), h("span", { id: "library-back" }), h("span", { id: "library-profile" }), settingsButton()));
+    el.append(h("div", { class: "library-head" }, h("h1", {}, "Piano Practice"), modeSwitch(), h("span", { id: "library-back" }), h("span", { id: "library-profile" }), settingsButton()));
     if (!lib) {
       el.append(h("p", { class: "muted" }, "Loading…"));
       return;
@@ -254,20 +256,28 @@ export function renderPieces() {
       : h("span", { class: "piece-status piece-hint small" }, "Not added yet · Preview ›");
     // An added piece opens; one not added yet is previewed, and added from there.
     const id = p.id;
+    // An added piece's practice status, under its card: whether Auto
+    // schedule practises it.
+    const control = pieceStatusControl(p, true);
     el.append(
       h(
-        "button",
-        {
-          class: `piece${p.added ? "" : " previewable"}${open ? " open" : ""}`,
-          "aria-label": p.added ? `Open ${p.title}` : `Preview ${p.title}`,
-          // Nothing to practise in it yet.
-          disabled: p.added && !groups,
-          onclick: () => void (p.added || !id ? openPiece(p) : previewPiece(id)),
-        },
-        h("span", { class: "piece-title" }, p.title),
-        h("span", { class: "muted small" }, facts),
-        p.tags.length ? h("span", { class: "tags" }, ...p.tags.map((t) => h("span", { class: "tag static" }, tagLabel(t)))) : null,
-        status,
+        "div",
+        { class: `piece-card${control ? " with-status" : ""}` },
+        h(
+          "button",
+          {
+            class: `piece${p.added ? "" : " previewable"}${open ? " open" : ""}`,
+            "aria-label": p.added ? `Open ${p.title}` : `Preview ${p.title}`,
+            // Nothing to practise in it yet.
+            disabled: p.added && !groups,
+            onclick: () => void (p.added || !id ? openPiece(p) : previewPiece(id)),
+          },
+          h("span", { class: "piece-title" }, p.title),
+          h("span", { class: "muted small" }, facts),
+          p.tags.length ? h("span", { class: "tags" }, ...p.tags.map((t) => h("span", { class: "tag static" }, tagLabel(t)))) : null,
+          status,
+        ),
+        control,
       ),
     );
   }

@@ -34,6 +34,9 @@
 //! review](ItemState::awaiting_first_review), which falls due
 //! [`FIRST_REVIEW_AFTER_DAYS`] after graduation and initialises FSRS.
 //!
+//! A grade the player corrected in a take's report replaces the evaluator's
+//! everywhere here ([`Input::corrections`]).
+//!
 //! In retention, only cold reviews of the segment itself update FSRS. An
 //! `Again` is a lapse: FSRS records it, and a repair mini-block is offered
 //! for the rest of that practice day, starting at the step the findings
@@ -215,6 +218,10 @@ pub struct Input {
     /// here is paused.
     pub pieces: BTreeMap<String, PieceStatus>,
     pub takes: Vec<TakeRecord>,
+    /// The player's corrected grade of a take, by take id: it replaces the
+    /// evaluator's for everything the learner decides (FSRS, the ladder,
+    /// graduation, lapses and repair). An ungraded take stays ungraded.
+    pub corrections: BTreeMap<i64, Rating>,
 }
 
 // ---------------------------------------------------------------- output
@@ -632,7 +639,20 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
         }
     }
 
-    let mut takes: Vec<&TakeRecord> = input.takes.iter().filter(|t| t.at <= at.now).collect();
+    // The player's corrected grades replace the evaluator's.
+    let corrected: Vec<TakeRecord> = input
+        .takes
+        .iter()
+        .filter(|t| t.at <= at.now)
+        .map(|t| match (t.rating, input.corrections.get(&t.take_id)) {
+            (Some(_), Some(&r)) => TakeRecord {
+                rating: Some(r),
+                ..t.clone()
+            },
+            _ => t.clone(),
+        })
+        .collect();
+    let mut takes: Vec<&TakeRecord> = corrected.iter().collect();
     takes.sort_by_key(|t| (t.at, t.take_id));
 
     let mut minutes: BTreeMap<NaiveDate, f64> = BTreeMap::new();

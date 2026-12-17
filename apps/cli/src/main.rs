@@ -2,8 +2,10 @@
 //!
 //! Load a MusicXML piece, pick a segment, capture or replay a take, print a
 //! report that locates errors by bar, beat and repeat pass, and keep the take
-//! and its evaluation in the SQLite event log.
+//! and its evaluation in the SQLite event log. From milestone 2, inspect
+//! Auto schedule: `piano status`, `piano plan` and `piano piece status`.
 
+mod auto;
 mod corpus;
 mod grade_rules;
 mod input;
@@ -127,6 +129,40 @@ enum Command {
     /// added and their own takes
     #[command(subcommand)]
     Profile(ProfileCmd),
+    /// Auto schedule: repertoire health, minutes this week, the pieces it
+    /// practises and where each item stands
+    Status {
+        /// The items of paused pieces too
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// What an Auto-schedule session would pick next, and why, without
+    /// playing anything
+    Plan {
+        /// The session's time budget
+        #[arg(long, default_value_t = 15.0)]
+        minutes: f64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pieces of the library
+    #[command(subcommand)]
+    Piece(PieceCmd),
+}
+
+#[derive(Subcommand)]
+enum PieceCmd {
+    /// Show or set whether Auto schedule practises a piece:
+    /// `piano piece status schumann-op68-18 active`
+    Status {
+        /// A repertoire id, or the start of a score revision
+        piece: String,
+        /// active (new segments and reviews), maintaining (reviews only) or
+        /// paused (Free play only)
+        status: Option<store::PieceStatus>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -300,6 +336,11 @@ fn run(cli: Cli) -> Result<()> {
     };
     match cli.command {
         Command::Profile(ref cmd) => profile_cmd(cmd, &cli.db, &cli.profile),
+        Command::Status { all, json } => auto::status(&open()?, all, json),
+        Command::Plan { minutes, json } => auto::plan(&open()?, minutes, json),
+        Command::Piece(PieceCmd::Status { ref piece, status }) => {
+            auto::piece_status(&open()?, piece, status)
+        }
         Command::Import { ref file } => pipeline::import(&open()?, file),
         Command::Bars { ref score } => pipeline::bars(&open()?, score),
         Command::Segment(SegmentCmd::Add {

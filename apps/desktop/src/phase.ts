@@ -50,7 +50,9 @@ export interface ReviewState {
   again: boolean;
 }
 
-export type Screen = "library" | "practice";
+/** Auto schedule's home, Free play's pieces, or a piece's practice (in
+ * Free play, or as a session's step). */
+export type Screen = "auto" | "library" | "practice";
 
 export type Recording = Extract<Phase, { kind: "recording" }>;
 

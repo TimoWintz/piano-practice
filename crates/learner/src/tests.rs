@@ -116,6 +116,7 @@ fn input(takes: Vec<T>) -> Input {
         items: items(),
         pieces: [(PIECE.to_string(), PieceStatus::Active)].into(),
         takes: takes.into_iter().map(|t| t.0).collect(),
+        corrections: BTreeMap::new(),
     }
 }
 
@@ -641,6 +642,7 @@ fn a_segment_without_variants_climbs_only_itself() {
             take(2, SEG, 1, 1, Some(Good)).0,
             take(3, SEG, 2, 0, Some(Good)).cold().0,
         ],
+        corrections: BTreeMap::new(),
     };
     let l = rebuild(&input, at(1));
     assert_eq!(l.item(SEG).unwrap().step, Some(TOP));
@@ -723,4 +725,87 @@ fn an_unfinished_take_does_not_count_for_take_length() {
     let s = state(vec![take(1, SEG, 1, 0, Some(Hard)).cold(), cut], 2);
     assert!((s.take_secs.unwrap() - 30.0).abs() < 1e-9);
     assert_eq!(s.last_day, Some(day(2)));
+}
+
+/// `takes` with the player's corrected grades.
+fn corrected(takes: Vec<T>, corrections: &[(i64, Rating)]) -> Input {
+    Input {
+        corrections: corrections.iter().copied().collect(),
+        ..input(takes)
+    }
+}
+
+#[test]
+fn a_corrected_again_to_good_moves_the_ladder_up() {
+    let takes = || {
+        vec![
+            take(1, SEG, 1, 0, Some(Again)).cold().fell_apart(),
+            take(2, v(SEG, RH60), 1, 1, Some(Again)),
+        ]
+    };
+    // As the evaluator graded it: Again at 60 % stays, and suggests wait mode.
+    let s = state(takes(), 1);
+    assert_eq!(s.step, Some(RH60));
+    assert!(s.wait_suggested);
+    // The player said Good: up past the step played.
+    let l = rebuild(&corrected(takes(), &[(2, Good)]), at(1));
+    let s = l.item(SEG).unwrap();
+    assert_eq!(s.step, Some(LH60));
+    assert!(!s.wait_suggested);
+}
+
+#[test]
+fn a_corrected_good_to_again_on_a_cold_review_is_a_lapse() {
+    let takes = || {
+        let mut t = graduated();
+        t.push(take(2, SEG, 5, 0, Some(Good)).cold());
+        t
+    };
+    let s = state(takes(), 5);
+    assert_eq!((s.reviews, s.lapses), (2, 0));
+    assert!(s.repair.is_none());
+
+    let l = rebuild(&corrected(takes(), &[(2, Again)]), at(5));
+    let s = l.item(SEG).unwrap();
+    assert_eq!((s.reviews, s.lapses), (2, 1));
+    assert_eq!(s.last_review.unwrap().rating, Again);
+    assert!(s.repair.is_some(), "the lapse is repaired today");
+}
+
+#[test]
+fn a_correction_counts_only_for_a_graded_take_and_rebuilds_the_same() {
+    // A wait-mode pass is ungraded: a stray correction does not grade it.
+    let takes = || {
+        vec![
+            take(1, SEG, 1, 0, Some(Again)).cold().fell_apart(),
+            take(2, v(SEG, RH60), 1, 1, None).guided(Guidance::Wait),
+        ]
+    };
+    assert_eq!(
+        rebuild(&corrected(takes(), &[(2, Good)]), at(1)),
+        rebuild(&input(takes()), at(1))
+    );
+    // Corrections give the same state whatever order the takes come in.
+    let mut a = vec![
+        take(1, SEG, 1, 0, Some(Good)).cold(),
+        take(2, SEG, 3, 0, Some(Good)).cold(),
+        take(3, v(SEG, B80), 3, 5, Some(Again)),
+    ];
+    let forward = rebuild(
+        &corrected(std::mem::take(&mut a), &[(2, Hard), (3, Good)]),
+        at(3),
+    );
+    let backward = rebuild(
+        &corrected(
+            vec![
+                take(3, v(SEG, B80), 3, 5, Some(Again)),
+                take(2, SEG, 3, 0, Some(Good)).cold(),
+                take(1, SEG, 1, 0, Some(Good)).cold(),
+            ],
+            &[(3, Good), (2, Hard)],
+        ),
+        at(3),
+    );
+    assert_eq!(forward, backward);
+    assert_eq!(forward.item(SEG).unwrap().last_review.unwrap().rating, Hard);
 }

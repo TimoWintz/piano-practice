@@ -7,7 +7,8 @@ import { SPAN, VirtualPiano, codesAt, keyLabels, keyOffset, pitchName } from "./
 import { PianoView } from "./pianoview";
 import { closeProfiles } from "./profiles";
 import { closeSettings } from "./settings";
-import { state, synth } from "./state";
+import { openStep } from "./auto";
+import { inSession, state, synth } from "./state";
 import { parseNote } from "./synth";
 import { startTake, stopTake } from "./take";
 
@@ -125,7 +126,11 @@ export function onKey(e: KeyboardEvent) {
   const t = e.target as HTMLElement;
   if (t.closest("input, select, textarea, button, summary")) return;
   const p = state.phase.kind;
-  if ((p === "ready" || p === "report") && state.screen === "practice") {
+  if (p === "report" && inSession() && state.screen === "practice") {
+    // In a session, on to the next step.
+    e.preventDefault();
+    void openStep();
+  } else if ((p === "ready" || p === "report") && state.screen === "practice") {
     e.preventDefault();
     void startTake();
   } else if (p === "recording" || p === "starting") {

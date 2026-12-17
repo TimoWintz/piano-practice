@@ -13,8 +13,9 @@ pub fn load(st: &Store, at: At) -> Result<Learner> {
 }
 
 /// Everything [`rebuild`] reads from the log: the items, every piece's
-/// status, and every take with its cold-review decision and credit made
-/// again from the whole log (`practice::history::rebuild`).
+/// status, every take with its cold-review decision and credit made again
+/// from the whole log (`practice::history::rebuild`), and the grades the
+/// player corrected.
 pub fn gather(st: &Store) -> Result<Input> {
     let chains = st.chains()?;
     let rows = st.segments()?;
@@ -93,10 +94,17 @@ pub fn gather(st: &Store) -> Result<Input> {
             duration_ms: outcome.map(|o| o.duration_ms).unwrap_or_default(),
         });
     }
+    // The player's corrections of the evaluator's grade.
+    let corrections = st
+        .grade_corrections()?
+        .into_iter()
+        .filter_map(|(take, r)| Some((take, parse_rating(&r)?)))
+        .collect();
     Ok(Input {
         items,
         pieces,
         takes,
+        corrections,
     })
 }
 

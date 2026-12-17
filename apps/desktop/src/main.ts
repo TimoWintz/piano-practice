@@ -1,8 +1,11 @@
-// The window has two screens. The pieces: find one, and open it (or preview
-// one not added yet). One piece's practice: its segments as tabs above the
-// score, and a panel beside it that walks through one take:
+// The window has two modes over one log. Auto schedule (where it opens):
+// pick a time budget, see the repertoire's health, and let the planner
+// pick each step of a session. Free play: the pieces, find one and open it
+// (or preview one not added yet); one piece's practice: its segments as
+// tabs above the score, and a panel beside it that walks through one take:
 // ready → count-in → recording → the report, where the player can correct
-// the grade or the findings.
+// the grade or the findings. A session's step uses that practice screen
+// too, inside a wrapper with the time left and why the step was chosen.
 // During a take the score fills the window, engraved large, under a strip
 // with the count and Stop. The piano and its sounds are set in a sheet of
 // their own (Settings), out of the way.
@@ -10,6 +13,8 @@
 // What is where:
 //   state.ts     what the window shows, and setPhase, the one way to move
 //                through a take (phase.ts says which moves there are)
+//   auto.ts      Auto schedule: the home screen and a session's wrapper
+//   status.ts    pieces' practice status, archiving and restoring segments
 //   library.ts   the pieces screen
 //   practice.ts  the open segment, and the top bar with its tabs
 //   panel.ts     the panel beside the score, before a take
@@ -22,16 +27,17 @@
 import "@fontsource-variable/nunito";
 import "./style.css";
 import { backend } from "./api";
+import { recordInSession, refreshHome } from "./auto";
 import { $ } from "./dom";
 import { initKeyboard } from "./keyboard";
-import { refreshLibrary, renderLibrary } from "./library";
+import { refreshLibrary } from "./library";
 import { renderPanel } from "./panel";
 import { saved } from "./phase";
 import { closeProfiles } from "./profiles";
 import { onMark, onSpot } from "./review";
 import { ScoreView } from "./score";
 import { closeSettings, loadPorts } from "./settings";
-import { fail, initScore, setPhase, state } from "./state";
+import { fail, initScore, setPhase, setScreen, state } from "./state";
 import { onCaptureEvent, onSaved } from "./take";
 
 async function main() {
@@ -54,6 +60,8 @@ async function main() {
     saved: (s) => {
       const p = saved(state.phase);
       if (p !== state.phase) setPhase(p);
+      // In a session the planner hears of it while the report shows.
+      recordInSession(s.take_id);
       onSaved(s);
     },
     error: (m) => {
@@ -62,7 +70,8 @@ async function main() {
     },
   });
   initKeyboard();
-  renderLibrary();
+  // The app opens on Auto schedule.
+  setScreen("auto");
   renderPanel();
   void loadPorts();
   try {
@@ -77,6 +86,7 @@ async function main() {
   } catch (e) {
     fail(e);
   }
+  await refreshHome();
 }
 
 void main();

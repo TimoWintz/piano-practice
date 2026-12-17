@@ -1,7 +1,8 @@
 //! The desktop window's TypeScript types are generated from the Rust types
-//! it gets and sends (`apps/desktop/src/bindings`). This test fails when
+//! it gets and sends (`apps/desktop/src/bindings`): those of `practice`, and
+//! Auto schedule's here. This test fails when
 //! they are out of date; rewrite them with
-//! `UPDATE_BINDINGS=1 cargo test -p practice --test bindings`.
+//! `UPDATE_BINDINGS=1 cargo test -p schedule --test bindings`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,9 @@ fn generate(dir: &Path) {
         practice::take_report::ReportSaved,
         practice::view::PieceView,
         practice::view::SegmentView,
+        schedule::overview::Home,
+        schedule::session::Action,
+        schedule::session::SessionView,
         eval::Rating,
         score::Hand,
         score::Hands,
@@ -82,6 +86,6 @@ fn bindings_are_current() {
     assert!(
         stale.is_empty(),
         "apps/desktop/src/bindings is out of date ({stale:?}); rewrite it with \
-         `UPDATE_BINDINGS=1 cargo test -p practice --test bindings`"
+         `UPDATE_BINDINGS=1 cargo test -p schedule --test bindings`"
     );
 }
