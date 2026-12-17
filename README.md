@@ -233,12 +233,15 @@ why it was chosen now, the time left above it and the takes so far.
   it for the block.
 - **Wait mode** is switched on when the planner suggests it (a 60 % take
   that fell apart); a completed wait-mode pass brings back the timed 60 %
-  step. Metronome and wait mode can always be switched.
+  step. Metronome and wait mode can be switched, except that a cold
+  review never offers the metronome (it would no longer be cold).
 - **Next item** skips the item for the rest of the practice day (until
   4 a.m.), in every session that day. The **target tempo** `−`/`+` and
   **Archive segment** re-plan at once.
 - After each take its report shows; **Continue** goes on to what the
-  planner picks next, from the log as it now is.
+  planner picks next, from the log as it now is. If the grade is wrong,
+  correct it in the report first: your grade, not the evaluator's, drives
+  the schedule.
 - The session ends with an optional **play-through** (a warm, graded take
   with its report) or **Finish now**. If it runs out of things to do with
   time left it says *All caught up for today* and offers extras (a

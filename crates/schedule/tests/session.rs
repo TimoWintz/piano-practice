@@ -347,6 +347,11 @@ fn a_maintaining_only_library_is_just_caught_up() {
     assert_eq!(v.end, Some(SessionEnd::NothingToOffer));
     assert!(!v.suggest_activate);
     assert_eq!(v.message.as_deref(), Some("All caught up for today."));
+    // At most a quiet line about new material.
+    assert_eq!(
+        v.hint.as_deref(),
+        Some("Mark a piece Active to learn something new.")
+    );
 }
 
 #[test]
@@ -426,4 +431,45 @@ fn an_again_at_60_suggests_wait_mode_and_a_wait_pass_brings_back_timed_60() {
         (probe.base_id, wait.item_id)
     );
     assert!(!timed.wait_mode && timed.metronome, "{timed:?}");
+}
+
+#[test]
+fn a_grade_corrected_in_the_report_drives_the_session() {
+    // The same start as the wait-mode test: an Again at timed 60 %, but the
+    // player says Good in the report before leaving it.
+    let mut lib = Lib::new(PieceStatus::Active);
+    let mut s = AutoSession::start(&lib.st, at(), 30.0).unwrap();
+    let probe = s.view(&lib.st, at()).unwrap().step.unwrap();
+    let take = lib.play(probe.item_id, true, Guidance::None);
+    let step = s
+        .act(&lib.st, at(), Action::Record { take_id: take })
+        .unwrap()
+        .step
+        .unwrap();
+    assert_eq!(step.tempo_percent, 60);
+    let take = lib.play(step.item_id, false, Guidance::Metronome);
+    let graded = lib
+        .st
+        .evaluations(take)
+        .unwrap()
+        .last()
+        .unwrap()
+        .record
+        .rating
+        .clone();
+    assert_eq!(graded.as_deref(), Some("again"));
+    practice::app::review_take(&lib.st, take, Some(eval::Rating::Good), &[], Vec::new()).unwrap();
+    let v = s
+        .act(&lib.st, at(), Action::Record { take_id: take })
+        .unwrap();
+
+    // No wait mode: the ladder went up past the step played.
+    let l = learner::load(&lib.st, at()).unwrap();
+    let item = l.item(probe.base_id).unwrap();
+    assert!(!item.wait_suggested);
+    assert_ne!(
+        item.step.map(|s| (s.hands, s.tempo_percent)),
+        Some((step.hands, 60))
+    );
+    assert!(v.step.is_none_or(|n| !n.wait_mode));
 }

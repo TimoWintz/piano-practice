@@ -1771,6 +1771,24 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Each take's grade as the player corrected it: the latest review of
+    /// the take, where its grade differs from that of the evaluation it
+    /// reviewed. A correction undone (back to the shown grade) is none.
+    /// Validation reads reviews and labels as they are; this is for
+    /// scheduling, where the player's grade wins (docs/DESIGN.md).
+    pub fn grade_corrections(&self) -> Result<std::collections::HashMap<i64, String>> {
+        let mut st = self.conn.prepare(
+            "SELECT r.take_id, r.rating
+             FROM take_reviews r
+             JOIN (SELECT take_id, MAX(id) AS last FROM take_reviews GROUP BY take_id) g
+               ON r.id = g.last
+             JOIN evaluations e ON e.id = r.evaluation_id
+             WHERE e.rating IS NOT NULL AND lower(e.rating) <> lower(r.rating)",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn insert_validation_run(&self, run: &ValidationRun) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO validation_runs (created_at, final, evaluator_version, thresholds, acceptance, results, passed)
@@ -2277,6 +2295,35 @@ mod migration {
             missed: "[]".into(),
             held_out: false,
         }
+    }
+
+    #[test]
+    fn grade_corrections_are_the_latest_review_that_differs() {
+        let (s, ids) = store_with_takes(3);
+        // Each take evaluated again, graded Hard; the reviews are of that.
+        let shown = "hard";
+        let graded: Vec<i64> = ids
+            .iter()
+            .map(|&id| {
+                let mut e = tests::eval_record();
+                e.rating = Some(shown.into());
+                s.insert_evaluation(id, &e).unwrap()
+            })
+            .collect();
+        let review = |i: usize, rating: &str| ReviewRow {
+            evaluation_id: graded[i],
+            ..review(ids[i], rating)
+        };
+        assert!(s.grade_corrections().unwrap().is_empty());
+        // A review that keeps the shown grade corrects nothing.
+        s.insert_review(&review(0, shown)).unwrap();
+        s.insert_review(&review(1, "good")).unwrap();
+        s.insert_review(&review(2, "good")).unwrap();
+        // Undone: back to the shown grade.
+        s.insert_review(&review(2, "Hard")).unwrap();
+        let c = s.grade_corrections().unwrap();
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[&ids[1]], "good");
     }
 
     #[test]

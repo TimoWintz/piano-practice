@@ -168,6 +168,10 @@ pub struct SessionView {
     /// Every piece is paused (or none was added): suggest making one
     /// Active. A library of Maintaining pieces is just caught up.
     pub suggest_activate: bool,
+    /// A quiet line, with no button: once a session ran dry in a library
+    /// with nothing Active (only Maintaining pieces), that marking a piece
+    /// Active would bring new material.
+    pub hint: Option<String>,
     /// Items skipped for the rest of today.
     pub skipped: usize,
 }
@@ -176,7 +180,8 @@ pub struct SessionView {
 #[derive(Clone, Debug, PartialEq, Deserialize, TS)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
-    /// A take was saved: of the step, or of anything else.
+    /// A take was saved, of the step or of anything else; sent once its
+    /// report is left, so a grade the player corrected there counts.
     Record {
         take_id: i64,
     },
@@ -283,10 +288,15 @@ impl AutoSession {
             Action::Record { take_id } => {
                 if !self.takes.contains(&take_id) {
                     let row = st.take_row(take_id)?;
-                    let rating = st
-                        .evaluations(take_id)?
-                        .last()
-                        .and_then(|e| e.record.rating.as_deref())
+                    // The player's corrected grade, if they gave one in
+                    // the report, else the evaluator's.
+                    let corrected = st.grade_corrections()?.remove(&take_id);
+                    let rating = corrected
+                        .as_deref()
+                        .or(st
+                            .evaluations(take_id)?
+                            .last()
+                            .and_then(|e| e.record.rating.as_deref()))
                         .and_then(parse_rating);
                     self.session.record(
                         &l,
@@ -369,7 +379,12 @@ impl AutoSession {
         } else {
             Vec::new()
         };
-        let suggest_activate = st.pieces()?.iter().all(|p| p.status == PieceStatus::Paused);
+        let pieces = st.pieces()?;
+        let suggest_activate = pieces.iter().all(|p| p.status == PieceStatus::Paused);
+        let hint = (end == Some(End::NothingToOffer)
+            && !suggest_activate
+            && !pieces.iter().any(|p| p.status == PieceStatus::Active))
+        .then(|| "Mark a piece Active to learn something new.".to_string());
         let message = end.map(|e| {
             match e {
                 End::Closed => "That's the session. Well played.",
@@ -391,6 +406,7 @@ impl AutoSession {
             message,
             extras: extras.iter().map(|s| names.step(l, s, false)).collect(),
             suggest_activate,
+            hint,
             skipped: self.session.skipped().len(),
         })
     }

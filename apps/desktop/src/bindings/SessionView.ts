@@ -29,6 +29,12 @@ extras: Array<StepView>,
  */
 suggest_activate: boolean, 
 /**
+ * A quiet line, with no button: once a session ran dry in a library
+ * with nothing Active (only Maintaining pieces), that marking a piece
+ * Active would bring new material.
+ */
+hint: string | null, 
+/**
  * Items skipped for the rest of today.
  */
 skipped: number, };

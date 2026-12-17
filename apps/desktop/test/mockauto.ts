@@ -247,6 +247,7 @@ export class MockSession {
       message,
       extras,
       suggest_activate: suggest,
+      hint: !n && this.ended === "nothing_to_offer" && !suggest && !lib.pieces.some((p) => p.added && p.status === "active") ? "Mark a piece Active to learn something new." : null,
       skipped: this.day.skipped.size,
     };
   }

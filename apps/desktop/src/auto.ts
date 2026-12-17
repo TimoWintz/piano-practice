@@ -252,6 +252,8 @@ function endCard(v: SessionView): HTMLElement {
           h("button", { class: "ghost", onclick: () => void finishSession("free") }, "Free play ›"),
         )
       : null,
+    // Only Maintaining pieces: a quiet line, no button.
+    v.hint ? h("p", { class: "muted small" }, v.hint) : null,
     extras.length ? h("h3", {}, "Want a little more?") : null,
     extras.length
       ? h(
@@ -316,39 +318,42 @@ export async function startSession() {
   await openStep();
 }
 
-/** The take just saved, being recorded in the session: Continue waits for it. */
-let recording: Promise<void> | null = null;
+/** A take saved in the session, recorded when the player leaves its
+ * report: a grade corrected in the report is then in the log, for the
+ * planner's block as for the learner. */
+let pendingTake: number | null = null;
 
-/** A take was saved: the session learns of it (the learner is rebuilt from
- * the log, and the planner picks again) while its report shows. If that
- * fails, the session is fetched again rather than left on a stale step. */
+/** A take was saved: it is recorded in the session once its report is
+ * left (Continue), so a corrected grade counts. */
 export function recordInSession(takeId: number) {
   if (!inSession()) return;
-  recording = (async () => {
+  pendingTake = takeId;
+  if (state.screen === "practice") renderTopbar();
+}
+
+/** Record the take whose report is being left: the learner is rebuilt from
+ * the log and the planner picks again. If that fails, the session is
+ * fetched again rather than left on a stale step. */
+async function recordPending() {
+  const takeId = pendingTake;
+  if (takeId === null) return;
+  pendingTake = null;
+  try {
+    setSession(await state.api.sessionAct({ action: "record", take_id: takeId }));
+  } catch (e) {
+    fail(e);
     try {
-      setSession(await state.api.sessionAct({ action: "record", take_id: takeId }));
-    } catch (e) {
-      fail(e);
-      try {
-        setSession(await state.api.sessionView());
-      } catch {
-        // The error above says what went wrong.
-      }
-    } finally {
-      recording = null;
-      // The take count above the report, and its Continue button.
-      if (state.screen === "practice") {
-        renderTopbar();
-        if (state.phase.kind === "report") setPhase(state.phase);
-      }
+      setSession(await state.api.sessionView());
+    } catch {
+      // The error above says what went wrong.
     }
-  })();
+  }
 }
 
 /** Show the session's step: its segment on the score, ready to record; or,
  * once the session is over, how it ended. */
 export async function openStep(reload = false) {
-  if (recording) await recording;
+  await recordPending();
   const v = state.session;
   if (!v) return;
   score.setResults([], []);
@@ -401,6 +406,8 @@ function redraw() {
 }
 
 export async function finishSession(then: "auto" | "free" = "auto") {
+  // The session ends: a take whose report shows needs no more recording.
+  pendingTake = null;
   try {
     await state.api.sessionFinish();
   } catch (e) {
@@ -460,7 +467,7 @@ export function sessionTopbar(): HTMLElement[] {
         h("h2", {}, step ? `${step.piece_title}` : "Auto schedule"),
         h("div", { class: "seg-line" }, step ? [barsLabel(step.spec), stepText(step.hands, step.tempo_percent), `${step.tempo_bpm} bpm`].join(" · ") : ""),
       ),
-      h("div", { class: "session-meta" }, time, h("span", { class: "muted small" }, takesText(v.takes))),
+      h("div", { class: "session-meta" }, time, h("span", { class: "muted small" }, takesText(v.takes + (pendingTake === null ? 0 : 1)))),
       settingsButton(),
     ),
     bar,
@@ -613,6 +620,5 @@ function toggle(label: string, on: boolean, disabled: boolean, hint: string, cha
 
 /** After a take's report in a session: on to what the planner picks now. */
 export function continueButton(): HTMLElement {
-  const next = state.session?.step;
-  return h("button", { class: "primary", onclick: () => void openStep(), title: "Space" }, next || recording ? "Continue ›" : "See how it went ›");
+  return h("button", { class: "primary", onclick: () => void openStep(), title: "Space" }, "Continue ›");
 }
