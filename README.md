@@ -32,6 +32,37 @@ needed. On Linux, live MIDI capture needs the ALSA headers (`libasound2-dev`);
 without them, build with `--no-default-features` to get everything except
 `record` and `ports`.
 
+## Install with cargo
+
+Cargo can build and install both programs straight from GitHub, with no
+clone. This is the simplest way onto Windows: install Rust with
+[rustup](https://rustup.rs) (it offers the Visual Studio C++ build tools
+if they are missing), then, in a terminal:
+
+```bash
+cargo install --git https://github.com/TimoWintz/piano-practice piano-cli
+```
+
+That puts `piano.exe` in `%USERPROFILE%\.cargo\bin`, which rustup has
+already added to `PATH`. For the desktop app, install Node.js 20 or later
+too, then:
+
+```bash
+cargo install --git https://github.com/TimoWintz/piano-practice piano-desktop --features tauri/custom-protocol
+```
+
+The feature embeds the window in `piano-desktop.exe`, building it with
+Vite on the way (see *Desktop app* below), so the one file is the whole
+app. It needs the WebView2 runtime, which Windows 10 and 11 already have.
+The repertoire's scores are built into both programs, and your log goes
+where it does for any other build (`%APPDATA%\piano-practice` on
+Windows, see *Use*).
+
+Run the same command again to update to the latest commit, and
+`cargo uninstall piano-cli` (or `piano-desktop`) to remove one. The same
+commands work on macOS and Linux, with the Linux headers listed above and
+below.
+
 ## Desktop app
 
 Needs Node.js 20 or later as well as Rust. On Windows and macOS nothing else
