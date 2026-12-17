@@ -20,7 +20,8 @@
 //   panel.ts     the panel beside the score, before a take
 //   take.ts      a take, from Record to the report
 //   review.ts    the report, and the player's corrections of it
-//   settings.ts, profiles.ts   the two sheets
+//   settings.ts, profiles.ts   the two sheets; profiles.ts also asks
+//                who is practising when the window opens
 //   keyboard.ts  the computer keyboard as a piano, and the window's keys
 //   dom.ts, storage.ts         helpers
 
@@ -33,7 +34,7 @@ import { initKeyboard } from "./keyboard";
 import { refreshLibrary } from "./library";
 import { renderPanel } from "./panel";
 import { saved } from "./phase";
-import { closeProfiles } from "./profiles";
+import { chooseAtStart, closeProfiles } from "./profiles";
 import { onMark, onSpot } from "./review";
 import { ScoreView } from "./score";
 import { closeSettings, loadPorts } from "./settings";
@@ -81,6 +82,9 @@ async function main() {
   } catch (e) {
     fail(e);
   }
+  // More than one player on this computer: ask who it is before loading
+  // their pieces.
+  await chooseAtStart();
   try {
     await refreshLibrary();
   } catch (e) {

@@ -273,3 +273,90 @@ export function renderProfiles() {
     else (input ?? sheet.querySelector<HTMLElement>(".sheet-close"))?.focus();
   }
 }
+
+/** Called when the player has picked a profile at start. */
+let splashDone: (() => void) | null = null;
+/** The profile picked at start is being opened: the buttons wait. */
+let splashBusy = false;
+/** The profile last picked at start, to keep the focus on it if opening it failed. */
+let splashPicked: string | null = null;
+
+/** At start, with more than one profile, ask who is practising before
+ * anything is loaded: resolves once the profile picked is open. With one
+ * profile (or `$PIANO_DB`) there is nothing to ask. */
+export function chooseAtStart(): Promise<void> {
+  const ps = state.profiles;
+  if (!ps || ps.current === null || ps.profiles.length < 2) return Promise.resolve();
+  state.splashShown = true;
+  $("app").inert = true;
+  renderSplash();
+  return new Promise((resolve) => (splashDone = resolve));
+}
+
+async function pickAtStart(id: string) {
+  if (splashBusy) return;
+  splashPicked = id;
+  if (id !== state.profiles?.current) {
+    splashBusy = true;
+    renderSplash();
+    try {
+      state.profiles = await state.api.switchProfile(id);
+    } catch (e) {
+      fail(e);
+      return;
+    } finally {
+      splashBusy = false;
+      renderSplash();
+    }
+  }
+  state.splashShown = false;
+  $("app").inert = false;
+  renderSplash();
+  splashDone?.();
+  splashDone = null;
+}
+
+/** Up and down move between the names, as in a list. */
+function splashArrows(e: KeyboardEvent) {
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  const buttons = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("button")];
+  const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  const next = buttons[(at + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length];
+  e.preventDefault();
+  next?.focus();
+}
+
+/** The window as it opens, with more than one profile: one big button per
+ * player, the one used last first in focus. */
+export function renderSplash() {
+  const el = $("splash");
+  el.hidden = !state.splashShown;
+  el.innerHTML = "";
+  if (!state.splashShown) return;
+  const ps = state.profiles!;
+  const list = h("div", { class: "profile-list", role: "group", "aria-label": "Profiles", onkeydown: splashArrows });
+  for (const p of ps.profiles) {
+    const last = p.id === ps.current;
+    list.append(
+      h(
+        "button",
+        { class: `profile${last ? " open" : ""}`, "data-profile": p.id, disabled: splashBusy, onclick: () => void pickAtStart(p.id) },
+        h("span", { class: "avatar", "aria-hidden": "true" }, initial(p.name)),
+        h("span", { class: "profile-name" }, p.name),
+        last ? h("span", { class: "muted small" }, "Last time") : null,
+      ),
+    );
+  }
+  el.append(
+    h(
+      "div",
+      { class: "splash-card", role: "dialog", "aria-modal": "true", "aria-labelledby": "splash-title", "aria-busy": splashBusy ? "true" : undefined },
+      h("p", { class: "splash-app" }, "Piano Practice"),
+      h("h1", { id: "splash-title" }, "Who is practising?"),
+      list,
+      h("p", { class: "muted small" }, "Each profile has its own pieces, takes and grades. The button with your name, at the top, changes it later."),
+    ),
+  );
+  const want = splashPicked ?? ps.current;
+  list.querySelector<HTMLButtonElement>(`button[data-profile="${CSS.escape(want ?? "")}"]:not(:disabled)`)?.focus();
+}
