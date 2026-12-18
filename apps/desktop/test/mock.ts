@@ -54,6 +54,11 @@ export function mockBackend(): Backend {
     session: null as MockSession | null,
   });
   const profiles: MockProfile[] = [{ id: "default", name: "Default", added: new Set(["schumann-op68-18"]), recorded: [], reviews: new Map(), imported: true, ...fresh() }];
+  // The e2e test can start with more players: their names, before the page loads.
+  for (const name of (globalThis as { mockProfiles?: string[] }).mockProfiles ?? []) {
+    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "profile";
+    profiles.push({ id, name, added: new Set(), recorded: [], reviews: new Map(), imported: false, ...fresh() });
+  }
   let open = profiles[0];
   const listing = (): Profiles => ({
     current: open.id,

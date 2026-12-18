@@ -46,7 +46,7 @@ export function onPianoKey(e: KeyboardEvent, down: boolean): boolean {
     playNote(msg);
     return true;
   }
-  if (e.ctrlKey || e.metaKey || e.altKey || state.settingsShown || state.profilesShown) return false;
+  if (e.ctrlKey || e.metaKey || e.altKey || state.settingsShown || state.profilesShown || state.splashShown) return false;
   if ((e.target as HTMLElement).closest?.("input, select, textarea")) return false;
   if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
     e.preventDefault();
@@ -113,6 +113,7 @@ export function syncKeyboard() {
 }
 
 export function onKey(e: KeyboardEvent) {
+  if (state.splashShown) return;
   if (state.profilesShown) {
     if (e.key === "Escape") closeProfiles();
     return;

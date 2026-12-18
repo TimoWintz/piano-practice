@@ -583,6 +583,40 @@ await prof.keyboard.press("Escape");
 check(await prof.locator("#profiles").isHidden(), "Escape closes Profiles");
 await prof.close();
 
+// With more than one profile, the window opens by asking who is practising,
+// with the one used last in focus; nothing is loaded until one is picked.
+const opening = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: shots ? 2 : 1 });
+opening.on("pageerror", (e) => errors.push(String(e)));
+opening.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+await opening.addInitScript(() => (window.mockProfiles = ["Anna", "Ben"]));
+await opening.goto(url);
+const splash = opening.locator("#splash");
+await splash.locator(".profile").first().waitFor();
+check((await splash.locator(".profile").allTextContents()).join() === "DDefaultLast time,AAnna,BBen", "the profiles are offered at start, the last one marked");
+check(await splash.locator('.profile[data-profile="default"]').evaluate((e) => e === document.activeElement), "the one used last has the focus");
+check(await opening.locator("#app").evaluate((e) => e.inert), "the window under it waits");
+await shot("15-splash", opening);
+await opening.keyboard.press("ArrowDown");
+check(await splash.locator('.profile[data-profile="anna"]').evaluate((e) => e === document.activeElement), "the arrows move between the names");
+await opening.keyboard.press("Enter");
+await splash.waitFor({ state: "hidden" });
+await opening.waitForFunction(() => document.querySelector("#auto .profile-open")?.textContent.includes("Anna"));
+check(!(await opening.locator("#app").evaluate((e) => e.inert)), "picking a profile opens it");
+await opening.locator("#auto").getByRole("radio", { name: "Free play" }).click();
+await opening.waitForSelector("#library-list .piece");
+check((await opening.locator("#library-list .piece").evaluateAll((ps) => ps.filter((p) => p.getAttribute("aria-label").startsWith("Open")).length)) === 0, "with that profile's pieces");
+await opening.close();
+// Picking the one already open just closes it.
+const same = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+same.on("pageerror", (e) => errors.push(String(e)));
+same.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+await same.addInitScript(() => (window.mockProfiles = ["Anna"]));
+await same.goto(url);
+await same.locator("#splash").getByRole("button", { name: /Default/ }).click();
+await same.waitForFunction(() => document.querySelector("#auto .profile-open")?.textContent.includes("Default"));
+check(await same.locator("#splash").isHidden(), "picking the profile already open goes straight in");
+await same.close();
+
 // A segment of more lines than the pane shows at once: The Reaper's bars
 // 1–4 stretched to bars 1–16, four lines when engraved large. The score
 // never scrolls during the take: the line being played and the next are

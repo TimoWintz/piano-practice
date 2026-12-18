@@ -395,6 +395,52 @@ input[type="checkbox"]:checked::after {
   color: var(--ink);
 }
 
+/* The window as it opens, with more than one profile: who is practising?
+   Under the error bar, so a profile that cannot be opened says why. */
+#splash {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  display: grid;
+  place-items: center;
+  padding: 32px 16px;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+#splash[hidden] {
+  display: none;
+}
+
+.splash-card {
+  display: grid;
+  gap: 16px;
+  width: min(420px, 100%);
+}
+
+.splash-card h1 {
+  margin: 0 0 8px;
+  font-size: 1.8rem;
+}
+
+.splash-app {
+  margin: 0;
+  color: var(--accent);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.splash-card .profile {
+  min-height: 64px;
+  font-size: 1.15rem;
+}
+
+.splash-card .avatar {
+  width: 40px;
+  height: 40px;
+  font-size: 1.15rem;
+}
+
 /* Search and the filters, above the pieces. */
 .library-tools {
   display: flex;
