@@ -30,6 +30,8 @@
   --focus: #0f7c8c;
   --heard: #7fb8c0;
   --wait: rgba(15, 124, 140, 0.14);
+  --error-bg: #fbe3e2;
+  --error-ink: #1c2430;
   /* The smallest thing a finger should have to hit. */
   --tap: 44px;
   color-scheme: light;
@@ -59,6 +61,9 @@
     --focus: #4fc3d1;
     --heard: #3d8f99;
     --wait: rgba(79, 195, 209, 0.2);
+    --error-bg: #4a2629;
+    --error-ink: #f6e3e2;
+    /* --paper stays white: the score is engraved on it. */
     color-scheme: dark;
   }
 }
@@ -1412,8 +1417,8 @@ button:disabled {
   max-width: min(640px, calc(100% - 32px));
   padding: 8px 8px 8px 14px;
   border-radius: 8px;
-  background: #fbe3e2;
-  color: #1c2430;
+  background: var(--error-bg);
+  color: var(--error-ink);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
 }
 
@@ -2241,7 +2246,9 @@ button.armed {
   padding: 10px 14px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: var(--paper);
+  /* Not --paper, which stays white in dark mode for the score. */
+  background: var(--field);
+  color: var(--ink);
   text-align: left;
 }
 

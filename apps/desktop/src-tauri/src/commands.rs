@@ -35,7 +35,7 @@ use practice::view::{piece_view, segment_view, PieceView, SegmentView};
 use schedule::{Action, AutoSession, Home, SessionView};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard, RwLock};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Instant;
 use store::Store;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -173,7 +173,9 @@ pub struct AppState {
     /// the computer keyboard is recorded.
     pub keys: Mutex<Option<KeySender>>,
     /// The library as last sent to the window: what a search arranges,
-    /// with no need to read the log for each letter typed.
+    /// with no need to read the log for each letter typed. Made with this
+    /// lock held, so the one kept is always the newest, and cleared by
+    /// every command that changes the log ([`AppState::changed`]).
     library: Mutex<Option<Arc<Library>>>,
     /// The version the next library sent gets.
     versions: AtomicU64,
@@ -197,6 +199,42 @@ impl AppState {
     /// The open log.
     fn log(&self) -> Res<Arc<Log>> {
         Ok(self.log.read().map_err(err)?.clone())
+    }
+
+    /// The log was written: the library kept for searches is out of date.
+    /// Called once the write is done, with no connection held.
+    fn changed(&self) {
+        *lock(&self.library) = None;
+    }
+}
+
+/// Lock, carrying on past a panic elsewhere that poisoned the lock.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Held by a take from the moment it claims [`AppState::running`]: when it
+/// is dropped, however the take ends (an error while it is prepared, the
+/// recording thread not starting, or a panic in it), the take gives back
+/// `running` and the virtual piano, so another take can start and the
+/// profile can change. After a panic it tells the window.
+struct TakeGuard {
+    app: AppHandle,
+}
+
+impl Drop for TakeGuard {
+    fn drop(&mut self) {
+        let state = self.app.state::<AppState>();
+        // The keys first: once `running` is cleared, another take may
+        // start and set its own.
+        *lock(&state.keys) = None;
+        *lock(&state.running) = None;
+        if std::thread::panicking() {
+            let _ = self.app.emit(
+                "take:error",
+                "The take stopped unexpectedly and was not saved.",
+            );
+        }
     }
 }
 
@@ -228,13 +266,18 @@ pub async fn library(app: AppHandle) -> Res<Library> {
 }
 
 fn library_of(state: &AppState) -> Res<Library> {
+    // Made with the kept library locked (before the log: the only order
+    // these two are taken in), so libraries are made one at a time, each
+    // newer than the last, and a change to the log clears the kept one
+    // only after any made before it.
+    let mut kept = lock(&state.library);
     let log = state.log()?;
     let st = log.read()?;
     let name = log.name(&st).map_err(anyhow_err)?;
     let mut lib = app::library(&st, &state.pieces, log.path.display().to_string(), name)
         .map_err(anyhow_err)?;
     lib.version = state.versions.fetch_add(1, Ordering::Relaxed);
-    *state.library.lock().map_err(err)? = Some(Arc::new(lib.clone()));
+    *kept = Some(Arc::new(lib.clone()));
     Ok(lib)
 }
 
@@ -243,7 +286,7 @@ fn library_of(state: &AppState) -> Res<Library> {
 #[tauri::command]
 pub async fn arrange_library(app: AppHandle, query: Query) -> Res<Arrangement> {
     blocking(app, move |state| {
-        let kept = state.library.lock().map_err(err)?.clone();
+        let kept = lock(&state.library).clone();
         let lib = match kept {
             Some(lib) => lib,
             None => Arc::new(library_of(state)?),
@@ -258,8 +301,9 @@ pub async fn add_piece(app: AppHandle, id: String) -> Res<()> {
     blocking(app, move |state| {
         let p = repertoire::pick(&[id], false).map_err(anyhow_err)?;
         let log = state.log()?;
-        let st = log.write()?;
-        repertoire::add_piece(&st, &p[0]).map_err(anyhow_err)?;
+        let added = repertoire::add_piece(&*log.write()?, &p[0]);
+        state.changed();
+        added.map_err(anyhow_err)?;
         Ok(())
     })
     .await
@@ -270,8 +314,9 @@ pub async fn add_piece(app: AppHandle, id: String) -> Res<()> {
 pub async fn archive_segment(app: AppHandle, id: i64) -> Res<ItemChange> {
     blocking(app, move |state| {
         let log = state.log()?;
-        let st = log.write()?;
-        items::archive_segment(&st, id).map_err(anyhow_err)
+        let changed = items::archive_segment(&*log.write()?, id);
+        state.changed();
+        changed.map_err(anyhow_err)
     })
     .await
 }
@@ -281,8 +326,9 @@ pub async fn archive_segment(app: AppHandle, id: i64) -> Res<ItemChange> {
 pub async fn restore_segment(app: AppHandle, id: i64) -> Res<ItemChange> {
     blocking(app, move |state| {
         let log = state.log()?;
-        let st = log.write()?;
-        items::restore_segment(&st, id).map_err(anyhow_err)
+        let changed = items::restore_segment(&*log.write()?, id);
+        state.changed();
+        changed.map_err(anyhow_err)
     })
     .await
 }
@@ -292,8 +338,9 @@ pub async fn restore_segment(app: AppHandle, id: i64) -> Res<ItemChange> {
 pub async fn set_target_tempo(app: AppHandle, id: i64, bpm: f64) -> Res<ItemChange> {
     blocking(app, move |state| {
         let log = state.log()?;
-        let st = log.write()?;
-        items::set_target_tempo(&st, id, bpm).map_err(anyhow_err)
+        let changed = items::set_target_tempo(&*log.write()?, id, bpm);
+        state.changed();
+        changed.map_err(anyhow_err)
     })
     .await
 }
@@ -307,8 +354,9 @@ pub async fn set_piece_status(
 ) -> Res<PieceStatusChange> {
     blocking(app, move |state| {
         let log = state.log()?;
-        let st = log.write()?;
-        items::set_piece_status(&st, piece_id, status).map_err(anyhow_err)
+        let changed = items::set_piece_status(&*log.write()?, piece_id, status);
+        state.changed();
+        changed.map_err(anyhow_err)
     })
     .await
 }
@@ -351,46 +399,46 @@ pub async fn start_take(app: AppHandle, req: TakeRequest) -> Res<()> {
 }
 
 fn start(app: AppHandle, state: &AppState, req: TakeRequest) -> Res<()> {
-    let mut running = state.running.lock().map_err(err)?;
-    if running.is_some() {
-        return Err("a take is already being recorded".into());
+    // Claim `running` and let go of it at once: `stop_take` runs on the
+    // main thread and must not wait while the segment is read. Stopping
+    // before the take is under way stops it as soon as it starts.
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut running = lock(&state.running);
+        if running.is_some() {
+            return Err("a take is already being recorded".into());
+        }
+        *running = Some(stop.clone());
     }
+    let guard = TakeGuard { app: app.clone() };
     // The take is saved in the log it starts in.
     let log = state.log()?;
     let l = load_segment(&*log.read()?, req.segment).map_err(anyhow_err)?;
     let target =
         pipeline::valid_tempo(req.tempo.unwrap_or(l.row.target_bpm)).map_err(anyhow_err)?;
     let cue = practice::cue::cue(&l, target, req.count_in);
-    let stop = Arc::new(AtomicBool::new(false));
-    *running = Some(stop.clone());
-    drop(running);
     let keys = if req.keyboard {
         let (tx, rx) = mpsc::channel();
-        *state.keys.lock().map_err(err)? = Some(tx);
+        *lock(&state.keys) = Some(tx);
         Some(rx)
     } else {
         None
     };
-    std::thread::spawn(move || {
-        let result = record_and_save(&app, &log, &req, l, &cue, target, stop, keys);
-        let state = app.state::<AppState>();
-        // The keys first: once `running` is cleared, another take may
-        // start and set its own.
-        if let Ok(mut k) = state.keys.lock() {
-            *k = None;
-        }
-        if let Ok(mut r) = state.running.lock() {
-            *r = None;
-        }
-        match result {
-            Ok(saved) => {
-                let _ = app.emit("take:saved", saved);
+    std::thread::Builder::new()
+        .name("take".into())
+        .spawn(move || {
+            let result = record_and_save(&app, &log, &req, l, &cue, target, stop, keys);
+            drop(guard);
+            match result {
+                Ok(saved) => {
+                    let _ = app.emit("take:saved", saved);
+                }
+                Err(e) => {
+                    let _ = app.emit("take:error", format!("{e:#}"));
+                }
             }
-            Err(e) => {
-                let _ = app.emit("take:error", format!("{e:#}"));
-            }
-        }
-    });
+        })
+        .map_err(|e| format!("could not start the take: {e}"))?;
     Ok(())
 }
 
@@ -442,9 +490,12 @@ fn record_and_save(
     // Evaluated before the log is taken, so the window can read it
     // meanwhile.
     let evaluated = pipeline::evaluate_for_saving(loaded, raw, &settings)?;
-    let mut st = log.write().map_err(|e| anyhow::anyhow!("{e}"))?;
-    let saved = pipeline::record_evaluated(&mut st, evaluated, &settings)?;
-    Ok(Saved::from(&saved))
+    let saved = {
+        let mut st = log.write().map_err(|e| anyhow::anyhow!("{e}"))?;
+        pipeline::record_evaluated(&mut st, evaluated, &settings)
+    };
+    app.state::<AppState>().changed();
+    Ok(Saved::from(&saved?))
 }
 
 #[cfg(feature = "live")]
@@ -472,7 +523,7 @@ fn record_midi(
 #[tauri::command]
 pub fn virtual_midi(state: State<AppState>, bytes: Vec<u8>) -> Res<()> {
     let at = Instant::now();
-    if let Some(tx) = state.keys.lock().map_err(err)?.as_ref() {
+    if let Some(tx) = lock(&state.keys).as_ref() {
         let _ = tx.send((at, bytes));
     }
     Ok(())
@@ -480,7 +531,7 @@ pub fn virtual_midi(state: State<AppState>, bytes: Vec<u8>) -> Res<()> {
 
 #[tauri::command]
 pub fn stop_take(state: State<AppState>) -> Res<()> {
-    if let Some(stop) = state.running.lock().map_err(err)?.as_ref() {
+    if let Some(stop) = lock(&state.running).as_ref() {
         stop.store(true, Ordering::SeqCst);
     }
     Ok(())
@@ -516,8 +567,9 @@ pub async fn review_take(
 ) -> Res<Review> {
     blocking(app, move |state| {
         let log = state.log()?;
-        let st = log.write()?;
-        app::review_take(&st, take_id, rating, &disputed, missed).map_err(anyhow_err)
+        let review = app::review_take(&*log.write()?, take_id, rating, &disputed, missed);
+        state.changed();
+        review.map_err(anyhow_err)
     })
     .await
 }
@@ -601,22 +653,31 @@ fn open_profile(
     state: &AppState,
     pick: impl FnOnce(&Path) -> anyhow::Result<Profile>,
 ) -> Res<Profiles> {
-    let running = state.running.lock().map_err(err)?;
-    if running.is_some() {
-        return Err("Stop the take before changing profile.".into());
+    const TAKE_UNDER_WAY: &str = "Stop the take before changing profile.";
+    if lock(&state.running).is_some() {
+        return Err(TAKE_UNDER_WAY.into());
     }
-    let mut log = state.log.write().map_err(err)?;
-    let Some((dir, _)) = &log.profile else {
+    let Some((dir, _)) = state.log()?.profile.clone() else {
         return Err("PIANO_DB names the event log, so there are no other profiles.".into());
     };
-    let dir = dir.clone();
+    // The other log is opened (and brought up to date) with nothing held,
+    // so `stop_take` and the commands reading the open log are not kept
+    // waiting.
     let p = pick(&dir).map_err(anyhow_err)?;
-    *log = Arc::new(Log::profile(dir, p).map_err(anyhow_err)?);
+    let opened = Arc::new(Log::profile(dir, p).map_err(anyhow_err)?);
+    // Swapped in only if no take started meanwhile; `running` is held
+    // until the swap is done, so none starts in the old log after it.
+    let running = lock(&state.running);
+    if running.is_some() {
+        return Err(TAKE_UNDER_WAY.into());
+    }
+    let mut log = state.log.write().map_err(err)?;
+    *log = opened;
     // The library sent, and the session, were the other profile's (one
     // under way stays kept in that profile). Locks are taken log first,
     // then session, everywhere.
-    *state.library.lock().map_err(err)? = None;
-    *state.session.lock().map_err(err)? = None;
+    *lock(&state.library) = None;
+    *lock(&state.session) = None;
     drop(running);
     list_profiles(&log)
 }
@@ -644,10 +705,18 @@ pub async fn create_profile(app: AppHandle, name: String) -> Res<Profiles> {
 pub async fn rename_profile(app: AppHandle, id: String, name: String) -> Res<Profiles> {
     blocking(app, move |state| {
         let log = state.log()?;
-        let Some((dir, _)) = &log.profile else {
+        let Some((dir, open)) = &log.profile else {
             return Err("PIANO_DB names the event log, so it has no profile to rename.".into());
         };
-        profiles::rename(dir, &id, &name).map_err(anyhow_err)?;
+        // The open profile's name goes through its own writer: no second
+        // one beside it.
+        let renamed = if open.id == id {
+            profiles::rename_in(dir, &id, &name, Some(&*log.write()?))
+        } else {
+            profiles::rename(dir, &id, &name)
+        };
+        state.changed();
+        renamed.map_err(anyhow_err)?;
         list_profiles(&log)
     })
     .await
@@ -723,10 +792,14 @@ pub async fn session_act(app: AppHandle, action: Action) -> Res<SessionView> {
             .ok_or("No Auto-schedule session is under way.")?;
         // A tempo, an archive and a skip are written, and the session is
         // kept: the writer's connection.
-        let st = log.write()?;
-        let view = s.act(&st, at_now(), action).map_err(anyhow_err)?;
-        s.save(&st).map_err(anyhow_err)?;
-        Ok(view)
+        let view = {
+            let st = log.write()?;
+            let view = s.act(&st, at_now(), action).map_err(anyhow_err);
+            view.and_then(|v| s.save(&st).map(|()| v).map_err(anyhow_err))
+        };
+        // A tempo or an archive changes the library.
+        state.changed();
+        view
     })
     .await
 }

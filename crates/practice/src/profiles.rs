@@ -206,9 +206,19 @@ pub fn create(dir: &Path, name: &str) -> Result<Profile> {
 
 /// Give a profile another name; its id and log stay.
 pub fn rename(dir: &Path, id: &str, name: &str) -> Result<Profile> {
+    rename_in(dir, id, name, None)
+}
+
+/// [`rename`], writing the name through `open` when it is given: the
+/// profile's log as already open for writing, so that no second writer is
+/// opened beside it.
+pub fn rename_in(dir: &Path, id: &str, name: &str, open: Option<&Store>) -> Result<Profile> {
     let mut p = get(dir, id)?;
     let name = checked_name(dir, name, Some(id))?;
-    Store::open(&p.path)?.set_profile_name(&name)?;
+    match open {
+        Some(st) => st.set_profile_name(&name)?,
+        None => Store::open(&p.path)?.set_profile_name(&name)?,
+    }
     p.name = name;
     Ok(p)
 }

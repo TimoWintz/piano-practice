@@ -22,21 +22,29 @@ export function statusChange(f: () => void) {
   statusChanged.push(f);
 }
 
-/** Set a piece's practice status, and show the library as it now is. */
-export async function setStatus(pieceId: number, status: PieceStatus) {
+/** Set a piece's practice status, and show the library as it now is.
+ * Whether the status was saved. */
+export async function setStatus(pieceId: number, status: PieceStatus): Promise<boolean> {
   try {
     state.error = null;
     renderError();
     await state.api.setPieceStatus(pieceId, status);
+  } catch (e) {
+    fail(e);
+    return false;
+  }
+  try {
     await refreshLibrary();
     for (const f of statusChanged) f();
   } catch (e) {
     fail(e);
   }
+  return true;
 }
 
 /** Active · Maintaining · Paused, for a piece of the library. */
 export function statusControl(pieceId: number, status: PieceStatus, title: string, compact = false): HTMLElement {
+  const show = () => buttons.forEach((b) => b.setAttribute("aria-checked", String(b.dataset.status === status)));
   const buttons = STATUSES.map((s) =>
     h(
       "button",
@@ -49,9 +57,17 @@ export function statusControl(pieceId: number, status: PieceStatus, title: strin
         onclick: (e: Event) => {
           e.stopPropagation();
           if (s.key === status) return;
+          // Shown at once, and put back if it is not saved (unless another
+          // was picked meanwhile).
+          const before = status;
           status = s.key;
-          buttons.forEach((b) => b.setAttribute("aria-checked", String(b.dataset.status === status)));
-          void setStatus(pieceId, s.key);
+          show();
+          void setStatus(pieceId, s.key).then((saved) => {
+            if (!saved && status === s.key) {
+              status = before;
+              show();
+            }
+          });
         },
       },
       s.label,

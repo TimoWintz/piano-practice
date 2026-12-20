@@ -21,6 +21,14 @@ export function renderPanel() {
   // A held − or + is about to be removed with the rest of the panel.
   stopHold();
   const el = $("panel");
+  // Drawn again in place: keep where it was scrolled to, and a text field
+  // being typed in (a report's comment) focused where the caret was.
+  const scroll = el.scrollTop;
+  const focused = document.activeElement;
+  const typing =
+    (focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement) && focused.id && el.contains(focused)
+      ? { id: focused.id, start: focused.selectionStart, end: focused.selectionEnd, scroll: focused.scrollTop }
+      : null;
   el.innerHTML = "";
   const p = state.phase;
   // The score takes missed slips (crosshair, notes lit under the mouse)
@@ -49,6 +57,19 @@ export function renderPanel() {
     case "report":
       el.append(...reportPanel(p));
       break;
+  }
+  el.scrollTop = scroll;
+  if (typing) {
+    const again = document.getElementById(typing.id);
+    if (again instanceof HTMLTextAreaElement || again instanceof HTMLInputElement) {
+      again.focus({ preventScroll: true });
+      try {
+        again.setSelectionRange(typing.start, typing.end);
+      } catch {
+        // Some inputs (a number) have no caret to put back.
+      }
+      again.scrollTop = typing.scroll;
+    }
   }
   syncKeyboard();
 }

@@ -3,12 +3,12 @@
 
 import { $, h } from "./dom";
 import { releaseKeys } from "./keyboard";
-import { refreshHome } from "./auto";
-import { refreshLibrary } from "./library";
+import { forgetSession, refreshHome } from "./auto";
+import { forgetLibrary, refreshLibrary } from "./library";
 import { isFocus } from "./phase";
 import { reviewSaving } from "./review";
 import { controlKey } from "./settings";
-import { fail, nav, setPhase, setScreen, state } from "./state";
+import { fail, nav, score, setPhase, setScreen, state } from "./state";
 import type { Profiles } from "./types";
 
 /** On the pieces screen, whose pieces they are; tapping it opens Profiles. */
@@ -136,11 +136,12 @@ export async function changeProfile(act: () => Promise<Profiles>) {
   state.view = null;
   state.takes = [];
   state.tempo = null;
+  score.setResults([], []);
   setPhase({ kind: "empty" });
-  state.library = null;
-  // The session and the home were the other profile's.
-  state.session = null;
-  state.home = null;
+  forgetLibrary();
+  // The session and the home were the other profile's, and so is a take
+  // whose report was still showing.
+  forgetSession();
   closeProfiles(false);
   setScreen(state.mode === "auto" ? "auto" : "library");
   try {

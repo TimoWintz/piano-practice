@@ -28,6 +28,12 @@ let arrangeGen = 0;
  * backend arranges. */
 let latest: Library | null = null;
 
+/** Another profile is open: the library last fetched was the last one's. */
+export function forgetLibrary() {
+  latest = null;
+  state.library = null;
+}
+
 /** Ask the backend which pieces of `lib` the filter finds, and in what
  * order, and show them. The library and its arrangement are shown
  * together, so the list is never drawn empty while one is awaited, nor
@@ -35,8 +41,13 @@ let latest: Library | null = null;
 async function arrange(lib: Library) {
   const gen = ++arrangeGen;
   const a = await state.api.arrangeLibrary(toQuery(state.filter));
-  // About another library than this one: a newer fetch shows its own.
-  if (a.version !== lib.version) return;
+  if (a.version !== lib.version) {
+    // About another library than this one. A newer fetch shows its own;
+    // if none is on its way, the log changed since `lib` was fetched (the
+    // backend made a newer one to arrange): fetch that.
+    if (a.version > lib.version && gen === arrangeGen && lib === (latest ?? state.library)) await refreshLibrary();
+    return;
+  }
   const fresh = lib !== state.library;
   // A newer filter is on its way for the library shown.
   if (gen !== arrangeGen && !fresh) return;
