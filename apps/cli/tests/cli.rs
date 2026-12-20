@@ -272,55 +272,6 @@ fn revision_prefixes_are_not_patterns() {
 }
 
 #[test]
-fn record_without_a_terminal_needs_another_way_to_stop() {
-    // Test processes get a closed stdin, like a script or launcher would.
-    let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("log.sqlite3");
-    let (ok, out) = piano(
-        &db,
-        &[
-            "segment",
-            "add",
-            "corpus/scores/five_finger_c.musicxml",
-            "1-2",
-        ],
-    );
-    assert!(ok, "{out}");
-    let (ok, out) = piano(&db, &["record", "1", "--silence", "0"]);
-    assert!(!ok);
-    if cfg!(feature = "live") {
-        assert!(out.contains("stdin is not a terminal"), "{out}");
-    } else {
-        assert!(out.contains("no live MIDI support"), "{out}");
-    }
-}
-
-#[test]
-fn keyboard_record_needs_a_terminal() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("log.sqlite3");
-    let (ok, out) = piano(
-        &db,
-        &[
-            "segment",
-            "add",
-            "corpus/scores/five_finger_c.musicxml",
-            "1-2",
-        ],
-    );
-    assert!(ok, "{out}");
-    let (ok, out) = piano(&db, &["record", "1", "--keyboard", "--layout", "qwerty"]);
-    assert!(!ok);
-    assert!(
-        out.contains("--keyboard reads the keys from a terminal"),
-        "{out}"
-    );
-    let (ok, out) = piano(&db, &["record", "1", "--keyboard", "--port", "0"]);
-    assert!(!ok);
-    assert!(out.contains("cannot be used with"), "{out}");
-}
-
-#[test]
 fn the_sweep_measures_one_piece_and_names_how_to_reproduce_a_take() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("unused.sqlite3");

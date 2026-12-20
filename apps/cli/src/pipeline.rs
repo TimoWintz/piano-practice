@@ -248,7 +248,6 @@ pub fn save_and_report(
     segment_id: i64,
     raw: RawTake,
     source: &str,
-    guidance: store::Guidance,
     opts: &TakeOpts,
 ) -> Result<()> {
     let saved = save_take(
@@ -259,7 +258,7 @@ pub fn save_and_report(
             cold: opts.cold,
             tempo: opts.tempo,
             thresholds: load_thresholds(opts.thresholds.as_deref())?,
-            guidance,
+            guidance: store::Guidance::None,
             source: source.to_string(),
         },
     )?;

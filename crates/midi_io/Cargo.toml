@@ -6,8 +6,9 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-default = ["live"]
-# Live capture from a MIDI input port. Needs ALSA headers on Linux.
+default = []
+# Live capture from a MIDI input port. Needs ALSA headers on Linux. Only
+# the desktop app turns it on (through `practice/live`).
 live = ["dep:midir"]
 
 [dependencies]

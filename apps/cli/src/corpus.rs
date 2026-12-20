@@ -171,8 +171,8 @@ pub struct Summary {
     pub failed: Vec<(String, Vec<String>)>,
 }
 
-/// Run every case in `dir/cases`. Prints a line per case unless `quiet`.
-pub fn run(dir: &Path, quiet: bool) -> Result<Summary> {
+/// Run every case in `dir/cases`, printing a line per case.
+pub fn run(dir: &Path) -> Result<Summary> {
     let cases_dir = dir.join("cases");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&cases_dir)
         .with_context(|| format!("reading {}", cases_dir.display()))?
@@ -191,7 +191,7 @@ pub fn run(dir: &Path, quiet: bool) -> Result<Summary> {
             serde_json::from_str(&text).with_context(|| format!("parsing {}", f.display()))?;
         if c.kind != "controlled" {
             bail!(
-                "case {name}: only controlled cases live in the corpus; real takes live in the event log"
+                "case {name}: only controlled cases live in the corpus; real takes stay in the event log (see `piano replay`)"
             );
         }
         let base = f.parent().unwrap();
@@ -252,25 +252,19 @@ pub fn run(dir: &Path, quiet: bool) -> Result<Summary> {
 
         if problems.is_empty() {
             summary.passed += 1;
-            if !quiet {
-                println!("PASS  {name:<28} {}", c.description);
-            }
+            println!("PASS  {name:<28} {}", c.description);
         } else {
-            if !quiet {
-                println!("FAIL  {name:<28} {}", c.description);
-                for p in &problems {
-                    println!("        {p}");
-                }
+            println!("FAIL  {name:<28} {}", c.description);
+            for p in &problems {
+                println!("        {p}");
             }
             summary.failed.push((name, problems));
         }
     }
-    if !quiet {
-        println!(
-            "\n{} passed, {} failed",
-            summary.passed,
-            summary.failed.len()
-        );
-    }
+    println!(
+        "\n{} passed, {} failed",
+        summary.passed,
+        summary.failed.len()
+    );
     Ok(summary)
 }
