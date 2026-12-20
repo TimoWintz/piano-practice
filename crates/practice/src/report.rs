@@ -440,8 +440,13 @@ fn marks(score: &score::Score, segment: &score::Segment, e: &Evaluation) -> Vec<
     use std::collections::BTreeMap;
     // In bars the segment plays more than once, each line says which pass.
     let mut visits: BTreeMap<usize, usize> = BTreeMap::new();
-    for u in segment.start..=segment.end.min(score.unfolded.len().saturating_sub(1)) {
-        *visits.entry(score.unfolded[u].measure).or_default() += 1;
+    for u in score
+        .unfolded
+        .iter()
+        .take(segment.end + 1)
+        .skip(segment.start)
+    {
+        *visits.entry(u.measure).or_default() += 1;
     }
     let measure_of: HashMap<u32, usize> = score.notes.iter().map(|n| (n.id.0, n.measure)).collect();
     let mut by_note: BTreeMap<u32, (MarkStatus, Vec<String>)> = BTreeMap::new();
