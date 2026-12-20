@@ -127,11 +127,13 @@ fn a_week_of_daily_practice() {
         }
     }
 
-    // New material: capped per piece and per day, in score order.
-    let mut started: BTreeMap<_, Vec<i64>> = BTreeMap::new();
+    // New material entering acquisition: capped per piece and per day, in
+    // score order. Clean cold probes go straight to retention without
+    // consuming the daily acquisition cap.
+    let mut acquired: BTreeMap<_, Vec<i64>> = BTreeMap::new();
     for item in l.items().filter(|i| i.kind == ItemKind::Segment) {
-        if let Some(d) = item.started_on {
-            started.entry(d).or_default().push(item.id);
+        if let Some(d) = item.acquired_on {
+            acquired.entry(d).or_default().push(item.id);
         }
     }
     for p in &sim.pieces {
@@ -149,7 +151,7 @@ fn a_week_of_daily_practice() {
             p.name
         );
     }
-    for (d, items) in &started {
+    for (d, items) in &acquired {
         if *d < day(1) {
             continue;
         }
@@ -158,7 +160,7 @@ fn a_week_of_daily_practice() {
             let here = items.iter().filter(|i| p.segments.contains(i)).count();
             assert!(
                 here <= tuning::NEW_PER_PIECE_PER_DAY,
-                "{d}: {} started {here}",
+                "{d}: {} acquired {here}",
                 p.name
             );
         }
@@ -169,8 +171,19 @@ fn a_week_of_daily_practice() {
         .count();
     assert!(acquiring <= tuning::MAX_ACQUIRING);
 
-    // No piece starves: each Active piece is practised at least 5 days out
-    // of 7, and the Maintaining piece is reviewed during the week.
+    // Focus on the open piece first: active-a is practised through the week
+    // until exhausted, active-b opens only after active-a has no unseen
+    // segments left, and the Maintaining piece is still reviewed.
+    let first_b_day = by_day
+        .iter()
+        .find(|(_, steps, _)| steps.iter().any(|s| names[sim.piece_of(s.base_id)] == "active-b"))
+        .map(|(d, _, _)| *d);
+    let last_a_start = sim.pieces[0]
+        .segments
+        .iter()
+        .filter_map(|&s| l.item(s).unwrap().started_on)
+        .max()
+        .unwrap();
     for (i, p) in sim.pieces.iter().enumerate() {
         let days: BTreeSet<_> = by_day
             .iter()
@@ -178,7 +191,14 @@ fn a_week_of_daily_practice() {
             .map(|(d, _, _)| *d)
             .collect();
         match p.name.as_str() {
-            "active-a" | "active-b" => assert!(days.len() >= 5, "{} on {days:?}", p.name),
+            "active-a" => assert!(days.len() >= 5, "{} on {days:?}", p.name),
+            "active-b" => {
+                let opened = first_b_day.expect("active-b opened once active-a exhausted");
+                assert!(
+                    day(opened) >= last_a_start,
+                    "active-b opened on day {opened} before active-a finished opening ({last_a_start})"
+                );
+            }
             "kept" => assert!(!days.is_empty(), "the Maintaining piece was never reviewed"),
             _ => assert!(days.is_empty()),
         }
@@ -235,29 +255,50 @@ fn run(sim: &mut Sim, days: i64, minutes: f64) -> Vec<(Vec<planner::PlanStep>, f
 }
 
 #[test]
-fn three_active_pieces_each_get_their_turn() {
+fn three_active_pieces_open_in_order_as_each_exhausts() {
     let mut sim = Sim::new();
-    for name in ["a", "b", "c"] {
-        sim.piece(name, PieceStatus::Active, 8, true);
+    for name in ["c-first", "b-second", "a-third"] {
+        sim.piece(name, PieceStatus::Active, 4, true);
     }
-    let days = run(&mut sim, 7, MINUTES);
-    for (i, p) in sim.pieces.iter().enumerate() {
-        let practised: Vec<usize> = days
-            .iter()
+    let days = run(&mut sim, 14, MINUTES);
+    let first_day = |piece: usize| {
+        days.iter()
             .enumerate()
-            .filter(|(_, (steps, _))| steps.iter().any(|s| sim.piece_of(s.base_id) == i))
+            .find(|(_, (steps, _))| steps.iter().any(|s| sim.piece_of(s.base_id) == piece))
             .map(|(d, _)| d + 1)
-            .collect();
+            .unwrap()
+    };
+    let (d0, d1, d2) = (first_day(0), first_day(1), first_day(2));
+    assert_eq!(d0, 1, "first piece in library order starts on day 1");
+    assert!(d0 < d1 && d1 < d2, "pieces open one by one: {d0}, {d1}, {d2}");
+    // Every piece opens only once the previous piece's segments have all been started.
+    let l = sim.learner();
+    for i in 0..2 {
+        let prev_last_start = sim.pieces[i]
+            .segments
+            .iter()
+            .map(|&s| l.item(s).unwrap().started_on.unwrap())
+            .max()
+            .unwrap();
+        let next_first_start = sim.pieces[i + 1]
+            .segments
+            .iter()
+            .map(|&s| l.item(s).unwrap().started_on.unwrap())
+            .min()
+            .unwrap();
         assert!(
-            practised.len() >= 5,
-            "{} practised on days {practised:?}",
-            p.name
+            next_first_start >= prev_last_start,
+            "piece {} opened ({next_first_start}) before piece {} started all segments ({prev_last_start})",
+            i + 1,
+            i
         );
+    }
+    // All three chains unlock within two weeks.
+    for p in &sim.pieces {
         assert!(
-            practised[0] <= 2,
-            "{} first practised on day {}",
-            p.name,
-            practised[0]
+            l.item(p.chain.unwrap()).unwrap().unlocked,
+            "{} should be unlocked",
+            p.name
         );
     }
 }

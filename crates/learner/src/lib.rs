@@ -235,6 +235,9 @@ pub struct Input {
     /// Each piece's practice status, by score revision; a piece missing
     /// here is paused.
     pub pieces: BTreeMap<String, PieceStatus>,
+    /// Score revisions in library order (as added), used to break ties
+    /// deterministically when choosing which unstarted Active piece to open.
+    pub piece_order: Vec<String>,
     pub takes: Vec<TakeRecord>,
     /// The player's corrected grade of a take, by take id: it replaces the
     /// evaluator's for everything the learner decides (FSRS, the ladder,
@@ -366,6 +369,9 @@ pub struct ItemState {
     /// The practice day of the first take of it or its variants: when it
     /// was started.
     pub started_on: Option<NaiveDate>,
+    /// The practice day it first entered acquisition (`None` if it passed
+    /// its cold probe straight into retention, or is still unseen).
+    pub acquired_on: Option<NaiveDate>,
     /// How long a timed take of it lasts at full tempo, in seconds: the mean
     /// of its timed takes and its variants' played to the end, each scaled
     /// to full tempo.
@@ -432,6 +438,7 @@ impl ItemState {
             last_played: None,
             last_day: None,
             started_on: None,
+            acquired_on: None,
             take_secs: None,
             last_credit: None,
             played_today: false,
@@ -531,6 +538,7 @@ pub struct Learner {
     /// are not archived, the first defined where two share a step.
     playable: BTreeMap<(i64, Step), i64>,
     pieces: BTreeMap<String, PieceStatus>,
+    piece_order: BTreeMap<String, usize>,
     minutes: BTreeMap<NaiveDate, f64>,
 }
 
@@ -576,6 +584,12 @@ impl Learner {
     /// A piece's practice status; paused unless set.
     pub fn piece_status(&self, piece: &str) -> PieceStatus {
         self.pieces.get(piece).copied().unwrap_or_default()
+    }
+
+    /// A piece's position in library order (as added), or `usize::MAX` if
+    /// not listed in [`Input::piece_order`].
+    pub fn piece_order(&self, piece: &str) -> usize {
+        self.piece_order.get(piece).copied().unwrap_or(usize::MAX)
     }
 
     /// The health of the items Auto schedule looks after: those that are
@@ -789,6 +803,11 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
         chain.unlocked = ready || chain.memory.is_some();
     }
 
+    let mut piece_order = BTreeMap::new();
+    for (i, piece) in input.piece_order.iter().enumerate() {
+        piece_order.entry(piece.clone()).or_insert(i);
+    }
+
     Learner {
         at,
         items,
@@ -796,6 +815,7 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
         variants,
         playable,
         pieces: input.pieces.clone(),
+        piece_order,
         minutes,
     }
 }
@@ -867,6 +887,7 @@ fn segment_take(
                 Some(o) if clean(Some(o.rating)) => review(fsrs, item, t),
                 Some(o) => {
                     item.regime = Regime::Acquisition;
+                    item.acquired_on.get_or_insert(t.day);
                     item.step = Some(ladder.entry(o));
                 }
                 None => {}
@@ -882,6 +903,7 @@ fn segment_take(
             return;
         }
         item.regime = Regime::Acquisition;
+        item.acquired_on.get_or_insert(t.day);
         item.step = Some(ladder.bottom());
     }
 
