@@ -17,7 +17,7 @@
 //! saved. [`rebuild`] makes them again from the whole log: that is the
 //! history a memory model is fitted on.
 
-use crate::pipeline::stored_score;
+use crate::pipeline::{stored_score, stored_score_as};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use eval::Passage;
@@ -129,13 +129,32 @@ fn decide_day(day: &[&TakeExposure], playable: &Material) -> Result<HashMap<i64,
 }
 
 /// The material of each item on a score that can receive credit: every
-/// item that is not a variant. Worked out once per score.
-pub fn item_materials(score: &Score, items: &[SegmentRow]) -> Vec<(i64, Material)> {
-    items
+/// item that is not a variant. Worked out once per score. Each item's bars
+/// are read as the score reader it was defined under read them.
+pub fn item_materials(
+    st: &Store,
+    score: &Score,
+    items: &[SegmentRow],
+) -> Result<Vec<(i64, Material)>> {
+    let mut earlier: HashMap<u32, Score> = HashMap::new();
+    let mut out = Vec::new();
+    for i in items
         .iter()
         .filter(|i| i.is_base() && i.score_revision == score.revision)
-        .map(|i| (i.id, material(score, i)))
-        .collect()
+    {
+        let read = if i.parser_version == score.parser_version {
+            score
+        } else {
+            match earlier.entry(i.parser_version) {
+                std::collections::hash_map::Entry::Occupied(e) => &*e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    &*e.insert(stored_score_as(st, &score.revision, i.parser_version)?)
+                }
+            }
+        };
+        out.push((i.id, material(read, i)));
+    }
+    Ok(out)
 }
 
 /// Credit for the items of `materials` other than the one played, for each
@@ -168,7 +187,7 @@ pub fn assess(st: &Store, score: &Score, day: &[TakeExposure], which: i64) -> Re
         .find(|t| t.take_id == which)
         .map(|t| t.segment_id)
         .unwrap_or_default();
-    let materials = item_materials(score, &st.segments()?);
+    let materials = item_materials(st, score, &st.segments()?)?;
     Ok(Assessment {
         cold_review,
         cold_note,
@@ -215,7 +234,8 @@ pub fn rebuild(st: &Store) -> Result<Vec<HistoryEntry>> {
     for ((rev, _), day) in days {
         if !scores.contains_key(rev) {
             let score = stored_score(st, rev)?;
-            scores.insert(rev, (playable(&score), item_materials(&score, &items)));
+            let materials = item_materials(st, &score, &items)?;
+            scores.insert(rev, (playable(&score), materials));
         }
         let (bars, materials) = &scores[rev];
         let decided = decide_day(&day, bars)?;

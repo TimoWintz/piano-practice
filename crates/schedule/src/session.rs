@@ -291,18 +291,17 @@ impl AutoSession {
                     // The player's corrected grade, if they gave one in
                     // the report, else the evaluator's.
                     let corrected = st.grade_corrections()?.remove(&take_id);
+                    let latest = st.evaluations(take_id)?.pop();
                     let rating = corrected
                         .as_deref()
-                        .or(st
-                            .evaluations(take_id)?
-                            .last()
-                            .and_then(|e| e.record.rating.as_deref()))
+                        .or(latest.as_ref().and_then(|e| e.record.rating.as_deref()))
                         .and_then(parse_rating);
                     self.session.record(
                         &l,
                         Played {
                             item_id: row.segment_id,
                             rating,
+                            cold_review: latest.is_some_and(|e| e.record.cold_review),
                         },
                     );
                     self.takes.push(take_id);

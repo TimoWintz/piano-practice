@@ -33,6 +33,7 @@ fn def(id: i64, kind: ItemKind, parent: Option<i64>, step: Step) -> ItemDef {
         archived: false,
         prerequisites: Vec::new(),
         bars: Bars::default(),
+        written: Vec::new(),
     }
 }
 

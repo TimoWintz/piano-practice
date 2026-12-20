@@ -143,6 +143,17 @@ impl Bars {
     }
 }
 
+/// Whether two items of one piece play some of the same bars: the same
+/// written measures, as `practice::history` folds the passes of a repeat
+/// together. Where either's written measures are not known (empty), their
+/// unfolded bars stand in.
+pub fn share_bars(a: Bars, a_written: &[usize], b: Bars, b_written: &[usize]) -> bool {
+    if a_written.is_empty() || b_written.is_empty() {
+        return a.overlaps(b);
+    }
+    a_written.iter().any(|m| b_written.binary_search(m).is_ok())
+}
+
 /// An item of the log as the learner needs it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemDef {
@@ -159,6 +170,9 @@ pub struct ItemDef {
     pub prerequisites: Vec<i64>,
     /// The unfolded measures it covers.
     pub bars: Bars,
+    /// The written measures it plays, ascending, each once (see
+    /// [`share_bars`]); empty if not known.
+    pub written: Vec<usize>,
 }
 
 /// A take as the learner needs it, its cold-review decision and credit
@@ -289,8 +303,9 @@ pub struct Repair {
 }
 
 /// The latest take that played part of an item's material without playing
-/// the item or one of its variants: a chain's take crediting its segments,
-/// a segment's crediting its chain.
+/// the item or one of its variants, and passed at full tempo in both hands,
+/// unguided: a chain's take crediting its segments, a segment's crediting
+/// its chain.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Credit {
     pub take_id: i64,
@@ -313,6 +328,10 @@ pub struct ItemState {
     pub archived: bool,
     /// The unfolded measures it covers: its place in the score.
     pub bars: Bars,
+    /// The written measures it plays, ascending, each once; empty if not
+    /// known.
+    #[serde(default)]
+    pub written: Vec<usize>,
     pub regime: Regime,
     /// In acquisition, the ladder step to practise.
     pub step: Option<Step>,
@@ -397,6 +416,7 @@ impl ItemState {
             piece: def.piece.clone(),
             archived: def.archived,
             bars: def.bars,
+            written: def.written.clone(),
             regime: Regime::Unseen,
             step: None,
             memory: None,

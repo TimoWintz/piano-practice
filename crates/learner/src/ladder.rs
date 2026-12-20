@@ -167,6 +167,18 @@ impl Ladder {
             .unwrap_or(Step::TOP)
     }
 
+    /// The step below `step`, or the bottom: from a repair step, the same
+    /// hand at 80 % (as [`Ladder::resolve`] gives it).
+    pub fn down(&self, step: Step) -> Step {
+        if step.is_repair() {
+            return self.resolve(Step::new(step.hands, 80));
+        }
+        self.steps()
+            .filter(|&s| rank(s) < rank(step))
+            .last()
+            .unwrap_or(self.bottom())
+    }
+
     /// Where an `Again` on `played` sends the ladder: down one step, or to
     /// the failing hand at the same tempo when the errors sit in one hand.
     /// At full tempo that is a repair step, only for a hand that keeps
@@ -327,6 +339,19 @@ mod tests {
         assert_eq!(l.resolve(LH100), B60, "the hand at 80 %, then up");
         // A segment without variants has only itself.
         assert_eq!(Ladder::default().bottom(), B100);
+    }
+
+    #[test]
+    fn down_is_one_step_lower_and_a_repair_step_drops_to_its_hand_at_80() {
+        let l = full();
+        assert_eq!(l.down(B100), B80);
+        assert_eq!(l.down(B60), LH80);
+        assert_eq!(l.down(LH60), RH60);
+        assert_eq!(l.down(RH60), RH60, "the bottom stays");
+        assert_eq!(l.down(RH100), RH80);
+        assert_eq!(l.down(LH100), LH80);
+        let l = Ladder::new([RH60, RH80, RH100, B60, B80]);
+        assert_eq!(l.down(B60), RH80);
     }
 
     #[test]

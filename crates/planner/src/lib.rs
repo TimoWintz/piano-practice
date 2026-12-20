@@ -74,7 +74,7 @@ pub mod tuning;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use eval::Rating;
-use learner::{Bars, ItemKind, ItemState, Learner, Regime, Step};
+use learner::{share_bars, Bars, ItemKind, ItemState, Learner, Regime, Step};
 use score::Hands;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -166,6 +166,8 @@ pub struct Played {
     pub item_id: i64,
     /// `None` when ungraded (a wait-mode pass, a capture failure).
     pub rating: Option<Rating>,
+    /// Whether it counted as the day's cold review of its item.
+    pub cold_review: bool,
 }
 
 /// The mini-block (or single pass) under way.
@@ -221,6 +223,10 @@ struct Exposure {
     base: i64,
     piece: String,
     bars: Bars,
+    /// Its written measures (sessions saved before they were kept have
+    /// none, and fall back on `bars`).
+    #[serde(default)]
+    written: Vec<usize>,
 }
 
 /// A step the planner could offer.
@@ -229,6 +235,7 @@ struct Candidate {
     base: i64,
     piece: String,
     bars: Bars,
+    written: Vec<usize>,
     kind: Kind,
     step: Step,
     wait: bool,
@@ -248,9 +255,12 @@ impl Candidate {
         self.benefit / (self.est_secs / 60.0).max(1e-6)
     }
 
-    /// Whether it shares bars with `other`, an item of the same piece.
+    /// Whether it shares bars with `other`, an item of the same piece: the
+    /// same written bars, so two passes of a repeat overlap.
     fn overlaps(&self, other: &Candidate) -> bool {
-        self.base != other.base && self.piece == other.piece && self.bars.overlaps(other.bars)
+        self.base != other.base
+            && self.piece == other.piece
+            && share_bars(self.bars, &self.written, other.bars, &other.written)
     }
 }
 
@@ -301,9 +311,11 @@ impl Session {
 
     /// Whether bars of `item` were played in this session.
     fn exposed(&self, item: &ItemState) -> bool {
-        self.played
-            .iter()
-            .any(|p| p.base == item.id || (p.piece == item.piece && p.bars.overlaps(item.bars)))
+        self.played.iter().any(|p| {
+            p.base == item.id
+                || (p.piece == item.piece
+                    && share_bars(p.bars, &p.written, item.bars, &item.written))
+        })
     }
 
     /// Seconds of the budget left at `now`.
@@ -368,8 +380,9 @@ impl Session {
 
     /// Record a take played in the session: of the step offered, or of
     /// anything else the player chose to play.
+    /// `l` may already hold the take, as it does once the take is saved.
     pub fn record(&mut self, l: &Learner, played: Played) {
-        let Some((base, _)) = l.base_of(played.item_id) else {
+        let Some((base, step)) = l.base_of(played.item_id) else {
             return;
         };
         if let Some(item) = l.item(base) {
@@ -377,6 +390,7 @@ impl Session {
                 base,
                 piece: item.piece.clone(),
                 bars: item.bars,
+                written: item.written.clone(),
             });
         }
         match self.block.as_mut() {
@@ -392,17 +406,10 @@ impl Session {
                 // Off the plan: whatever was under way is over.
                 self.finish_block();
                 if let Some(item) = l.item(base) {
-                    let kind = if item.repair.is_some() {
-                        Kind::Repair
-                    } else if item.graduated() {
-                        Kind::ColdReview
-                    } else {
-                        Kind::Acquisition
-                    };
                     self.done.push(Done {
                         base,
                         piece: item.piece.clone(),
-                        kind,
+                        kind: off_plan(item, step, played.cold_review),
                     });
                 }
             }
@@ -534,14 +541,7 @@ impl Session {
         let down = if kind == Kind::Probe {
             ladder.bottom()
         } else {
-            let steps: Vec<Step> = ladder.steps().collect();
-            let r = rank(l, base, cur);
-            steps
-                .iter()
-                .rev()
-                .find(|&&s| rank(l, base, s) < r)
-                .copied()
-                .unwrap_or(ladder.bottom())
+            ladder.down(cur)
         };
         self.choose_step(l, down)
     }
@@ -553,9 +553,14 @@ impl Session {
     /// no reason to leave the segment), re-reading its step and timing from
     /// the learner; it ends on its own if its item was archived or its
     /// piece paused.
+    /// A session that ran dry looks again, unless it has closed: the
+    /// change may have brought new material.
     pub fn replan(&mut self) {
         if self.block.as_ref().is_some_and(|b| b.takes == 0) {
             self.block = None;
+        }
+        if !self.closed {
+            self.ran_dry = false;
         }
     }
 
@@ -626,7 +631,7 @@ impl Session {
         let room = if matches!(b.phase, Phase::Closer | Phase::Extra) {
             remaining
         } else {
-            remaining - self.closer_reserve(l)
+            remaining - self.closer_reserve(l, remaining)
         };
         if c.take_secs > room {
             return None;
@@ -722,18 +727,18 @@ impl Session {
 
         // A whole piece's review covers the segments due with it (through
         // indirect credit): it is worth their benefit as well as its own.
-        let segments: Vec<(String, Bars, f64)> = out
+        let segments: Vec<Candidate> = out
             .iter()
             .filter(|c| c.kind == Kind::ColdReview)
             .filter(|c| l.item(c.base).is_some_and(|i| i.kind == ItemKind::Segment))
-            .map(|c| (c.piece.clone(), c.bars, c.benefit))
+            .cloned()
             .collect();
         for c in out.iter_mut().filter(|c| c.kind == Kind::ColdReview) {
             if l.item(c.base).is_some_and(|i| i.kind == ItemKind::Chain) {
                 let covered: Vec<f64> = segments
                     .iter()
-                    .filter(|(p, b, _)| *p == c.piece && b.overlaps(c.bars))
-                    .map(|(_, _, v)| *v)
+                    .filter(|s| s.overlaps(c))
+                    .map(|s| s.benefit)
                     .collect();
                 if !covered.is_empty() {
                     c.benefit += covered.iter().sum::<f64>();
@@ -796,7 +801,7 @@ impl Session {
         // Closer: once the time left is the closing window, or just what
         // the preferred play-through needs, whichever is more. The core
         // leaves that time free.
-        let reserve = self.closer_reserve(l);
+        let reserve = self.closer_reserve(l, remaining);
         if remaining <= CLOSER_WINDOW_SECS.max(reserve) {
             if let Some(c) = self.closer(l, remaining, &wanted) {
                 return Some((c, Phase::Closer, false));
@@ -851,13 +856,15 @@ impl Session {
     }
 
     /// The seconds the core leaves free for the closer: the length of the
-    /// play-through it would offer, if there is one and it has not been
-    /// offered yet.
-    fn closer_reserve(&self, l: &Learner) -> f64 {
+    /// play-through it would offer in the `remaining` seconds, if there is
+    /// one and it has not been offered yet. A play-through too long for
+    /// what is left reserves nothing, so it cannot crowd out takes that
+    /// still fit.
+    fn closer_reserve(&self, l: &Learner, remaining: f64) -> f64 {
         if self.closed {
             return 0.0;
         }
-        self.closer(l, f64::INFINITY, &[])
+        self.closer(l, remaining, &[])
             .map(|c| c.take_secs)
             .unwrap_or(0.0)
     }
@@ -956,6 +963,27 @@ impl Session {
     }
 }
 
+/// What a take played off the plan was, from its item as the take left
+/// it: so not from its regime or repair alone, which the take itself may
+/// have changed (a clean probe graduates its segment, a lapsed review
+/// starts a repair).
+fn off_plan(item: &ItemState, step: Step, cold_review: bool) -> Kind {
+    if cold_review {
+        // A segment's first take, played cold, was its probe.
+        if item.kind == ItemKind::Segment && item.takes <= 1 {
+            Kind::Probe
+        } else {
+            Kind::ColdReview
+        }
+    } else if item.repair.is_some() {
+        Kind::Repair
+    } else if step == Step::TOP && item.graduated() {
+        Kind::PlayThrough
+    } else {
+        Kind::Acquisition
+    }
+}
+
 fn max_takes(kind: Kind) -> u32 {
     match kind {
         Kind::Acquisition | Kind::Repair => MAX_BLOCK_TAKES,
@@ -1021,6 +1049,7 @@ fn single(item: &ItemState, kind: Kind, benefit: f64, reason: String) -> Candida
         base: item.id,
         piece: item.piece.clone(),
         bars: item.bars,
+        written: item.written.clone(),
         kind,
         step: Step::TOP,
         wait: false,
@@ -1039,6 +1068,7 @@ fn block(item: &ItemState, kind: Kind, step: Step, benefit: f64, reason: String)
         base: item.id,
         piece: item.piece.clone(),
         bars: item.bars,
+        written: item.written.clone(),
         kind,
         step,
         wait,

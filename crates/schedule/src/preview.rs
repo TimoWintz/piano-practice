@@ -113,6 +113,7 @@ pub fn preview(st: &Store, at: At, minutes: f64) -> Result<Preview> {
             Played {
                 item_id: step.item_id,
                 rating,
+                cold_review: step.cold,
             },
         );
         now += chrono::Duration::milliseconds((step.take_secs.max(1.0) * 1000.0) as i64);

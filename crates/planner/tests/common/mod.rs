@@ -216,12 +216,14 @@ impl Sim {
             (rating, Guidance::None)
         };
         let t = self.take(step.item_id, rating, step.cold, guidance);
+        let cold_review = t.cold_review;
         self.log.push((t.day, step.clone(), t));
         session.record(
             &self.learner(),
             Played {
                 item_id: step.item_id,
                 rating,
+                cold_review,
             },
         );
     }
@@ -273,6 +275,7 @@ pub fn def(
         archived: false,
         prerequisites: Vec::new(),
         bars,
+        written: Vec::new(),
     }
 }
 
