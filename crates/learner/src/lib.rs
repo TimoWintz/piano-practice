@@ -371,6 +371,7 @@ pub struct ItemState {
     pub started_on: Option<NaiveDate>,
     /// The practice day it first entered acquisition (`None` if it passed
     /// its cold probe straight into retention, or is still unseen).
+    #[serde(default)]
     pub acquired_on: Option<NaiveDate>,
     /// How long a timed take of it lasts at full tempo, in seconds: the mean
     /// of its timed takes and its variants' played to the end, each scaled

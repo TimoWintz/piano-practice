@@ -664,16 +664,14 @@ impl Session {
     /// concurrent acquisition cap; without, one more beyond them (an extra).
     fn next_new(&self, l: &Learner, caps: bool) -> Option<i64> {
         let today = self.today(l);
-        let acquiring = |piece: Option<&str>| {
-            l.items()
-                .filter(|i| {
-                    i.regime == Regime::Acquisition
-                        && !i.archived
-                        && l.piece_status(&i.piece) == PieceStatus::Active
-                        && piece.is_none_or(|p| i.piece == p)
-                })
-                .count()
-        };
+        let acquiring = l
+            .items()
+            .filter(|i| {
+                i.regime == Regime::Acquisition
+                    && !i.archived
+                    && l.piece_status(&i.piece) == PieceStatus::Active
+            })
+            .count();
         let new_today = |piece: Option<&str>| {
             l.items()
                 .filter(|i| {
@@ -685,7 +683,7 @@ impl Session {
                 })
                 .count()
         };
-        if caps && (acquiring(None) >= MAX_ACQUIRING || new_today(None) >= NEW_PER_DAY) {
+        if caps && (acquiring >= MAX_ACQUIRING || new_today(None) >= NEW_PER_DAY) {
             return None;
         }
         let pieces: BTreeSet<&str> = l
@@ -745,7 +743,6 @@ impl Session {
         pieces
             .into_iter()
             .filter(|p| !is_started(p))
-            .filter(|p| !caps || new_today(Some(p)) < NEW_PER_PIECE_PER_DAY)
             .filter_map(|p| Some((p, self.first_new_of_piece(l, p)?)))
             .min_by_key(|(p, _)| (l.piece_order(p), *p))
             .map(|(_, id)| id)

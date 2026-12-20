@@ -176,7 +176,11 @@ fn a_week_of_daily_practice() {
     // segments left, and the Maintaining piece is still reviewed.
     let first_b_day = by_day
         .iter()
-        .find(|(_, steps, _)| steps.iter().any(|s| names[sim.piece_of(s.base_id)] == "active-b"))
+        .find(|(_, steps, _)| {
+            steps
+                .iter()
+                .any(|s| names[sim.piece_of(s.base_id)] == "active-b")
+        })
         .map(|(d, _, _)| *d);
     let last_a_start = sim.pieces[0]
         .segments
@@ -270,7 +274,10 @@ fn three_active_pieces_open_in_order_as_each_exhausts() {
     };
     let (d0, d1, d2) = (first_day(0), first_day(1), first_day(2));
     assert_eq!(d0, 1, "first piece in library order starts on day 1");
-    assert!(d0 < d1 && d1 < d2, "pieces open one by one: {d0}, {d1}, {d2}");
+    assert!(
+        d0 < d1 && d1 < d2,
+        "pieces open one by one: {d0}, {d1}, {d2}"
+    );
     // Every piece opens only once the previous piece's segments have all been started.
     let l = sim.learner();
     for i in 0..2 {

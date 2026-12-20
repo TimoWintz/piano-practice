@@ -952,4 +952,3 @@ fn acquired_on_records_only_acquisition_entry_and_piece_order_follows_input() {
     assert_eq!(l.piece_order("m"), 2);
     assert_eq!(l.piece_order("unknown"), usize::MAX);
 }
-
