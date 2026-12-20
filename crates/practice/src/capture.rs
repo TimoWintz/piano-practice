@@ -21,7 +21,7 @@ use midi_io::{RawTake, TimedMessage};
 use score::NoteId;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use ts_rs::TS;
 
@@ -227,6 +227,13 @@ pub fn remove_echoes(raw: &mut RawTake, clicks: &[(u64, u8, u8)]) -> usize {
     before - note_ons(raw)
 }
 
+/// Lock, carrying on past a panic elsewhere that poisoned the lock: a
+/// take's state is still worth finishing with, and a panic in the MIDI
+/// input's callback would abort the program.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn is_note_on(b: &[u8]) -> bool {
     b.first().is_some_and(|s| s & 0xF0 == 0x90) && b.get(2).is_some_and(|v| *v > 0)
 }
@@ -303,7 +310,7 @@ fn wait_until(target: Instant, stop: &AtomicBool, done: &AtomicBool) -> bool {
 /// stop flag under the same gate before it is sent, so none comes after
 /// `End`.
 fn end(gate: &Mutex<()>, stop: &AtomicBool, sink: &Sink) {
-    let _g = gate.lock().unwrap();
+    let _g = lock(gate);
     sink(CaptureEvent::End);
     stop.store(true, Ordering::SeqCst);
 }
@@ -330,7 +337,7 @@ fn count_in(
         return log;
     }
     let notes = args.click.notes();
-    let send = |b: &[u8]| out.lock().unwrap().as_mut().is_some_and(|o| o(b));
+    let send = |b: &[u8]| lock(out).as_mut().is_some_and(|o| o(b));
     // The count-in keeps to the first bar; the metronome then follows each
     // bar's own time signature and the segment's tempo markings. The
     // segment may start between two clicks, after a short pickup.
@@ -351,7 +358,7 @@ fn count_in(
         // The take may have ended since the wait: the click is said and
         // sounded only if it has not, so it never follows `End`.
         let sounding = {
-            let _g = gate.lock().unwrap();
+            let _g = lock(gate);
             if stop.load(Ordering::SeqCst) || done.load(Ordering::SeqCst) {
                 break;
             }
@@ -440,7 +447,7 @@ fn follow(
         }
         let now = Instant::now();
         let (at, ended) = {
-            let f = follower.lock().unwrap();
+            let f = lock(follower);
             (f.bar(now), f.ended(now))
         };
         // Say each bar reached, also going back with a replay.
@@ -471,14 +478,14 @@ fn guide(
     waiter: Option<&Mutex<Waiter>>,
 ) -> Vec<(u64, u8, u8)> {
     if let Some(w) = waiter {
-        w.lock().unwrap().start(sink);
+        lock(w).start(sink);
         wait_out(args, w, stop, done, sink);
         return Vec::new();
     }
     let t0 = Instant::now() + Duration::from_millis(400);
     let play_at = (cue.count_in_clicks > 0 || args.metronome).then(|| t0 + cue.lead_in);
     if let Some(t) = play_at {
-        follower.lock().unwrap().start_at(t);
+        lock(follower).start_at(t);
     }
     // Taken by the end of the take and by each click, so that no click
     // comes after `End`.
@@ -503,7 +510,7 @@ fn wait_out(
     sink: &Sink,
 ) {
     while !stop.load(Ordering::SeqCst) && !done.load(Ordering::SeqCst) {
-        if args.stop_at_end && w.lock().unwrap().rung_out(Instant::now()) {
+        if args.stop_at_end && lock(w).rung_out(Instant::now()) {
             sink(CaptureEvent::End);
             stop.store(true, Ordering::SeqCst);
             return;
@@ -628,7 +635,8 @@ pub use live::record;
 #[cfg(feature = "live")]
 mod live {
     use super::{
-        guide, is_note_off, is_note_on, open_told, CaptureEvent, CaptureSettings, Sink, Waiter,
+        guide, is_note_off, is_note_on, lock, open_told, CaptureEvent, CaptureSettings, Sink,
+        Waiter,
     };
     use crate::cue::Cue;
     use crate::follower::Follower;
@@ -695,17 +703,21 @@ mod live {
         let played = Arc::new(AtomicU32::new(0));
         let on_message: midi_io::live::OnMessage = {
             let (sink, played) = (sink.clone(), played.clone());
+            // Runs in the MIDI input's callback: no panics, and in wait
+            // mode the waiter alone follows the player.
             Arc::new(move |bytes: &[u8]| {
                 if is_note_on(bytes) {
-                    follower.lock().unwrap().note_on(Instant::now(), bytes[1]);
+                    if waiter.is_none() {
+                        lock(&follower).note_on(Instant::now(), bytes[1]);
+                    }
                     let count = played.fetch_add(1, Ordering::SeqCst) + 1;
                     sink(CaptureEvent::Note { count });
                     if let Some(w) = &waiter {
-                        w.lock().unwrap().key(bytes[1], &sink);
+                        lock(w).key(bytes[1], &sink);
                     }
                 } else if is_note_off(bytes) {
                     if let Some(w) = &waiter {
-                        w.lock().unwrap().key_up(bytes[1]);
+                        lock(w).key_up(bytes[1]);
                     }
                 }
             })
@@ -808,19 +820,22 @@ pub fn record_virtual(
         }
         match keys.recv_timeout(Duration::from_millis(10)) {
             Ok((at, bytes)) => {
-                if let Some(o) = out.lock().unwrap().as_mut() {
+                if let Some(o) = lock(&out).as_mut() {
                     o(&bytes);
                 }
                 if is_note_on(&bytes) {
-                    follower.lock().unwrap().note_on(at, bytes[1]);
+                    // In wait mode the waiter alone follows the player.
+                    if waiter.is_none() {
+                        lock(&follower).note_on(at, bytes[1]);
+                    }
                     played += 1;
                     sink(CaptureEvent::Note { count: played });
                     if let Some(w) = &waiter {
-                        w.lock().unwrap().key(bytes[1], &sink);
+                        lock(w).key(bytes[1], &sink);
                     }
                 } else if is_note_off(&bytes) {
                     if let Some(w) = &waiter {
-                        w.lock().unwrap().key_up(bytes[1]);
+                        lock(w).key_up(bytes[1]);
                     }
                 }
                 last_input = Some(Instant::now());
@@ -837,7 +852,7 @@ pub fn record_virtual(
     done.store(true, Ordering::SeqCst);
     let _ = clicker.join();
     // Silence whatever is still sounding: all notes off, pedal up.
-    if let Some(o) = out.lock().unwrap().as_mut() {
+    if let Some(o) = lock(&out).as_mut() {
         for ch in 0..16u8 {
             o(&[0xB0 | ch, 64, 0]);
             o(&[0xB0 | ch, 123, 0]);

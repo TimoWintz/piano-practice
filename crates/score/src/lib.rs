@@ -17,9 +17,13 @@
 //!   not grace, cue or unpitched notes), so reading a grace note would have
 //!   renumbered every later note;
 //! - version 2 numbers every `<note>` element in document order, kept or
-//!   not, so a [`NoteId`] depends on the MusicXML text alone.
+//!   not, so a [`NoteId`] depends on the MusicXML text alone;
+//! - version 3 numbers notes as version 2 does, but takes repeats, endings
+//!   and time signatures from every part, where earlier versions read them
+//!   from the first part only (a duet whose primo is its second part lost
+//!   them).
 //!
-//! Both unfold repeats the same way. A stored segment records the version it
+//! Versions 1 and 2 unfold repeats the same way. A stored segment records the version it
 //! was defined under and is always read with it ([`parse_musicxml_as`]), and
 //! it records its bars ([`Segment::bars_key`]) so a change to unfolding is
 //! caught on load rather than silently moving the segment. A change to either
@@ -36,7 +40,7 @@ pub use pitch::{parse_pitch, pitch_name};
 pub use segment::{ExpectedNote, Segment};
 
 /// How note IDs and unfolded measures are numbered; see the crate docs.
-pub const PARSER_VERSION: u32 = 2;
+pub const PARSER_VERSION: u32 = 3;
 
 use num_rational::Rational64;
 use num_traits::ToPrimitive;

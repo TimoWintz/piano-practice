@@ -25,6 +25,7 @@
 
 use crate::cue::Cue;
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Notes this close after an onset's first note are part of its chord.
@@ -49,8 +50,11 @@ const GUESS_MIN_FRACTION: f64 = 0.5;
 const STRETCH_MIN: f64 = 1.0 / 3.0;
 const STRETCH_MAX: f64 = 3.0;
 
-#[derive(Clone, Debug)]
-pub struct Follower {
+/// What the follower knows of the segment, fixed for the take. Shared, so
+/// the copies of the follower it keeps to go back to, made as notes come
+/// in from the MIDI input's callback, do not copy the whole segment.
+#[derive(Debug)]
+struct Track {
     /// Onset times in seconds of score time at the set tempo, and their pitches.
     onsets: Vec<(f64, Vec<u8>)>,
     bar_starts: Vec<f64>,
@@ -59,6 +63,11 @@ pub struct Follower {
     /// Half a beat, in score seconds: how early a note may come before the
     /// first beat after a count-in.
     early: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Follower {
+    track: Arc<Track>,
     /// (moment, score time) the position runs on from.
     anchor: Option<(Instant, f64)>,
     /// The onset reached last, when its first note came, and whether it
@@ -197,14 +206,16 @@ fn secs(t: Instant, since: Instant) -> f64 {
 impl Follower {
     pub fn new(cue: &Cue) -> Self {
         Follower {
-            onsets: cue
-                .onsets
-                .iter()
-                .map(|o| (o.at.as_secs_f64(), o.pitches.clone()))
-                .collect(),
-            bar_starts: cue.bars.iter().map(|b| b.start.as_secs_f64()).collect(),
-            end: (cue.length + cue.beat).as_secs_f64(),
-            early: cue.beat.as_secs_f64() / 2.0,
+            track: Arc::new(Track {
+                onsets: cue
+                    .onsets
+                    .iter()
+                    .map(|o| (o.at.as_secs_f64(), o.pitches.clone()))
+                    .collect(),
+                bar_starts: cue.bars.iter().map(|b| b.start.as_secs_f64()).collect(),
+                end: (cue.length + cue.beat).as_secs_f64(),
+                early: cue.beat.as_secs_f64() / 2.0,
+            }),
             anchor: None,
             reached: None,
             before: None,
@@ -307,7 +318,7 @@ impl Follower {
         // a slip, any pause, even one as long as the onsets skipped.
         let paused = was.paused(landed, t) || (self.tentative.is_some() && was.slipped());
         // At the last onset, nothing else would explain more notes.
-        let last = landed + 1 >= self.onsets.len();
+        let last = landed + 1 >= self.track.onsets.len();
         (paused || last || !self.went_on_from(&was)).then(|| Restart {
             pitches: vec![pitch],
             at: t,
@@ -335,7 +346,7 @@ impl Follower {
                 || self
                     .heard
                     .iter()
-                    .any(|p| !self.onsets[r.index].1.contains(p))
+                    .any(|p| !self.track.onsets[r.index].1.contains(p))
         })
     }
 
@@ -345,7 +356,7 @@ impl Follower {
                 // Noodling before the count-in is over is not the start.
                 if self
                     .anchor
-                    .is_some_and(|(a, _)| secs(t, a) < -self.early * self.stretch())
+                    .is_some_and(|(a, _)| secs(t, a) < -self.track.early * self.stretch())
                 {
                     return;
                 }
@@ -355,7 +366,7 @@ impl Follower {
                 let since = secs(t, r.at);
                 if since <= CHORD_SPREAD {
                     // A key of the chord after a wrong first one confirms it.
-                    if r.guessed && self.onsets[r.index].1.contains(&pitch) {
+                    if r.guessed && self.track.onsets[r.index].1.contains(&pitch) {
                         self.reached = Some(Reached {
                             guessed: false,
                             ..r
@@ -365,7 +376,9 @@ impl Follower {
                     return;
                 }
                 if let Some((waited, was)) = self.tentative.take() {
-                    if self.onsets[waited].1.contains(&pitch) && !self.goes_on(r.index, pitch, t) {
+                    if self.track.onsets[waited].1.contains(&pitch)
+                        && !self.goes_on(r.index, pitch, t)
+                    {
                         // The key tried in the pause was not that onset:
                         // the player takes up again where they stopped.
                         *self = *was;
@@ -374,20 +387,21 @@ impl Follower {
                     }
                 }
                 if r.guessed
-                    && self.onsets[r.index].1.contains(&pitch)
+                    && self.track.onsets[r.index].1.contains(&pitch)
                     && !self.goes_on(r.index, pitch, t)
                 {
                     // The guess was an extra note: this is the onset itself.
                     self.correct(t);
                     return;
                 }
-                let missing = self.onsets[r.index]
+                let missing = self.track.onsets[r.index]
                     .1
                     .iter()
                     .any(|p| !self.heard.contains(p));
-                if self.onsets[r.index].1.contains(&pitch)
+                if self.track.onsets[r.index].1.contains(&pitch)
                     && (missing || self.late.is_some_and(|l| secs(t, l) <= CHORD_SPREAD))
                     && !self
+                        .track
                         .onsets
                         .get(r.index + 1)
                         .is_some_and(|o| o.1.contains(&pitch))
@@ -407,13 +421,13 @@ impl Follower {
                 r.index + 1
             }
         };
-        if self.paused(next, t) && !self.onsets[next].1.contains(&pitch) {
+        if self.paused(next, t) && !self.track.onsets[next].1.contains(&pitch) {
             // A key after a pause is not guessed, and moves the follower on
             // only to a later onset of its pitch, and only for now: it may
             // be a key tried while the player hesitates.
             if let Some(j) = self
                 .ahead(next)
-                .find(|&j| self.onsets[j].1.contains(&pitch))
+                .find(|&j| self.track.onsets[j].1.contains(&pitch))
             {
                 let was = Box::new(self.clone());
                 self.advance(j, t, false);
@@ -427,10 +441,10 @@ impl Follower {
         // a wrong note that is a later onset's pitch does not jump ahead.
         if let Some(j) = self
             .ahead(next)
-            .find(|&j| self.onsets[j].1.contains(&pitch) && (j == next || self.due(j, t)))
+            .find(|&j| self.track.onsets[j].1.contains(&pitch) && (j == next || self.due(j, t)))
         {
             self.advance(j, t, false);
-        } else if next < self.onsets.len() && self.due(next, t) {
+        } else if next < self.track.onsets.len() && self.due(next, t) {
             self.advance(next, t, true);
         }
     }
@@ -442,10 +456,10 @@ impl Follower {
     /// as a pause.
     fn paused(&self, next: usize, t: Instant) -> bool {
         let Some(r) = self.reached else { return false };
-        if next >= self.onsets.len() || self.speed.ratios.is_empty() {
+        if next >= self.track.onsets.len() || self.speed.ratios.is_empty() {
             return false;
         }
-        let written = self.onsets[next].0 - self.onsets[r.index].0;
+        let written = self.track.onsets[next].0 - self.track.onsets[r.index].0;
         let expected = written * self.stretch();
         let played = secs(t, self.resumed.unwrap_or(r.at));
         played > PAUSE_RATIO * expected && played - expected > PAUSE_MIN_EXCESS
@@ -467,7 +481,12 @@ impl Follower {
         else {
             return true;
         };
-        let has = |i: usize| self.onsets.get(i).is_some_and(|o| o.1.contains(&pitch));
+        let has = |i: usize| {
+            self.track
+                .onsets
+                .get(i)
+                .is_some_and(|o| o.1.contains(&pitch))
+        };
         self.tentative.as_ref().is_some_and(|&(w, _)| has(w))
             || ((r.index <= stopped || !restart.paused)
                 && ((r.index >= stopped && has(r.index)) || has(r.index + 1)))
@@ -482,23 +501,28 @@ impl Follower {
             return false;
         };
         // The earliest onset the player may have gone back to.
-        let stopped = stopped.min(self.onsets.len() - 1);
+        let stopped = stopped.min(self.track.onsets.len() - 1);
         let bar = self
+            .track
             .bar_starts
             .iter()
-            .rposition(|&s| s <= self.onsets[stopped].0 + 1e-9)
+            .rposition(|&s| s <= self.track.onsets[stopped].0 + 1e-9)
             .unwrap_or(0);
         let from = self
+            .track
             .bar_starts
             .get(bar.saturating_sub(BACK_BARS))
             .copied()
             .unwrap_or(0.0);
         let Some(i) = (0..stopped)
             .rev()
-            .take_while(|&i| self.onsets[i].0 >= from - 1e-9)
+            .take_while(|&i| self.track.onsets[i].0 >= from - 1e-9)
             .find(|&i| {
-                restart.pitches.iter().any(|p| self.onsets[i].1.contains(p))
-                    && self.onsets[i + 1].1.contains(&pitch)
+                restart
+                    .pitches
+                    .iter()
+                    .any(|p| self.track.onsets[i].1.contains(p))
+                    && self.track.onsets[i + 1].1.contains(&pitch)
             })
         else {
             return false;
@@ -511,8 +535,8 @@ impl Follower {
             at: t,
             guessed: false,
         });
-        self.anchor = Some((t, self.onsets[i + 1].0));
-        self.floor = self.floor.min(self.onsets[i + 1].0);
+        self.anchor = Some((t, self.track.onsets[i + 1].0));
+        self.floor = self.floor.min(self.track.onsets[i + 1].0);
         self.heard.clear();
         self.late = None;
         self.undo = None;
@@ -526,25 +550,25 @@ impl Follower {
     /// due by then.
     fn goes_on(&self, i: usize, pitch: u8, t: Instant) -> bool {
         self.ahead(i + 1)
-            .any(|j| self.onsets[j].1.contains(&pitch) && self.due(j, t))
+            .any(|j| self.track.onsets[j].1.contains(&pitch) && self.due(j, t))
     }
 
     /// The onsets looked at for a pitch, from `next`.
     fn ahead(&self, next: usize) -> std::ops::Range<usize> {
-        next.min(self.onsets.len())..(next + 1 + LOOK_AHEAD).min(self.onsets.len())
+        next.min(self.track.onsets.len())..(next + 1 + LOOK_AHEAD).min(self.track.onsets.len())
     }
 
     /// Whether a note at `t` is late enough to be onset `next`.
     fn due(&self, next: usize, t: Instant) -> bool {
         let (at, from) = match (self.reached, self.anchor) {
-            (Some(r), _) => (self.resumed.unwrap_or(r.at), self.onsets[r.index].0),
+            (Some(r), _) => (self.resumed.unwrap_or(r.at), self.track.onsets[r.index].0),
             // The first note, even a wrong one, is the first onset; notes
             // too early for it are left out before this.
             (None, _) if next == 0 => return true,
             (None, Some(a)) => a,
             (None, None) => return true,
         };
-        let written = self.onsets[next].0 - from;
+        let written = self.track.onsets[next].0 - from;
         secs(t, at) >= GUESS_MIN_FRACTION * written * self.stretch()
     }
 
@@ -565,7 +589,7 @@ impl Follower {
             at: t,
             guessed,
         });
-        self.anchor = Some((t, self.onsets[j].0));
+        self.anchor = Some((t, self.track.onsets[j].0));
     }
 
     /// The onset reached by a guess is played after all, at `t`.
@@ -586,7 +610,7 @@ impl Follower {
             at: t,
             guessed: false,
         });
-        self.anchor = Some((t, self.onsets[r.index].0));
+        self.anchor = Some((t, self.track.onsets[r.index].0));
         self.resumed = None;
         self.heard.clear();
         self.late = None;
@@ -594,8 +618,10 @@ impl Follower {
 
     /// Learn the speed from the interval from onset `i` at `ti` to `j` at `tj`.
     fn learn(&mut self, i: usize, ti: Instant, j: usize, tj: Instant) {
-        self.speed
-            .learn(self.onsets[j].0 - self.onsets[i].0, secs(tj, ti));
+        self.speed.learn(
+            self.track.onsets[j].0 - self.track.onsets[i].0,
+            secs(tj, ti),
+        );
     }
 
     /// Where the player is in the segment, in score time at the set tempo:
@@ -607,7 +633,7 @@ impl Follower {
         }
         let mut p = score + secs(now, at).max(0.0) / self.stretch();
         let next = self.reached.map_or(0, |r| r.index + 1);
-        if let Some((cap, _)) = self.onsets.get(next) {
+        if let Some((cap, _)) = self.track.onsets.get(next) {
             p = p.min(*cap);
         }
         Some(Duration::from_secs_f64(p.max(self.floor).max(0.0)))
@@ -621,17 +647,18 @@ impl Follower {
         let next = self.reached.map_or(0, |r| r.index + 1);
         let waiting = next > 0
             && self
+                .track
                 .onsets
                 .get(next)
                 .is_some_and(|&(cap, _)| p >= cap - 1e-9);
         let p = if waiting { p - 1e-6 } else { p + 1e-9 };
-        self.bar_starts.iter().rposition(|&s| s <= p)
+        self.track.bar_starts.iter().rposition(|&s| s <= p)
     }
 
     /// The last onset is played and one beat has passed after the last
     /// bar, at the player's speed.
     pub fn ended(&self, now: Instant) -> bool {
-        let last = self.onsets.len().checked_sub(1);
+        let last = self.track.onsets.len().checked_sub(1);
         let done = match (last, self.reached) {
             (None, _) => true,
             // Not while the last onset may be a key tried in a pause.
@@ -640,7 +667,7 @@ impl Follower {
         };
         done && self
             .position(now)
-            .is_some_and(|p| p.as_secs_f64() + 1e-9 >= self.end)
+            .is_some_and(|p| p.as_secs_f64() + 1e-9 >= self.track.end)
     }
 }
 

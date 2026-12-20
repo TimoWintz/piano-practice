@@ -21,7 +21,7 @@ use std::fmt;
 use ts_rs::TS;
 
 /// Bump whenever a change can alter an alignment, metric or grade.
-pub const EVALUATOR_VERSION: &str = "0.2.0";
+pub const EVALUATOR_VERSION: &str = "0.3.0";
 
 /// Detection and grading thresholds. Stored with every evaluation so grades
 /// can be recalibrated and recomputed from the raw metrics.
@@ -522,13 +522,23 @@ pub fn evaluate_with(
     let flagged: Vec<bool> = kinds.iter().map(|&k| k != GapKind::Even).collect();
     let mut excess_total = 0.0;
     // (index into findings, gap start, gap end) for stops and hesitations.
+    // A gap spans from the first note of the chord before it to the last of
+    // the chord after it, not between their mean onsets: a run of extras
+    // always lies between two aligned notes, and with a rolled chord either
+    // can fall on the far side of its chord's mean.
     let mut gap_findings: Vec<(usize, f64, f64)> = Vec::new();
+    let spans = group_spans(&groups, &res, &played);
     for (i, gap) in gaps.iter().enumerate() {
         let q_ms = q_ms_at[i];
         let expected_ms = gap.exp_q * q_ms;
         let excess = gap.act_ms - expected_ms;
         let pos = group_pos(gap.to);
-        let span = (findings.len(), gap.from_ms, gap.from_ms + gap.act_ms);
+        let from = reached[i];
+        let start = spans[from].map_or(gap.from_ms, |s| s.0.min(gap.from_ms));
+        let end = spans[gap.to].map_or(gap.from_ms + gap.act_ms, |s| {
+            s.1.max(gap.from_ms + gap.act_ms)
+        });
+        let span = (findings.len(), start, end);
         match kinds[i] {
             GapKind::Even => continue,
             GapKind::Stop => findings.push(Finding::Stop {
@@ -892,7 +902,9 @@ pub fn evaluate_with(
         })
         .collect();
 
-    let outcome = rate(take, &metrics, th);
+    // A single onset has no tempo to measure; anything longer must have one.
+    let tempo_applies = groups.len() >= 2;
+    let outcome = rate(take, &metrics, tempo_applies, th);
     Evaluation {
         evaluator_version: EVALUATOR_VERSION.to_string(),
         thresholds: th.clone(),
@@ -925,6 +937,27 @@ fn group_times(
                 })
             };
             mean_onset_ms(played, with(true).chain(with(false)))
+        })
+        .collect()
+}
+
+/// Earliest and latest onset, in ms, of the played notes matched to each
+/// group.
+fn group_spans(
+    groups: &[Group],
+    res: &NoteAlignment,
+    played: &[PlayedNote],
+) -> Vec<Option<(f64, f64)>> {
+    groups
+        .iter()
+        .map(|grp| {
+            grp.notes
+                .iter()
+                .filter_map(|&e| res.matched[e])
+                .map(|p| played[p].on_us as f64 / 1000.0)
+                .fold(None, |acc: Option<(f64, f64)>, t| {
+                    Some(acc.map_or((t, t), |(lo, hi)| (lo.min(t), hi.max(t))))
+                })
         })
         .collect()
 }
@@ -1182,7 +1215,7 @@ fn detect_restarts(
     out
 }
 
-fn rate(take: &RawTake, m: &Metrics, th: &Thresholds) -> Outcome {
+fn rate(take: &RawTake, m: &Metrics, tempo_applies: bool, th: &Thresholds) -> Outcome {
     if !(m.target_bpm.is_finite() && m.target_bpm > 0.0) {
         return Outcome::Ungraded {
             reason: format!("invalid target tempo {} bpm", m.target_bpm),
@@ -1239,7 +1272,10 @@ fn rate(take: &RawTake, m: &Metrics, th: &Thresholds) -> Outcome {
             reasons: fails,
         };
     }
-    let clean = pitch_errors == 0 && m.hesitations == 0;
+    // Without a measured tempo the take cannot show it was up to speed, so
+    // it passes no better than Hard.
+    let unmeasured = tempo_applies && m.tempo_ratio.is_none();
+    let clean = pitch_errors == 0 && m.hesitations == 0 && !unmeasured;
     let ratio = m.tempo_ratio.unwrap_or(1.0);
     let even = m
         .timing_rms_quarters
@@ -1281,7 +1317,9 @@ fn rate(take: &RawTake, m: &Metrics, th: &Thresholds) -> Outcome {
             if m.hesitations == 1 { "" } else { "s" }
         ));
     }
-    if ratio < th.good_min_tempo_ratio {
+    if unmeasured {
+        reasons.push("tempo could not be measured".into());
+    } else if ratio < th.good_min_tempo_ratio {
         reasons.push(format!("tempo {:.0}% of target", ratio * 100.0));
     }
     Outcome::Graded {
@@ -1294,6 +1332,34 @@ fn rate(take: &RawTake, m: &Metrics, th: &Thresholds) -> Outcome {
 mod tests {
     use super::*;
     use score::{NoteId, Q};
+
+    #[test]
+    fn a_clean_take_without_a_measured_tempo_is_at_best_hard() {
+        let th = Thresholds::default();
+        let m = Metrics {
+            notes_expected: 8,
+            notes_correct: 8,
+            played_notes: 8,
+            reached_end: true,
+            target_bpm: 100.0,
+            tempo_ratio: None,
+            ..Metrics::default()
+        };
+        let take = RawTake::default();
+        let Outcome::Graded { rating, reasons } = rate(&take, &m, true, &th) else {
+            panic!("ungraded");
+        };
+        assert_eq!(rating, Rating::Hard);
+        assert_eq!(reasons, ["tempo could not be measured"]);
+        // A single chord has no tempo to measure and still passes cleanly.
+        assert_eq!(rate(&take, &m, false, &th).rating(), Some(Rating::Good));
+        // With a tempo, the same take is Good.
+        let m = Metrics {
+            tempo_ratio: Some(1.0),
+            ..m
+        };
+        assert_eq!(rate(&take, &m, true, &th).rating(), Some(Rating::Good));
+    }
 
     #[test]
     fn equally_good_restart_splits_go_to_the_one_after_the_pause() {
