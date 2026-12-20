@@ -230,7 +230,7 @@ pub fn render(f: &ReportFacts, file: &str) -> String {
     let _ = writeln!(
         out,
         "Mode:        {}{}",
-        if t.mode == "cold" {
+        if t.mode == store::TakeMode::Cold {
             "cold attempt"
         } else {
             "practice"
@@ -329,7 +329,7 @@ pub fn render(f: &ReportFacts, file: &str) -> String {
         f.hands
     );
     // What `piano check` does not know of the take.
-    if t.guidance == store::Guidance::Wait.as_str() {
+    if t.guidance == store::Guidance::Wait {
         let _ = writeln!(
             out,
             "  This take was recorded in wait mode, which piano check does not know: it grades the take, which was saved ungraded. Use piano replay below."

@@ -11,6 +11,7 @@ members = [
     "crates/planner",
     "crates/schedule",
     "apps/cli",
+    "apps/desktop/bindings",
     "apps/desktop/src-tauri",
 ]
 # The desktop app needs WebKitGTK headers on Linux; build it with
@@ -26,6 +27,7 @@ default-members = [
     "crates/planner",
     "crates/schedule",
     "apps/cli",
+    "apps/desktop/bindings",
 ]
 
 [workspace.package]

@@ -8,7 +8,7 @@ use midi_io::RawTake;
 use score::{load_file, parse_musicxml_as, Score, Segment, PARSER_VERSION};
 use serde::Serialize;
 use std::path::Path;
-use store::{EvaluationRecord, Guidance, NewTake, Store, TakeExposure};
+use store::{EvaluationRecord, Guidance, NewTake, Store, TakeExposure, TakeMode};
 
 pub const DEFAULT_BPM: f64 = 80.0;
 
@@ -351,7 +351,11 @@ pub fn record_evaluated(st: &mut Store, t: EvaluatedTake, s: &TakeSettings) -> R
     let segment_id = l.row.id;
     let day = practice_day();
     let recorded_at = now();
-    let mode = if s.cold { "cold" } else { "practice" };
+    let mode = if s.cold {
+        TakeMode::Cold
+    } else {
+        TakeMode::Practice
+    };
     // The take among the day's others, before it is saved.
     let mut takes = st.take_exposures(Some((&l.row.score_revision, &day)))?;
     takes.push(TakeExposure {
@@ -360,7 +364,7 @@ pub fn record_evaluated(st: &mut Store, t: EvaluatedTake, s: &TakeSettings) -> R
         score_revision: l.row.score_revision.clone(),
         practice_day: day.clone(),
         recorded_at: recorded_at.clone(),
-        mode: mode.into(),
+        mode,
         guidance: s.guidance,
         hands: l.row.hands,
         passages: serde_json::to_string(&e.passages)?,

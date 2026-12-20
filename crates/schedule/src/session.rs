@@ -15,87 +15,13 @@ use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, NaiveDate, Utc};
 use eval::Rating;
 use learner::{At, ItemKind, Learner, Step};
-use planner::{End, Kind, Phase, PlanStep, Played, Session};
+pub use planner::{End, Kind, Phase};
+use planner::{PlanStep, Played, Session};
 use score::Hands;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use store::{PieceStatus, Store};
 use ts_rs::TS;
-
-/// What a step asks the player to do (`planner::Kind`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum StepKind {
-    ColdReview,
-    Probe,
-    Acquisition,
-    Repair,
-    PlayThrough,
-}
-
-impl From<Kind> for StepKind {
-    fn from(k: Kind) -> StepKind {
-        match k {
-            Kind::ColdReview => StepKind::ColdReview,
-            Kind::Probe => StepKind::Probe,
-            Kind::Acquisition => StepKind::Acquisition,
-            Kind::Repair => StepKind::Repair,
-            Kind::PlayThrough => StepKind::PlayThrough,
-        }
-    }
-}
-
-impl From<StepKind> for Kind {
-    fn from(k: StepKind) -> Kind {
-        match k {
-            StepKind::ColdReview => Kind::ColdReview,
-            StepKind::Probe => Kind::Probe,
-            StepKind::Acquisition => Kind::Acquisition,
-            StepKind::Repair => Kind::Repair,
-            StepKind::PlayThrough => Kind::PlayThrough,
-        }
-    }
-}
-
-/// Where a step sits in the session arc (`planner::Phase`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum StepPhase {
-    Opener,
-    Core,
-    Closer,
-    Extra,
-}
-
-impl From<Phase> for StepPhase {
-    fn from(p: Phase) -> StepPhase {
-        match p {
-            Phase::Opener => StepPhase::Opener,
-            Phase::Core => StepPhase::Core,
-            Phase::Closer => StepPhase::Closer,
-            Phase::Extra => StepPhase::Extra,
-        }
-    }
-}
-
-/// Why a session ended (`planner::End`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum SessionEnd {
-    BudgetSpent,
-    Closed,
-    NothingToOffer,
-}
-
-impl From<End> for SessionEnd {
-    fn from(e: End) -> SessionEnd {
-        match e {
-            End::BudgetSpent => SessionEnd::BudgetSpent,
-            End::Closed => SessionEnd::Closed,
-            End::NothingToOffer => SessionEnd::NothingToOffer,
-        }
-    }
-}
 
 /// A step of a segment's ladder the player can pick.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
@@ -120,8 +46,8 @@ pub struct StepView {
     /// The base item's name and bars (`all` for a whole piece).
     pub name: String,
     pub spec: String,
-    pub kind: StepKind,
-    pub phase: StepPhase,
+    pub kind: Kind,
+    pub phase: Phase,
     pub hands: Hands,
     pub tempo_percent: u32,
     /// Play it as a cold review: unguided, keep-going, feedback after.
@@ -159,7 +85,7 @@ pub struct SessionView {
     pub items: usize,
     /// What to play now; `None` once the session is over (`end` says why).
     pub step: Option<StepView>,
-    pub end: Option<SessionEnd>,
+    pub end: Option<End>,
     /// A line for the player about the end: "All caught up for today".
     pub message: Option<String>,
     /// Once the session ran dry with time left: what the player may still
@@ -205,7 +131,7 @@ pub enum Action {
     /// Start an extra offered once the session ran dry.
     Extra {
         base_id: i64,
-        kind: StepKind,
+        kind: Kind,
     },
 }
 
@@ -260,7 +186,7 @@ impl AutoSession {
 
     /// The session is over: nothing to resume.
     pub fn forget(st: &Store) -> Result<()> {
-        st.set_meta_value(SESSION_KEY, "")
+        st.delete_meta_value(SESSION_KEY)
     }
 
     /// The session now: the step to play, or why it is over.
@@ -348,7 +274,6 @@ impl AutoSession {
                 self.session.replan();
             }
             Action::Extra { base_id, kind } => {
-                let kind = Kind::from(kind);
                 let extra = self
                     .session
                     .extras(&l)
@@ -401,7 +326,7 @@ impl AutoSession {
             takes: self.takes.len(),
             items: self.items.len(),
             step: step.map(|s| names.step(l, &s, true)),
-            end: end.map(Into::into),
+            end,
             message,
             extras: extras.iter().map(|s| names.step(l, s, false)).collect(),
             suggest_activate,
@@ -445,8 +370,8 @@ impl Names {
             piece_title: self.titles.get(&s.piece).cloned().unwrap_or_default(),
             name: base.map(|r| r.name.clone()).unwrap_or_default(),
             spec: base.map(|r| r.spec.clone()).unwrap_or_default(),
-            kind: s.kind.into(),
-            phase: s.phase.into(),
+            kind: s.kind,
+            phase: s.phase,
             hands: s.step.hands,
             tempo_percent: s.step.tempo_percent,
             cold: s.cold,

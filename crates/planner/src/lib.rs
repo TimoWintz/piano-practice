@@ -86,6 +86,7 @@ use tuning::*;
 
 /// What a step asks the player to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "StepKind"))]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// One cold pass of a Retention item: its FSRS review.
@@ -103,6 +104,7 @@ pub enum Kind {
 
 /// Where a step sits in the session arc.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "StepPhase"))]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     Opener,
@@ -147,6 +149,7 @@ pub struct PlanStep {
 
 /// Why a session ended: what [`Session::next`] returning `None` means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "SessionEnd"))]
 #[serde(rename_all = "snake_case")]
 pub enum End {
     /// The time budget is spent: too little is left for anything on

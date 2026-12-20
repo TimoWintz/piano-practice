@@ -391,7 +391,7 @@ repertoire/     starter pieces: Mutopia sources, MusicXML, segments, build.py
 ```
 
 The window's TypeScript types are generated from the Rust ones; rewrite
-them with `UPDATE_BINDINGS=1 cargo test -p schedule --test bindings`.
+them with `UPDATE_BINDINGS=1 cargo test -p desktop-bindings`.
 
 MusicXML is read with `roxmltree` instead of the `musicxml` crate named in the
 design. A small reader of our own makes it easier to report exactly which

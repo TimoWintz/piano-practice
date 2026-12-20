@@ -2,8 +2,7 @@
 // previews and a library, written by crates/practice/tests/ui_fixtures.rs
 // with the same code the app calls. That test fails when the file is out
 // of date, and the TypeScript types are generated from the same Rust types
-// (crates/schedule/tests/bindings.rs), so the two cannot drift apart
-// unnoticed.
+// (apps/desktop/bindings), so the two cannot drift apart unnoticed.
 //
 // The parts every view of a score shares (MusicXML, note table, bars) are
 // written once per title, and put back here.

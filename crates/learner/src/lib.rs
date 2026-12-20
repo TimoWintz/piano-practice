@@ -395,6 +395,7 @@ pub enum Health {
 
 /// How many items stand where.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "Health"))]
 pub struct HealthSummary {
     pub not_started: usize,
     pub learning: usize,

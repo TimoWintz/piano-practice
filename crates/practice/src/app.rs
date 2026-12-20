@@ -2,7 +2,7 @@
 //! a take's summary and result, the player's review of it, and the
 //! profiles. The Tauri commands are a thin layer over these, so they can be
 //! tested without a window, and their TypeScript types are generated from
-//! these (see `crates/schedule/tests/bindings.rs`).
+//! these (see `apps/desktop/bindings`).
 
 use crate::capture::CaptureSettings;
 use crate::catalogue::{levels, tag_counts, Entry, Listed, TagCount};
@@ -23,7 +23,6 @@ pub struct SegmentSummary {
     pub id: i64,
     /// `segment`, or another kind of item, as it is scheduled: a whole
     /// piece added before chains existed is a `chain` too.
-    #[ts(type = "string")]
     pub item_type: store::ItemType,
     /// For a hand or tempo variant, the segment it was made from.
     pub parent_id: Option<i64>,
@@ -53,7 +52,6 @@ pub struct LibraryPiece {
     pub piece_id: Option<i64>,
     /// Whether Auto schedule practises it: `paused` until the player says
     /// otherwise, and for a piece not added.
-    #[ts(type = "\"active\" | \"maintaining\" | \"paused\"")]
     pub status: store::PieceStatus,
     pub title: String,
     pub composer: Option<String>,
@@ -418,9 +416,8 @@ pub struct TakeSummary {
     pub segment_id: i64,
     pub recorded_at: String,
     pub practice_day: String,
-    /// `cold` or `practice`.
-    pub mode: String,
-    pub guidance: String,
+    pub mode: store::TakeMode,
+    pub guidance: store::Guidance,
     pub target_bpm: f64,
     /// The latest evaluation's grade, `ungraded`, or none without one.
     pub grade: Option<String>,
@@ -435,8 +432,8 @@ pub fn take_summary(st: &Store, t: &store::TakeRow) -> Result<TakeSummary> {
         segment_id: t.segment_id,
         recorded_at: t.recorded_at.clone(),
         practice_day: t.practice_day.clone(),
-        mode: t.mode.clone(),
-        guidance: t.guidance.to_string(),
+        mode: t.mode,
+        guidance: t.guidance,
         target_bpm: t.target_bpm,
         grade: latest.map(|e| e.record.rating.clone().unwrap_or_else(|| "ungraded".into())),
         cold_review: latest.is_some_and(|e| e.record.cold_review),
@@ -488,7 +485,7 @@ pub fn take_result(st: &Store, take_id: i64) -> Result<TakeResult> {
     let headline = format!(
         "Take {take_id} · {} · {}{}",
         row.practice_day,
-        if row.mode == "cold" {
+        if row.mode == store::TakeMode::Cold {
             "cold attempt"
         } else {
             "practice"

@@ -5,7 +5,7 @@ use chrono::{Duration, Local};
 use learner::At;
 use practice::pipeline::{save_take, TakeSettings};
 use practice::repertoire;
-use schedule::session::{Action, SessionEnd, StepKind, StepPhase};
+use schedule::session::{Action, End, Kind, Phase};
 use schedule::{overview, skips, AutoSession};
 use std::path::Path;
 use store::{Guidance, PieceStatus, Store};
@@ -132,7 +132,7 @@ fn a_new_segment_is_probed_first_and_can_start_on_the_ladder() {
     let mut s = AutoSession::start(&lib.st, at(), 15.0).unwrap();
     let v = s.view(&lib.st, at()).unwrap();
     let step = v.step.unwrap();
-    assert_eq!(step.kind, StepKind::Probe);
+    assert_eq!(step.kind, Kind::Probe);
     assert_eq!(
         step.base_id,
         lib.id("1-4"),
@@ -149,7 +149,7 @@ fn a_new_segment_is_probed_first_and_can_start_on_the_ladder() {
     // "Start on ladder": the bottom step, warm, with the metronome.
     let v = s.act(&lib.st, at(), Action::StepDown).unwrap();
     let step = v.step.unwrap();
-    assert_eq!(step.kind, StepKind::Acquisition);
+    assert_eq!(step.kind, Kind::Acquisition);
     assert_eq!(step.base_id, lib.id("1-4"));
     assert!(step.tempo_percent < 100 && step.metronome && !step.cold);
     assert_ne!(step.item_id, step.base_id, "a variant is played");
@@ -278,7 +278,7 @@ fn a_session_that_runs_dry_offers_extras_and_the_closer() {
     }
     let mut s = AutoSession::start(&lib.st, at(), 20.0).unwrap();
     let step = s.view(&lib.st, at()).unwrap().step.unwrap();
-    assert_eq!((step.kind, step.base_id), (StepKind::ColdReview, whole));
+    assert_eq!((step.kind, step.base_id), (Kind::ColdReview, whole));
     assert!(!step.can_archive, "a whole piece is paused, not archived");
     assert!(s.act(&lib.st, at(), Action::Archive).is_err());
     let take = lib.play(whole, true, Guidance::None);
@@ -288,24 +288,24 @@ fn a_session_that_runs_dry_offers_extras_and_the_closer() {
 
     // Nothing else: the play-through closes, for want of anything more.
     let step = v.step.clone().unwrap_or_else(|| panic!("{v:#?}"));
-    assert_eq!(step.kind, StepKind::PlayThrough);
-    assert_eq!(step.phase, StepPhase::Closer);
+    assert_eq!(step.kind, Kind::PlayThrough);
+    assert_eq!(step.phase, Phase::Closer);
     assert!(!step.cold && !step.metronome);
     let take = lib.play(whole, false, Guidance::None);
     let v = s
         .act(&lib.st, at(), Action::Record { take_id: take })
         .unwrap();
     assert!(v.step.is_none());
-    assert_eq!(v.end, Some(SessionEnd::NothingToOffer));
+    assert_eq!(v.end, Some(End::NothingToOffer));
     assert_eq!(v.message.as_deref(), Some("All caught up for today."));
     assert!(!v.suggest_activate);
     let extra = v
         .extras
         .iter()
-        .find(|e| e.kind == StepKind::PlayThrough)
+        .find(|e| e.kind == Kind::PlayThrough)
         .expect("one more play-through is on offer")
         .clone();
-    assert_eq!(extra.phase, StepPhase::Extra);
+    assert_eq!(extra.phase, Phase::Extra);
 
     // An extra starts only when picked.
     let v = s
@@ -319,7 +319,7 @@ fn a_session_that_runs_dry_offers_extras_and_the_closer() {
         )
         .unwrap();
     let step = v.step.unwrap();
-    assert_eq!(step.phase, StepPhase::Extra);
+    assert_eq!(step.phase, Phase::Extra);
     assert!(step.reason.starts_with("Extra · "), "{}", step.reason);
 }
 
@@ -329,7 +329,7 @@ fn with_every_piece_paused_the_session_suggests_activating_a_piece() {
     let mut s = AutoSession::start(&lib.st, at(), 10.0).unwrap();
     let v = s.view(&lib.st, at()).unwrap();
     assert!(v.step.is_none());
-    assert_eq!(v.end, Some(SessionEnd::NothingToOffer));
+    assert_eq!(v.end, Some(End::NothingToOffer));
     assert!(v.suggest_activate);
     assert!(v.message.unwrap().contains("every piece is paused"));
     assert!(AutoSession::start(&lib.st, at(), 0.0).is_err());
@@ -344,7 +344,7 @@ fn a_maintaining_only_library_is_just_caught_up() {
     let mut s = AutoSession::start(&lib.st, at(), 10.0).unwrap();
     let v = s.view(&lib.st, at()).unwrap();
     assert!(v.step.is_none());
-    assert_eq!(v.end, Some(SessionEnd::NothingToOffer));
+    assert_eq!(v.end, Some(End::NothingToOffer));
     assert!(!v.suggest_activate);
     assert_eq!(v.message.as_deref(), Some("All caught up for today."));
     // At most a quiet line about new material.
@@ -381,7 +381,7 @@ fn the_plan_preview_ends_and_says_why() {
     let p = schedule::preview(&lib.st, at(), 15.0).unwrap();
     assert!(!p.steps.is_empty());
     assert!(p.end.is_some());
-    assert_eq!(p.steps[0].step.kind, StepKind::Probe);
+    assert_eq!(p.steps[0].step.kind, Kind::Probe);
     assert!(p.planned_secs > 0.0 && p.planned_secs <= 16.0 * 60.0);
     // A preview writes nothing.
     assert!(lib.st.takes(None).unwrap().is_empty());
@@ -393,7 +393,7 @@ fn an_again_at_60_suggests_wait_mode_and_a_wait_pass_brings_back_timed_60() {
     let mut lib = Lib::new(PieceStatus::Active);
     let mut s = AutoSession::start(&lib.st, at(), 30.0).unwrap();
     let probe = s.view(&lib.st, at()).unwrap().step.unwrap();
-    assert_eq!(probe.kind, StepKind::Probe);
+    assert_eq!(probe.kind, Kind::Probe);
     // The fixture take falls apart on these bars: Again, onto the ladder.
     let take = lib.play(probe.item_id, true, Guidance::None);
     let step = s

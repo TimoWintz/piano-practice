@@ -798,6 +798,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "desktop-bindings"
+version = "0.1.0"
+dependencies = [
+ "domain",
+ "eval",
+ "learner",
+ "planner",
+ "practice",
+ "schedule",
+ "score",
+ "tempfile",
+ "ts-rs",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3348,7 +3363,6 @@ dependencies = [
  "serde",
  "serde_json",
  "store",
- "tempfile",
  "ts-rs",
 ]
 

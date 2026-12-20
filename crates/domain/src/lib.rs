@@ -20,6 +20,7 @@ pub fn practice_day<Tz: TimeZone>(at: DateTime<Tz>) -> NaiveDate {
 /// The kinds of item in docs/DESIGN.md. Only segments exist so far; the
 /// others are named so that the log can hold them when they come.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ItemType {
     /// A phrase of a piece, or one of its hand and tempo variants.
@@ -75,6 +76,7 @@ impl std::str::FromStr for ItemType {
 /// How Auto schedule treats a piece in the library. Free play offers every
 /// piece whatever its status.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PieceStatus {
     /// New segments are started, and learnt ones reviewed.
@@ -122,6 +124,7 @@ impl std::str::FromStr for PieceStatus {
 /// What helped the player during a take. Any guidance keeps a take from
 /// being a cold review.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Guidance {
     /// Unguided.
@@ -159,6 +162,45 @@ impl std::str::FromStr for Guidance {
             .into_iter()
             .find(|t| t.as_str() == s)
             .ok_or_else(|| format!("unknown guidance {s:?}: none, metronome or wait"))
+    }
+}
+
+/// What a take was recorded as: meant as a cold review, or practice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum TakeMode {
+    /// Meant as the day's cold review: unguided, keep-going. Whether it
+    /// counts as one is decided from the log.
+    Cold,
+    #[default]
+    Practice,
+}
+
+impl TakeMode {
+    pub const ALL: [TakeMode; 2] = [TakeMode::Cold, TakeMode::Practice];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TakeMode::Cold => "cold",
+            TakeMode::Practice => "practice",
+        }
+    }
+}
+
+impl std::fmt::Display for TakeMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for TakeMode {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        TakeMode::ALL
+            .into_iter()
+            .find(|t| t.as_str() == s)
+            .ok_or_else(|| format!("unknown take mode {s:?}: cold or practice"))
     }
 }
 

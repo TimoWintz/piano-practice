@@ -21,4 +21,3 @@ domain = { workspace = true, features = ["ts"] }
 
 [dev-dependencies]
 midi_io = { workspace = true, default-features = false }
-tempfile.workspace = true

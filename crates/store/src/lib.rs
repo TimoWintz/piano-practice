@@ -15,7 +15,7 @@
 //! A piece's practice status (`piece_settings`) is kept the same way.
 
 use anyhow::{anyhow, bail, Context, Result};
-pub use domain::{Guidance, ItemType, PieceStatus};
+pub use domain::{Guidance, ItemType, PieceStatus, TakeMode};
 use midi_io::{CaptureFailure, RawTake, TimedMessage};
 use rusqlite::{params, Connection, OptionalExtension};
 pub use score::Hands;
@@ -330,9 +330,6 @@ pub struct PieceRow {
     pub status: PieceStatus,
 }
 
-/// The modes a take is recorded in: meant as a cold review, or practice.
-pub const TAKE_MODES: [&str; 2] = ["cold", "practice"];
-
 /// Who changed a setting: the player, or a later build of the repertoire.
 /// A repertoire update never overrides the player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -438,6 +435,14 @@ impl RawSegment {
     }
 }
 
+/// Refuse the `meta` keys the store uses itself.
+fn app_meta_key(key: &str) -> Result<()> {
+    if matches!(key, "schema_version" | "profile_name") {
+        bail!("meta key {key:?} belongs to the store");
+    }
+    Ok(())
+}
+
 /// A text column parsed into one of the log's enums.
 fn parse_column<T: std::str::FromStr<Err = String>>(
     r: &rusqlite::Row,
@@ -469,7 +474,7 @@ pub struct TakeRow {
     pub segment_revision: String,
     pub recorded_at: String,
     pub practice_day: String,
-    pub mode: String,
+    pub mode: TakeMode,
     pub guidance: Guidance,
     pub target_bpm: f64,
     pub source: String,
@@ -486,8 +491,7 @@ pub struct NewTake<'a> {
     pub segment: &'a SegmentRow,
     pub recorded_at: &'a str,
     pub practice_day: &'a str,
-    /// `cold` or `practice` (see [`TAKE_MODES`]).
-    pub mode: &'a str,
+    pub mode: TakeMode,
     pub guidance: Guidance,
     pub target_bpm: f64,
     pub source: &'a str,
@@ -740,14 +744,21 @@ impl Store {
     /// Keep a value in the `meta` table, replacing the one before. Keys the
     /// store uses itself (`schema_version`, `profile_name`) are refused.
     pub fn set_meta_value(&self, key: &str, value: &str) -> Result<()> {
-        if matches!(key, "schema_version" | "profile_name") {
-            bail!("meta key {key:?} belongs to the store");
-        }
+        app_meta_key(key)?;
         self.conn.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             [key, value],
         )?;
+        Ok(())
+    }
+
+    /// Forget a value kept with [`Store::set_meta_value`]; nothing happens
+    /// if there is none. Keys the store uses itself are refused.
+    pub fn delete_meta_value(&self, key: &str) -> Result<()> {
+        app_meta_key(key)?;
+        self.conn
+            .execute("DELETE FROM meta WHERE key = ?1", [key])?;
         Ok(())
     }
 
@@ -1170,9 +1181,6 @@ impl Store {
         raw: &RawTake,
         e: &EvaluationRecord,
     ) -> Result<(i64, i64)> {
-        if !TAKE_MODES.contains(&t.mode) {
-            bail!("unknown take mode {:?}: cold or practice", t.mode);
-        }
         let tx = self.conn.transaction()?;
         tx.execute(
             "INSERT INTO takes (segment_id, score_revision, segment_revision, recorded_at, practice_day, mode, guidance,
@@ -1184,7 +1192,7 @@ impl Store {
                 t.segment.revision,
                 t.recorded_at,
                 t.practice_day,
-                t.mode,
+                t.mode.as_str(),
                 t.guidance.as_str(),
                 t.target_bpm,
                 t.source,
@@ -1227,7 +1235,7 @@ impl Store {
             segment_revision: r.get(3)?,
             recorded_at: r.get(4)?,
             practice_day: r.get(5)?,
-            mode: r.get(6)?,
+            mode: parse_column(r, 6)?,
             guidance: parse_column(r, 7)?,
             target_bpm: r.get(8)?,
             source: r.get(9)?,
@@ -1380,7 +1388,7 @@ impl Store {
                 score_revision: r.get(2)?,
                 practice_day: r.get(3)?,
                 recorded_at: r.get(4)?,
-                mode: r.get(5)?,
+                mode: parse_column(r, 5)?,
                 guidance: parse_column(r, 6)?,
                 hands: r.get::<_, String>(7)?.parse().map_err(|e: String| {
                     rusqlite::Error::FromSqlConversionFailure(
@@ -1445,7 +1453,7 @@ pub struct TakeExposure {
     pub score_revision: String,
     pub practice_day: String,
     pub recorded_at: String,
-    pub mode: String,
+    pub mode: TakeMode,
     pub guidance: Guidance,
     /// The hands its segment asks for.
     pub hands: Hands,
@@ -1663,7 +1671,7 @@ mod tests {
                         segment: &seg,
                         recorded_at: "now",
                         practice_day: "2026-11-29",
-                        mode: "cold",
+                        mode: TakeMode::Cold,
                         guidance: Guidance::None,
                         target_bpm: 90.0,
                         source: "live",
@@ -1676,7 +1684,7 @@ mod tests {
         let s = Store::open(&path).unwrap();
         let (row, raw) = s.take(take_id).unwrap();
         assert_eq!(raw, sample_take());
-        assert_eq!(row.mode, "cold");
+        assert_eq!(row.mode, TakeMode::Cold);
         assert_eq!(s.evaluations(take_id).unwrap()[0].record, eval_record());
         let exposed = s.take_exposures(Some(("abc", "2026-11-29"))).unwrap();
         assert_eq!(exposed.len(), 1);
@@ -1715,8 +1723,12 @@ mod migration {
         s.set_meta_value("skips", "a").unwrap();
         s.set_meta_value("skips", "b").unwrap();
         assert_eq!(s.meta_value("skips").unwrap().as_deref(), Some("b"));
+        s.delete_meta_value("skips").unwrap();
+        assert_eq!(s.meta_value("skips").unwrap(), None);
+        s.delete_meta_value("skips").unwrap();
         assert!(s.set_meta_value("schema_version", "1").is_err());
         assert!(s.set_meta_value("profile_name", "x").is_err());
+        assert!(s.delete_meta_value("schema_version").is_err());
     }
 
     #[test]
@@ -1970,7 +1982,7 @@ mod migration {
                         segment: &seg,
                         recorded_at: "now",
                         practice_day: "d",
-                        mode: "cold",
+                        mode: TakeMode::Cold,
                         guidance: Guidance::None,
                         target_bpm: 90.0,
                         source: "t",
@@ -2121,7 +2133,7 @@ mod migration {
             segment: &seg,
             recorded_at: "now",
             practice_day: "2026-12-07",
-            mode: "cold",
+            mode: TakeMode::Cold,
             guidance: Guidance::None,
             target_bpm: 90.0,
             source: "live",
@@ -2456,7 +2468,7 @@ mod items {
     }
 
     #[test]
-    fn takes_keep_their_guidance_and_refuse_unknown_modes() {
+    fn takes_keep_their_mode_and_guidance() {
         let (mut s, seg) = with_segment();
         let take = |mode, guidance| NewTake {
             segment: &seg,
@@ -2475,9 +2487,10 @@ mod items {
         };
         let record = tests::eval_record();
         let (id, _) = s
-            .insert_take_with_evaluation(&take("practice", Guidance::Wait), &raw, &record)
+            .insert_take_with_evaluation(&take(TakeMode::Practice, Guidance::Wait), &raw, &record)
             .unwrap();
         assert_eq!(s.take_row(id).unwrap().guidance, Guidance::Wait);
+        assert_eq!(s.take_row(id).unwrap().mode, TakeMode::Practice);
         assert!(!s.take_exposures(None).unwrap()[0].reached_end);
         // Whether a take reached its end is read from its latest metrics.
         let mut finished = tests::eval_record();
@@ -2485,10 +2498,8 @@ mod items {
         s.insert_evaluation(id, &finished).unwrap();
         assert!(s.take_exposures(None).unwrap()[0].reached_end);
         assert_eq!(s.take_exposures(None).unwrap()[0].guidance, Guidance::Wait);
-        assert!(s
-            .insert_take_with_evaluation(&take("warm", Guidance::None), &raw, &record)
-            .is_err());
         assert_eq!(s.takes(None).unwrap().len(), 1);
+        assert!("warm".parse::<TakeMode>().is_err());
         assert_eq!("metronome".parse(), Ok(Guidance::Metronome));
         assert!("loud".parse::<Guidance>().is_err());
     }
