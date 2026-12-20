@@ -29,12 +29,18 @@ export interface MockHooks {
 }
 
 const KEPT = "mock-backend";
+/** What is kept changes shape: the tab drops what an older preview kept. */
+const KEPT_VERSION = 1;
+
+/** Calls that change nothing the tab keeps. */
+const READS = new Set<keyof Backend>(["library", "arrangeLibrary", "previewPiece", "segment", "ports", "playKey", "takes", "takeResult", "reportTake", "openReports", "profiles", "onTake", "autoHome"]);
 
 export function mockBackend(storage: Pick<Storage, "getItem" | "setItem"> | undefined = globalThis.sessionStorage): Backend {
   const segments = fixtures.segments();
   const previews = fixtures.previews();
   const pool = fixtures.takes;
-  const hooks: MockHooks = { calls: [], delay: {}, fail: [], ...(globalThis as { mock?: Partial<MockHooks> }).mock };
+  // What a test set before the page loaded, and a log of this backend's own.
+  const hooks: MockHooks = { delay: {}, fail: [], ...(globalThis as { mock?: Partial<MockHooks> }).mock, calls: [] };
   (globalThis as { mock?: MockHooks }).mock = hooks;
   let handlers: TakeHandlers | null = null;
   let stop: (() => void) | null = null;
@@ -397,6 +403,7 @@ export function mockBackend(storage: Pick<Storage, "getItem" | "setItem"> | unde
 
   // What the tab keeps, and what it finds after a reload.
   interface Kept {
+    version: typeof KEPT_VERSION;
     open: string;
     versions: number;
     madeUpIds: number;
@@ -418,6 +425,7 @@ export function mockBackend(storage: Pick<Storage, "getItem" | "setItem"> | unde
   function keep() {
     if (!storage) return;
     const kept: Kept = {
+      version: KEPT_VERSION,
       open: open.id,
       versions,
       madeUpIds,
@@ -437,54 +445,65 @@ export function mockBackend(storage: Pick<Storage, "getItem" | "setItem"> | unde
     };
     storage.setItem(KEPT, JSON.stringify(kept));
   }
-  const found = storage?.getItem(KEPT);
-  if (found) {
-    const kept = JSON.parse(found) as Kept;
-    profiles.splice(0, profiles.length);
-    for (const k of kept.profiles) {
-      const day: AutoDay = { played: new Set(k.day.played), skipped: new Set(k.day.skipped), ladder: new Map(k.day.ladder), waitDone: new Set(k.day.waitDone) };
-      profiles.push({
-        id: k.id,
-        name: k.name,
-        added: new Set(k.added),
-        recorded: k.recorded.map((t) => (typeof t === "number" ? pool[t] : t)),
-        reviews: new Map(k.reviews),
-        imported: k.imported,
-        archived: new Set(k.archived),
-        tempos: new Map(k.tempos),
-        statuses: new Map(k.statuses),
-        day,
-        session: k.session && MockSession.resume(auto, day, k.session),
+  /** What the tab kept, or nothing if it kept nothing this preview can read. */
+  function found(): { kept: Kept; restored: MockProfile[] } | null {
+    try {
+      const kept = JSON.parse(storage?.getItem(KEPT) ?? "null") as Kept | null;
+      if (kept?.version !== KEPT_VERSION) return null;
+      const restored = kept.profiles.map((k): MockProfile => {
+        const day: AutoDay = { played: new Set(k.day.played), skipped: new Set(k.day.skipped), ladder: new Map(k.day.ladder), waitDone: new Set(k.day.waitDone) };
+        const recorded = k.recorded.map((t) => (typeof t === "number" ? pool[t] : t));
+        if (recorded.some((t) => !t)) throw new Error("a kept take is not in the fixtures");
+        return {
+          id: k.id,
+          name: k.name,
+          added: new Set(k.added),
+          recorded,
+          reviews: new Map(k.reviews),
+          imported: k.imported,
+          archived: new Set(k.archived),
+          tempos: new Map(k.tempos),
+          statuses: new Map(k.statuses),
+          day,
+          session: k.session && MockSession.resume(auto, day, k.session),
+        };
       });
+      return restored.length ? { kept, restored } : null;
+    } catch {
+      return null;
     }
-    open = profiles.find((p) => p.id === kept.open) ?? profiles[0];
-    versions = kept.versions;
-    madeUpIds = kept.madeUpIds;
+  }
+  const before = found();
+  if (before) {
+    profiles.splice(0, profiles.length, ...before.restored);
+    open = profiles.find((p) => p.id === before.kept.open) ?? profiles[0];
+    versions = before.kept.versions;
+    madeUpIds = before.kept.madeUpIds;
   }
 
-  // Every call is logged for the tests, may be slowed down or made to fail
-  // by them, and leaves what changed kept.
+  // What the window gets: every call logged for the tests, which may slow
+  // it down or make it fail, and what changed kept. The mock's own calls
+  // between its methods go straight to `backend`.
+  const logged = {} as Record<keyof Backend, (...args: never[]) => Promise<unknown>>;
   for (const method of Object.keys(backend) as (keyof Backend)[]) {
     const call: (...args: never[]) => Promise<unknown> = backend[method];
-    Object.assign(backend, {
-      [method]: async (...args: never[]) => {
-        hooks.calls.push({ method, args });
-        try {
-          const ms = hooks.delay[method];
-          if (ms) await new Promise((r) => setTimeout(r, ms));
-          const failing = hooks.fail.indexOf(method);
-          if (failing >= 0) {
-            hooks.fail.splice(failing, 1);
-            throw new Error(`${method} failed (test)`);
-          }
-          return await call.apply(backend, args);
-        } finally {
-          keep();
+    logged[method] = async (...args) => {
+      hooks.calls.push({ method, args });
+      try {
+        const ms = hooks.delay[method];
+        if (ms) await new Promise((r) => setTimeout(r, ms));
+        const failing = hooks.fail.indexOf(method);
+        if (failing >= 0) {
+          hooks.fail.splice(failing, 1);
+          throw new Error(`${method} failed (test)`);
         }
-      },
-    });
+        return await call.apply(backend, args);
+      } finally {
+        if (!READS.has(method)) keep();
+      }
+    };
   }
-  return backend;
+  return logged as Backend;
 }
 
 /** The onsets of a segment in playing order, from its note table: each

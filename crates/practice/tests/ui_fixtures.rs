@@ -175,11 +175,12 @@ fn ui_fixtures() -> String {
     )
     .unwrap()
         + "\n";
-    // The takes were saved now: say they were saved at a fixed time.
-    for t in &takes {
-        let take = &t["result"]["take"];
-        for (now, fixed) in [("recorded_at", RECORDED_AT), ("practice_day", PRACTICE_DAY)] {
-            text = text.replace(take[now].as_str().unwrap(), fixed);
+    // The takes were saved now: say they were saved at a fixed time. Every
+    // time first, then every day, which starts each time: a day replaced
+    // first would hide a later take's time, if it was saved a second after.
+    for (now, fixed) in [("recorded_at", RECORDED_AT), ("practice_day", PRACTICE_DAY)] {
+        for t in &takes {
+            text = text.replace(t["result"]["take"][now].as_str().unwrap(), fixed);
         }
     }
     text

@@ -110,4 +110,38 @@ describe("the mock backend after a reload", () => {
     await again.sessionFinish();
     expect(await mockBackend(storage).sessionView()).toBeNull();
   });
+
+  it("starts afresh from what it cannot read", async () => {
+    for (const kept of ["{not json", JSON.stringify({ open: "anna", profiles: [] }), JSON.stringify({ version: 1, open: "x", versions: 0, madeUpIds: 0, profiles: [{ recorded: [99] }] })]) {
+      const storage = tab();
+      storage.setItem("mock-backend", kept);
+      expect((await mockBackend(storage).profiles()).current).toBe("default");
+    }
+  });
+
+  it("keeps nothing on a call that changes nothing", async () => {
+    const writes: string[] = [];
+    const storage = { getItem: () => null, setItem: (k: string) => void writes.push(k) };
+    const b = mockBackend(storage);
+    const lib = await b.library();
+    await b.segment(lib.pieces.flatMap((p) => p.groups)[0].id);
+    await b.profiles();
+    expect(writes).toEqual([]);
+    await b.createProfile("Anna");
+    expect(writes).toHaveLength(1);
+  });
+});
+
+describe("the mock backend's call log", () => {
+  it("logs the window's calls, not its own between them", async () => {
+    const b = mockBackend();
+    const reaper = (await b.library()).pieces.find((p) => p.title.startsWith("The Reaper"))!;
+    await b.setPieceStatus(reaper.piece_id!, "active");
+    await b.sessionStart(10);
+    await b.sessionAct({ action: "skip" });
+    const v = await b.sessionAct({ action: "tempo", bpm: 70 });
+    expect(v.step?.target_bpm).toBe(70);
+    const methods = (globalThis as { mock?: { calls: { method: string }[] } }).mock!.calls.map((c) => c.method);
+    expect(methods).toEqual(["library", "setPieceStatus", "sessionStart", "sessionAct", "sessionAct"]);
+  });
 });

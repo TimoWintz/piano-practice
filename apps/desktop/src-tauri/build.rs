@@ -17,8 +17,9 @@ fn main() {
     tauri_build::build()
 }
 
-/// What the window is built from.
-const SOURCES: [&str; 7] = [
+/// What the window is built from, and what its type check reads: the
+/// browser preview's mock, which the window imports in dev builds.
+const SOURCES: [&str; 11] = [
     "src",
     "index.html",
     "package.json",
@@ -26,6 +27,10 @@ const SOURCES: [&str; 7] = [
     "vite.config.ts",
     "tsconfig.json",
     "tsconfig.app.json",
+    "test/mock.ts",
+    "test/mockauto.ts",
+    "test/fixtures.ts",
+    "test/fixtures.json",
 ];
 
 fn build_window() {
