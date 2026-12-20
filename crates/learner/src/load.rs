@@ -84,6 +84,7 @@ pub fn gather(st: &Store) -> Result<Input> {
             rating: h.rating.as_deref().and_then(parse_rating),
             guidance: h.guidance,
             reached_end: h.reached_end,
+            played: h.played,
             cold_review: h.cold_review,
             credit: h.indirect_credit,
             right_errors,

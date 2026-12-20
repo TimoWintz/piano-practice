@@ -190,6 +190,9 @@ pub struct HistoryEntry {
     /// Whether the take was played to the end of its item: how an
     /// ungraded wait-mode take counts as completed.
     pub reached_end: bool,
+    /// Whether it reached any of the player's material: a take abandoned
+    /// before its first note did not.
+    pub played: bool,
     pub cold_review: bool,
     pub indirect_credit: Vec<IndirectCredit>,
 }
@@ -228,6 +231,7 @@ pub fn rebuild(st: &Store) -> Result<Vec<HistoryEntry>> {
                     rating: t.rating.clone(),
                     guidance: t.guidance,
                     reached_end: t.reached_end,
+                    played: !mine.is_empty(),
                     cold_review: *cold_review,
                     indirect_credit: credit(materials, t.segment_id, mine),
                 },

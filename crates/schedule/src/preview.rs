@@ -99,6 +99,7 @@ pub fn preview(st: &Store, at: At, minutes: f64) -> Result<Preview> {
             rating,
             guidance,
             reached_end: true,
+            played: true,
             cold_review: step.cold,
             credit: Vec::new(),
             right_errors: 0,

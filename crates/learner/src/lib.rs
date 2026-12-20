@@ -175,6 +175,10 @@ pub struct TakeRecord {
     pub guidance: Guidance,
     /// Played to the end of its item: how a wait-mode pass is complete.
     pub reached_end: bool,
+    /// Whether it reached any of the item's material. A take abandoned
+    /// before its first note, or that captured nothing, did not: it warms
+    /// nothing up and starts nothing.
+    pub played: bool,
     pub cold_review: bool,
     pub credit: Vec<IndirectCredit>,
     /// Wrong and missed notes in each hand.
@@ -347,6 +351,8 @@ pub struct ItemState {
     /// of its timed takes and its variants' played to the end, each scaled
     /// to full tempo.
     pub take_secs: Option<f64>,
+    /// The last pass, at full tempo in both hands and unguided, of another
+    /// item that played some of this one's material.
     pub last_credit: Option<Credit>,
     /// Whether any of its material was played today, directly or as part
     /// of another item: if so, a take of it today cannot be a cold review.
@@ -668,27 +674,44 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
         let Some((base, step)) = base_step else {
             continue;
         };
+        // Only a pass at full tempo in both hands, unguided, stands in for
+        // a review of the material it covers. Any take plays it, though.
+        let credits = step == Step::TOP
+            && t.guidance == Guidance::None
+            && t.rating.is_some_and(|r| r != Rating::Again);
         for c in t
             .credit
             .iter()
-            .filter(|c| c.item_id != base && c.share > 0.0)
+            .filter(|c| t.played && c.item_id != base && c.share > 0.0)
         {
             if let Some(other) = items.get_mut(&c.item_id) {
-                other.last_credit = Some(Credit {
-                    take_id: t.take_id,
-                    via: t.item_id,
-                    at: t.at,
-                    day: t.day,
-                    share: c.share,
-                    rating: t.rating,
-                });
+                if credits {
+                    other.last_credit = Some(Credit {
+                        take_id: t.take_id,
+                        via: t.item_id,
+                        at: t.at,
+                        day: t.day,
+                        share: c.share,
+                        rating: t.rating,
+                    });
+                }
                 other.played_today |= t.day == at.today;
             }
         }
+        // Whether a chain's parts have all graduated by this take.
+        let parts_ready = prerequisites.get(&base).is_some_and(|parts| {
+            parts
+                .iter()
+                .all(|p| items.get(p).is_none_or(|i| i.archived || i.graduated()))
+        });
         let item = items.get_mut(&base).expect("variants point at items");
         item.takes += 1;
         item.last_played = Some(t.at);
         item.last_day = Some(t.day);
+        if !t.played {
+            // Nothing was played: nothing is warmed up, started or learnt.
+            continue;
+        }
         item.started_on.get_or_insert(t.day);
         if t.guidance != Guidance::Wait
             && t.reached_end
@@ -702,7 +725,12 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
         item.played_today |= t.day == at.today;
         match item.kind {
             ItemKind::Chain => {
-                if step == Step::TOP && t.cold_review {
+                // Before its parts have graduated, a chain played in Free
+                // play starts its memory only on a pass: a failed take
+                // shows it is not learnt, and must not unlock it.
+                let passed = t.rating.is_some_and(|r| r != Rating::Again);
+                let starts = parts_ready || item.memory.is_some() || passed;
+                if step == Step::TOP && t.cold_review && starts {
                     review(&fsrs, item, t);
                 }
             }
@@ -827,6 +855,10 @@ fn segment_take(
             // A capture failure says nothing.
             return;
         }
+        if t.guidance == Guidance::Wait && !t.reached_end {
+            // Nor does a wait-mode pass left unfinished, as on the ladder.
+            return;
+        }
         item.regime = Regime::Acquisition;
         item.step = Some(ladder.bottom());
     }
@@ -881,8 +913,12 @@ fn segment_take(
         if let Some(w) = m.wait {
             item.wait_suggested = w;
         }
-        if item.regime == Regime::Retention && step == Step::TOP && clean(t.rating) {
-            // The repair is done.
+        if item.regime == Regime::Retention
+            && step == Step::TOP
+            && t.guidance == Guidance::None
+            && clean(t.rating)
+        {
+            // The repair is done: played clean without help.
             item.repair = None;
             item.wait_suggested = false;
             return;

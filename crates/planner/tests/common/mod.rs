@@ -183,6 +183,7 @@ impl Sim {
             rating,
             guidance,
             reached_end: true,
+            played: true,
             cold_review: cold
                 && step == Step::TOP
                 && guidance == Guidance::None
