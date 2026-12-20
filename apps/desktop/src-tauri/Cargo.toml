@@ -1,6 +1,6 @@
 [package]
 name = "piano-desktop"
-description = "Desktop app: practise a segment on its score, record a take, label it and see the report"
+description = "Desktop app: practise a segment on its score, record a take and see the report"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

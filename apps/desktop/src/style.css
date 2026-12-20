@@ -822,23 +822,11 @@ input[type="checkbox"]:checked::after {
   }
 }
 
-#score.picking g.measure,
-#score.picking g.note {
-  cursor: crosshair;
-}
-
 /* In a report, coloured notes and markers find their finding. */
-#score:not(.picking) .marker,
-#score:not(.picking) g.note.n-wrong,
-#score:not(.picking) g.note.n-missed {
+#score .marker,
+#score g.note.n-wrong,
+#score g.note.n-missed {
   cursor: pointer;
-}
-
-@media (hover: hover) {
-  #score.picking g.note:hover {
-    fill: var(--focus);
-    color: var(--focus);
-  }
 }
 
 /* A finger cannot hover: the score lets it tap, and scroll, freely. */
@@ -1246,14 +1234,6 @@ button:disabled {
   padding: 6px 14px;
 }
 
-.ghost.remove {
-  flex: none;
-  width: var(--tap);
-  padding: 0;
-  font-size: 1.3rem;
-  line-height: 1;
-}
-
 .primary.wide {
   width: 100%;
   margin-bottom: 4px;
@@ -1436,7 +1416,6 @@ button:disabled {
 
 .takes,
 .findings,
-.slips,
 .plain {
   list-style: none;
   margin: 0;
@@ -1504,7 +1483,7 @@ button:disabled {
   border-left-color: var(--wrong);
 }
 
-/* A finding with its "not a mistake" toggle beside it. */
+/* A finding fills its row. */
 .findings li {
   display: flex;
   align-items: stretch;
@@ -1514,26 +1493,6 @@ button:disabled {
 .findings li .finding {
   flex: 1;
   min-width: 0;
-}
-
-.ghost.dispute {
-  flex: none;
-  width: var(--tap);
-  padding: 0;
-  margin-bottom: 4px;
-  color: var(--muted);
-}
-
-.ghost.dispute[aria-pressed="true"] {
-  background: var(--tint);
-  color: var(--ink);
-  border-color: var(--ink);
-}
-
-/* Marked by the player as not a mistake. */
-.findings li.disputed .finding {
-  opacity: 0.55;
-  text-decoration: line-through;
 }
 
 .review-status {
@@ -1808,52 +1767,6 @@ button:disabled {
 .rating.chosen {
   box-shadow: 0 0 0 1px currentColor inset;
 }
-
-.kinds,
-.passes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-
-.passes {
-  margin-top: 8px;
-}
-
-.kind {
-  min-width: 40px;
-  min-height: 40px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 4px 14px;
-  background: var(--bg);
-  font-size: 0.9rem;
-}
-
-.kind-hint {
-  margin: 6px 0 0;
-}
-
-.kind.chosen {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink);
-}
-
-.slips {
-  margin-top: 10px;
-}
-
-.slips li {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 0;
-  border-bottom: 1px solid var(--line);
-}
-
 
 .full pre {
   font-size: 0.72rem;

@@ -4,7 +4,7 @@
 
 import { calls, expect, failNext, openSegment, shot, slow, test } from "./helpers";
 
-test("a take, its report and its corrections", async ({ page }) => {
+test("a take, its report and the player's grade", async ({ page }) => {
   await page.goto("/");
   await page.waitForSelector("#auto h2");
   expect((await page.locator("#auto").isVisible()) && !(await page.locator("#score").isVisible()), "the window opens on Auto schedule, without a score").toBe(true);
@@ -59,9 +59,10 @@ test("a take, its report and its corrections", async ({ page }) => {
     expect(await staffHeight(), "with the whole score at its usual size").toBeLessThan(normalStaff * 1.05);
     expect(await page.locator("#score g.measure").count()).toBeGreaterThan(8);
     await expect(page.locator('#score .pages[data-before="take"]'), "as engraved before the take, not engraved again").toHaveCount(1);
-    await page.waitForSelector("text=Anything wrong? Correct a finding below, or report the take and give your own grade.");
+    await page.waitForSelector("text=Wrong grade? Report the take and give your own.");
     expect(await calls(page, "reviewTake"), "a report left alone saves no review").toEqual([]);
-    await expect(page.locator("#score.picking"), "the score takes no slips until asked").toHaveCount(0);
+    await expect(page.locator("#panel .dispute"), "findings cannot be disputed").toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Missed a slip?" }), "nor slips added").toHaveCount(0);
   });
 
   await test.step("The report colours the notes", async () => {
@@ -79,13 +80,12 @@ test("a take, its report and its corrections", async ({ page }) => {
     await page.locator(".finding-hesitation").click();
   });
 
-  await test.step("Corrections, each saved at once", async () => {
-    // The grade, a finding that was not a mistake, and a slip the evaluator
-    // missed.
+  await test.step("Report: the grade, saved at once, and a comment", async () => {
     await page.getByRole("button", { name: "Report", exact: true }).click();
     await page.getByRole("radio", { name: /Hard/ }).click();
     // A grade given in the report is saved as a correction.
     await page.waitForSelector("text=you would give it Hard");
+    expect((await calls(page, "reviewTake")).map((args) => args[1]), "the grade is saved as a correction").toEqual(["hard"]);
     await page.getByLabel("Comment").fill("The pause in bar 4 was a page turn.");
     await page.getByRole("button", { name: "Save report" }).click();
     await page.waitForSelector(".report-saved");
@@ -95,28 +95,6 @@ test("a take, its report and its corrections", async ({ page }) => {
     await expect(page.getByRole("button", { name: "Open folder" }), "with a way to open its folder").toBeVisible();
     await shot(page, "3a-report-dialog");
     await page.getByRole("button", { name: "Close", exact: true }).click();
-    await page.locator("#panel li:has(.finding-hesitation) .dispute").click();
-    await page.waitForSelector("#panel li.disputed .finding-hesitation");
-    await expect(page.locator("#panel li:has(.finding-hesitation) .dispute"), "a finding can be marked as not a mistake").toHaveAttribute("aria-pressed", "true");
-    await page.getByRole("button", { name: "Missed a slip?" }).click();
-    await expect(page.locator("#score.picking"), "asked for a missed slip, the score takes one").toHaveCount(1);
-    await page.getByRole("radio", { name: "Wrong note", exact: true }).click();
-    const bar7 = page.locator("#score g.measure").nth(6);
-    const head = (await bar7.locator("g.staff").first().locator("g.note").first().boundingBox())!;
-    await page.mouse.click(head.x + head.width / 2, head.y + head.height * 0.8);
-    await expect(page.getByText(/Wrong note, bar 7 beat/), "a clicked note becomes a missed slip at its bar and beat").toBeVisible();
-    await page.getByRole("radio", { name: "Stop", exact: true }).click();
-    const box = (await page.locator("#score g.measure").nth(7).boundingBox())!;
-    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.9);
-    await expect(page.getByText(/Stop, bar 8/), "a click in a bar places a slip there").toBeVisible();
-    const bar12 = (await page.locator("#score g.measure").nth(11).boundingBox())!;
-    await page.mouse.click(bar12.x + bar12.width / 2, bar12.y + bar12.height / 2);
-    await expect(page.getByText("Bar 12 is not part of this segment."), "bars outside the segment are refused").toBeVisible();
-    await shot(page, "3-review");
-    await page.getByRole("button", { name: "Remove Stop, bar 8" }).click();
-    await expect(page.getByText(/Stop, bar 8/), "a missed slip can be removed").toHaveCount(0);
-    await page.getByRole("button", { name: "Done adding" }).click();
-    await expect(page.locator("#score.picking"), "and the score stops taking slips").toHaveCount(0);
     await shot(page, "4-report");
   });
 
@@ -135,30 +113,28 @@ test("a take, its report and its corrections", async ({ page }) => {
     await expect(page.locator("#score g.note.flash"), "an onset of the chart can be reached and pressed from the keyboard").toHaveCount(1);
   });
 
-  await test.step("The corrections come back with the take", async () => {
+  await test.step("The grade comes back with the take", async () => {
     await page.getByRole("button", { name: "Done", exact: true }).click();
     await page.locator("#panel .take").first().click();
     await page.waitForSelector(".verdict");
     await page.waitForSelector("text=you would give it Hard");
-    await expect(page.locator("#panel li.disputed .finding-hesitation"), "a reopened take shows its disputed finding").toHaveCount(1);
-    await expect(page.getByText(/Wrong note, bar 7 beat/), "and its missed slip").toBeVisible();
   });
 
-  await test.step("Corrections made while a save is on its way go in the next save, in order", async () => {
+  await test.step("Grades picked while a save is on its way go in the next save, in order", async () => {
     await page.evaluate(() => (window.mock.calls = []));
+    await page.getByRole("button", { name: "Report", exact: true }).click();
     await slow(page, "reviewTake", 300);
-    await page.locator("#panel li:has(.finding-wrong_note) .dispute").click();
-    await page.locator("#panel li:has(.finding-missed_note) .dispute").click();
-    await expect(page.getByText("Saving your corrections…"), "a save on its way says so").toBeVisible();
-    await page.waitForSelector("text=Your corrections are saved");
-    const disputed = (await calls(page, "reviewTake")).map((args) => (args[2] as number[]).length);
-    expect(disputed, "two quick corrections are saved one after the other").toEqual([2, 3]);
-    // A save that fails puts the corrections back as they were last saved.
+    await page.getByRole("radio", { name: /Good/ }).click();
+    await page.getByRole("radio", { name: /Easy/ }).click();
+    await expect(page.getByText("Saving your grade…"), "a save on its way says so").toBeVisible();
+    await page.waitForSelector("text=you would give it Easy");
+    const ratings = (await calls(page, "reviewTake")).map((args) => args[1]);
+    expect(ratings, "two quick corrections are saved one after the other").toEqual(["good", "easy"]);
+    // A save that fails puts the grade back as it was last saved.
     await failNext(page, "reviewTake");
-    await page.locator("#panel li:has(.finding-extra_note) .dispute").click();
+    await page.getByRole("radio", { name: /Again/ }).click();
     await page.waitForSelector("#error:not([hidden])");
-    await expect(page.locator("#panel li:has(.finding-extra_note) .dispute"), "a failed save puts the correction back").toHaveAttribute("aria-pressed", "false");
-    await expect(page.locator("#panel li.disputed"), "and keeps the ones that were saved").toHaveCount(3);
+    await expect(page.getByRole("radio", { name: /Easy/ }), "a failed save puts the grade back").toHaveAttribute("aria-checked", "true");
     await page.locator("#error").getByRole("button", { name: "Dismiss" }).click();
     await slow(page, "reviewTake", 0);
   });

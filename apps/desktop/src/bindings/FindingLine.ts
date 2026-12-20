@@ -6,7 +6,7 @@ import type { Section } from "./Section";
  */
 export type FindingLine = { 
 /**
- * Index into the evaluation's findings: what a review disputes.
+ * Index into the evaluation's findings.
  */
 index: number, kind: string, section: Section, 
 /**

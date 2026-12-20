@@ -283,7 +283,7 @@ pub enum Section {
 /// A finding as the report lists it.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 pub struct FindingLine {
-    /// Index into the evaluation's findings: what a review disputes.
+    /// Index into the evaluation's findings.
     pub index: usize,
     pub kind: String,
     pub section: Section,

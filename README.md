@@ -16,8 +16,8 @@ in an append-only SQLite log.
 There are two ways in, sharing that log:
 
 - the **desktop app** (`apps/desktop`): the segment on its score, Record
-  with a count-in, your own grade and slips clicked on the score, then the
-  report with wrong and missed notes coloured on the notation;
+  with a count-in, then the report with wrong and missed notes coloured on
+  the notation, and your own grade if it differs;
 - the **`piano` command line**: grading takes from files, importing
   scores, defining segments, replaying stored takes and checking the
   evaluator. Playing on the piano is the desktop app's.
@@ -140,12 +140,9 @@ its first notes, then:
    finding; tap one to find it on the score, or tap a coloured note or
    marker to find its finding. Timing and the full report are folded below.
    Earlier takes reopen from the panel.
-3. **Anything wrong?** If the evaluator got something wrong, correct it in
-   the report: **✗** beside a finding that was not a mistake, or *Missed a
-   slip?* and a tap on the note (or the bar). Each correction is saved at
-   once; a report left alone saves nothing.
-4. **Report** saves the take for a closer look: pick the grade you would
-   give (optional, saved at once as a correction), write a comment, and
+3. **Report** corrects the grade and saves the take for a closer look:
+   pick the grade you would give (optional, saved at once as a correction;
+   a report left alone saves nothing), write a comment, and
    **Save report**. It writes one text file to `reports/` in the data
    directory (beside the log `$PIANO_DB` names, if set), and the window
    shows where, with **Open folder**. Every profile's reports go in the
@@ -200,7 +197,7 @@ are no other profiles.
 backend made from real takes (`test/fixtures.json`), for trying the
 interface without a piano; what it keeps lasts until the tab is closed.
 `npm test` checks that every note of every included score is found on
-Verovio's engraving and that slips are placed correctly; `npm run e2e`
+Verovio's engraving; `npm run e2e`
 drives the window in Chromium with Playwright (`e2e/`), starting
 `npm run dev` itself if it is not running (`npx playwright install
 chromium` first, once). The fixtures are written by the `practice` crate's
@@ -337,7 +334,8 @@ piano export 7 take7.json
   `%APPDATA%\piano-practice\piano.sqlite3` on Windows). Override it with
   `--db PATH` or `PIANO_DB`.
 - **Profiles**: each player on the computer has a log of their own, so
-  their pieces, segments, takes and reviews stay apart. The first profile is `piano.sqlite3`; the others are in
+  their pieces, segments, takes and reviews stay
+  apart. The first profile is `piano.sqlite3`; the others are in
   `profiles/` beside it. `piano profile list` shows them, `piano profile
   add Anna` makes one and `piano profile rename Default Tim` renames one.
   Pass `--profile Anna` (or set `PIANO_PROFILE`) to any command to use it;
@@ -381,7 +379,7 @@ crates/score    MusicXML import, note and occurrence IDs, hands, repeats, segmen
 crates/midi_io  timestamped takes, take files, live capture (midir)
 crates/eval     alignment, metrics, rating
 crates/store    append-only SQLite event log: pieces, items and their settings, takes
-crates/practice the loop both apps share: cue, capture, saving and labelling takes
+crates/practice the loop both apps share: cue, capture, saving and reviewing takes
 crates/learner  learning state rebuilt from the log: FSRS, the ladder, health
 crates/planner  time-budgeted Auto-schedule sessions: what to play next, and why
 crates/schedule Auto schedule for the apps: the session wrapper, day skips, status, plan
@@ -398,25 +396,23 @@ MusicXML is read with `roxmltree` instead of the `musicxml` crate named in the
 design. A small reader of our own makes it easier to report exactly which
 notation the levels 1–3 evaluator does not handle.
 
-## Validating milestone 1
+## Checking the evaluator
 
 Milestone 1 was done when grading from MIDI agreed with the player's own
-judgement, and that validation is complete; the `piano validate` command
-that ran it has been removed. Corrections made in a desktop report (your
-grade, a finding that was not a mistake, a slip the evaluator missed) are
-still saved in the event log as reviews.
-
+judgement, and that validation is complete. The tools it used (`piano
+validate`, blind labels with `--label`, and marking findings or missed
+slips in the desktop report) are gone; older logs keep what they recorded.
 After a change to the evaluator, these checks remain:
 
-- `piano corpus`: the controlled corpus (`corpus/`, hand-written synthetic
-  cases), each with its expected outcome and findings
-- `piano sweep`: every repertoire segment played with random slips under
-  steady and human timing, which must find 98% of the slips with at most
-  0.05 false alarms per take; it shows the failing takes, each with the
-  commands that reproduce it. `piano sweep --thresholds t.json` tries
-  other grading thresholds
-- `piano replay TAKE`: re-evaluates a stored take and compares it with
-  its stored evaluation (`--append` stores the new one)
+- **`piano corpus`**: the controlled corpus (`corpus/`, 33 hand-written
+  synthetic cases), each with every finding annotated.
+- **`piano sweep`**: every repertoire segment played with random slips
+  under steady and human timing, which must find 98% of the slips with at
+  most 0.05 false alarms per take, every grade following the rules. It
+  shows the failing takes, each with the commands that reproduce it;
+  `--thresholds t.json` grades with other thresholds.
+- **`piano replay TAKE`**: re-evaluates a stored take and compares it with
+  its stored evaluation (`--append` keeps the new one).
 
 `cargo test` runs the unit tests, the corpus and the replay checks end to
 end. See [corpus/README.md](corpus/README.md) for the controlled case

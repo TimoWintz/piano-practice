@@ -1,17 +1,15 @@
-//! Annotated events, from corpus files or from the player, and how they are
-//! matched one to one against the evaluator's findings.
+//! Annotated events, from corpus files or the synthetic sweep, and how they
+//! are matched one to one against the evaluator's findings.
 
-use anyhow::{bail, Result};
 use eval::Finding;
 use score::{parse_pitch, pitch_name};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 /// An event someone expects at a score position.
 ///
-/// `beat` and `pass` are optional: a player who only remembers the bar
-/// writes the bar, and a bar that is not repeated needs no pass.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+/// `beat` and `pass` are optional: an annotation that names only the bar
+/// matches any beat in it, and a bar that is not repeated needs no pass.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Annotated {
     /// `wrong_note`, `missed_note`, `extra_note`, `pitch` (any of those
@@ -29,16 +27,6 @@ pub struct Annotated {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub played: Option<String>,
 }
-
-pub const KINDS: [&str; 7] = [
-    "wrong_note",
-    "missed_note",
-    "extra_note",
-    "pitch",
-    "hesitation",
-    "stop",
-    "restart",
-];
 
 fn kind_matches(want: &str, got: &str) -> bool {
     want == got || (want == "pitch" && matches!(got, "wrong_note" | "missed_note" | "extra_note"))
@@ -164,82 +152,6 @@ pub fn match_events<'a>(
     (missing, extra)
 }
 
-/// The player's view of a take from their review of its report: every
-/// finding shown except those at `disputed` (indices into `findings`), plus
-/// the slips the evaluator `missed`. Returns (events, disputed findings),
-/// both as annotations. Indices out of range are an error.
-pub fn review_events(
-    findings: &[Finding],
-    disputed: &[usize],
-    missed: &[Annotated],
-) -> Result<(Vec<Annotated>, Vec<Annotated>)> {
-    if let Some(i) = disputed.iter().find(|&&i| i >= findings.len()) {
-        bail!("there is no finding {i}");
-    }
-    let (mut events, mut not) = (Vec::new(), Vec::new());
-    for (i, f) in findings.iter().enumerate() {
-        if disputed.contains(&i) {
-            not.push(Annotated::from_finding(f));
-        } else {
-            events.push(Annotated::from_finding(f));
-        }
-    }
-    events.extend(missed.iter().cloned());
-    Ok((events, not))
-}
-
-/// Parse one line of a player's notes: `BAR[.PASS][:BEAT] WHAT`, for
-/// example `5 wrong`, `3:2 missed`, `2.2:1 hes`, `7 stop`.
-pub fn parse_player_event(line: &str) -> Result<Annotated> {
-    let mut words = line.split_whitespace();
-    let (Some(pos), Some(what)) = (words.next(), words.next()) else {
-        bail!("write the bar, then what happened, e.g. `5 wrong` or `3:2 hes`");
-    };
-    if words.next().is_some() {
-        bail!("one event per line: the bar, then what happened");
-    }
-    let kind = match what.to_ascii_lowercase().as_str() {
-        "w" | "wrong" | "wrong_note" => "wrong_note",
-        "m" | "miss" | "missed" | "missed_note" => "missed_note",
-        "x" | "extra" | "extra_note" => "extra_note",
-        "p" | "pitch" | "note" | "slip" => "pitch",
-        "h" | "hes" | "hesitation" | "pause" => "hesitation",
-        "s" | "stop" | "stopped" => "stop",
-        "r" | "restart" | "restarted" => "restart",
-        other => bail!(
-            "unknown event {other:?}: use wrong, missed, extra, pitch, hes(itation), stop or restart"
-        ),
-    };
-    let (bar_pass, beat) = match pos.split_once(':') {
-        Some((a, b)) => (
-            a,
-            Some(
-                b.parse::<f64>()
-                    .map_err(|_| anyhow::anyhow!("bad beat {b:?}"))?,
-            ),
-        ),
-        None => (pos, None),
-    };
-    let (bar, pass) = match bar_pass.rsplit_once('.') {
-        Some((b, p)) if !b.is_empty() && p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => {
-            (b.to_string(), Some(p.parse()?))
-        }
-        _ => (bar_pass.to_string(), None),
-    };
-    if bar.is_empty() {
-        bail!("missing bar");
-    }
-    Ok(Annotated {
-        kind: kind.to_string(),
-        bar,
-        beat,
-        pass,
-        hand: None,
-        written: None,
-        played: None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,44 +233,5 @@ mod tests {
         let all: Vec<Annotated> = fs.iter().map(Annotated::from_finding).collect();
         let (missing, extra) = match_events(&all, &fs, 0.0);
         assert!(missing.is_empty() && extra.is_empty());
-    }
-
-    #[test]
-    fn a_review_keeps_the_findings_not_disputed_and_adds_the_missed() {
-        let fs = findings();
-        let missed = parse_player_event("7 wrong").unwrap();
-        let (events, disputed) =
-            review_events(&fs, &[0, 3], std::slice::from_ref(&missed)).unwrap();
-        assert_eq!(events.len(), fs.len() - 2 + 1);
-        assert_eq!(
-            disputed.iter().map(|a| a.kind.as_str()).collect::<Vec<_>>(),
-            ["wrong_note", "hesitation"]
-        );
-        assert_eq!(events.last(), Some(&missed));
-        // Measured against the same findings: the two disputed are false
-        // alarms and the missed slip was not found.
-        let (not_found, unnoted) = match_events(&events, &fs, 0.5);
-        assert_eq!(not_found, [&missed]);
-        assert_eq!(unnoted.len(), 2);
-        assert!(review_events(&fs, &[6], &[]).is_err());
-    }
-
-    #[test]
-    fn player_lines() {
-        let a = parse_player_event("5 wrong").unwrap();
-        assert_eq!(
-            (a.kind.as_str(), a.bar.as_str(), a.beat, a.pass),
-            ("wrong_note", "5", None, None)
-        );
-        let a = parse_player_event("3:2.5 hes").unwrap();
-        assert_eq!(
-            (a.bar.as_str(), a.beat, a.kind.as_str()),
-            ("3", Some(2.5), "hesitation")
-        );
-        let a = parse_player_event("2.2:1 m").unwrap();
-        assert_eq!((a.bar.as_str(), a.pass, a.beat), ("2", Some(2), Some(1.0)));
-        assert!(parse_player_event("5").is_err());
-        assert!(parse_player_event("5 oops").is_err());
-        assert!(KINDS.contains(&parse_player_event("1 p").unwrap().kind.as_str()));
     }
 }

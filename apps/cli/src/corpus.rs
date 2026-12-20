@@ -6,8 +6,8 @@
 //! beat and pass. Every case is also saved to a fresh event log, reloaded
 //! and re-evaluated, which must reproduce the same evaluation.
 //!
-//! Real takes and the player's own judgements live in the event log
-//! instead; `piano replay` re-evaluates a stored take.
+//! Real takes live in the event log instead; `piano replay` re-evaluates
+//! those.
 
 use crate::pipeline::{self, differences, to_record};
 use anyhow::{anyhow, bail, Context, Result};

@@ -22,42 +22,34 @@ test("taps, a finger beside a note, and several fingers on the piano", async ({ 
   await tap(page.getByRole("button", { name: `Back to ${target}` }));
   await tap(page.getByRole("button", { name: "Record" }));
   await page.waitForSelector(".verdict");
-  await tap(page.getByRole("button", { name: "Missed a slip?" }));
-  await tap(page.getByRole("radio", { name: "Wrong note", exact: true }));
-  // A finger lands beside the first beat, further off than a mouse may miss
-  // by: a point in bar 6, 18 to 28 px from it, where it is still the nearest.
+  // A finger lands beside the wrong note, further off than a mouse may miss
+  // by: a point 18 to 28 px from it, where it is still the nearest coloured
+  // note and on nothing else that finds a finding.
   const spot = await page.evaluate(() => {
-    const m = document.querySelectorAll("#score g.measure")[5];
-    const notes = [...m.querySelectorAll("g.note")];
-    const first = m.querySelector("g.staff g.note")!;
-    const r = first.getBoundingClientRect();
-    const bar = m.getBoundingClientRect();
+    const wrong = document.querySelector("#score g.note.n-wrong")!;
+    const others = [...document.querySelectorAll("#score g.note.n-missed")];
     const dist = (el: Element, x: number, y: number) => {
       const r = el.getBoundingClientRect();
       return Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
     };
+    const r = wrong.getBoundingClientRect();
     const cx = (r.left + r.right) / 2;
     const cy = (r.top + r.bottom) / 2;
     for (let d = 18; d <= 40; d += 2) {
       for (let a = 0; a < 360; a += 15) {
         const x = cx + d * Math.cos((a * Math.PI) / 180);
         const y = cy + d * Math.sin((a * Math.PI) / 180);
-        if (x < bar.left || x > bar.right || y < bar.top || y > bar.bottom) continue;
-        const own = dist(first, x, y);
+        const own = dist(wrong, x, y);
         if (own < 18 || own > 28) continue;
-        // Notes engraved in the same column (a chord, the other hand) share its beat.
-        const sameBeat = (n: Element) => Math.abs(n.getBoundingClientRect().left - r.left) < 2;
-        if (notes.every((n) => sameBeat(n) || dist(n, x, y) > own + 1)) return { x, y };
+        if (document.elementFromPoint(x, y)?.closest(".marker, g.note.n-wrong, g.note.n-missed")) continue;
+        if (others.every((n) => dist(n, x, y) > own + 1)) return { x, y };
       }
     }
     return null;
   });
-  expect(spot, "there is a spot near the first note of bar 6 to tap").not.toBeNull();
+  expect(spot, "there is a spot near the wrong note to tap").not.toBeNull();
   await page.touchscreen.tap(spot!.x, spot!.y);
-  await expect(page.getByText("Wrong note, bar 6 beat 1"), "a tap near a note places the slip on it").toBeVisible();
-  await tap(page.getByRole("button", { name: /^Remove Wrong note/ }));
-  await expect(page.getByText("Wrong note, bar 6 beat 1"), "and the slip's button removes it").toHaveCount(0);
-  await tap(page.getByRole("button", { name: "Done adding" }));
+  await expect(page.locator("#panel .finding-wrong_note.lit"), "a tap near a coloured note lights its finding").toHaveCount(1);
   await tap(page.getByRole("button", { name: "Done", exact: true }));
   await tap(page.getByRole("button", { name: "Settings" }));
   await tap(page.getByText("Computer keyboard instead of the piano"));

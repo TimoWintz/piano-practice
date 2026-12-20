@@ -1,5 +1,5 @@
 //! The desktop app: pick a segment, see it on the score, record a take
-//! after a count-in, label it, and see the report on the notation.
+//! after a count-in, and see the report on the notation.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 

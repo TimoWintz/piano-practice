@@ -171,7 +171,8 @@ CREATE INDEX IF NOT EXISTS takes_by_day ON takes(score_revision, practice_day);
 CREATE INDEX IF NOT EXISTS evaluations_by_take ON evaluations(take_id);
 
 -- The player's own judgement of a take, given before seeing the report
--- (milestone 1 validation, with the CLI's former --label).
+-- (milestone 1 validation, with the CLI's former --label). No longer
+-- written; kept so that older logs open as they are.
 CREATE TABLE IF NOT EXISTS player_labels (
     id          INTEGER PRIMARY KEY,
     take_id     INTEGER NOT NULL UNIQUE REFERENCES takes(id),
@@ -183,8 +184,9 @@ CREATE TABLE IF NOT EXISTS player_labels (
 
 -- The player's corrections of a take's report. Each row is a full snapshot;
 -- the latest row of a take is the current one. During milestone 1
--- validation a report left alone was saved as agreeing; now only
--- corrections are.
+-- validation a report left alone was saved as agreeing, and disputed,
+-- missed and held_out were filled in; now only grade corrections are saved,
+-- with those left empty.
 CREATE TABLE IF NOT EXISTS take_reviews (
     id            INTEGER PRIMARY KEY,
     take_id       INTEGER NOT NULL REFERENCES takes(id),
@@ -199,8 +201,9 @@ CREATE TABLE IF NOT EXISTS take_reviews (
 
 CREATE INDEX IF NOT EXISTS reviews_by_take ON take_reviews(take_id);
 
--- Each validation run, so it is visible when held-out takes were opened
--- and with which acceptance thresholds.
+-- Each milestone 1 validation run, so it is visible when held-out takes
+-- were opened and with which acceptance thresholds. No longer written;
+-- kept so that older logs open as they are.
 CREATE TABLE IF NOT EXISTS validation_runs (
     id                INTEGER PRIMARY KEY,
     created_at        TEXT NOT NULL,
@@ -1606,129 +1609,34 @@ pub struct TakeExposure {
     pub reached_end: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct LabelRow {
-    pub take_id: i64,
-    pub created_at: String,
-    pub rating: String,
-    pub events: String,
-    pub held_out: bool,
-}
-
-/// A snapshot of the player's review of a take. The JSON fields hold lists
-/// of annotated events.
+/// A snapshot of the player's review of a take: the grade they give it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReviewRow {
     pub take_id: i64,
     pub evaluation_id: i64,
     pub created_at: String,
     pub rating: String,
+    /// JSON: the slips as the player sees them (annotated events).
     pub events: String,
-    pub disputed: String,
-    pub missed: String,
-    pub held_out: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ValidationRun {
-    pub id: i64,
-    pub created_at: String,
-    pub final_check: bool,
-    pub evaluator_version: String,
-    pub thresholds: String,
-    pub acceptance: String,
-    pub results: String,
-    pub passed: bool,
 }
 
 impl Store {
-    /// Record the player's label for a take. Every fourth label is held out
-    /// for the final check. Returns whether this one was.
-    pub fn insert_label(
-        &self,
-        take_id: i64,
-        rating: &str,
-        events: &str,
-        now: &str,
-    ) -> Result<bool> {
-        let count: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM player_labels", [], |r| r.get(0))?;
-        let held_out = count % 4 == 3;
-        self.conn.execute(
-            "INSERT INTO player_labels (take_id, created_at, rating, events, held_out) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![take_id, now, rating, events, held_out],
-        )?;
-        Ok(held_out)
-    }
-
-    pub fn label(&self, take_id: i64) -> Result<Option<LabelRow>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT take_id, created_at, rating, events, held_out FROM player_labels WHERE take_id = ?1",
-                [take_id],
-                Self::label_from_row,
-            )
-            .optional()?)
-    }
-
-    fn label_from_row(r: &rusqlite::Row) -> rusqlite::Result<LabelRow> {
-        Ok(LabelRow {
-            take_id: r.get(0)?,
-            created_at: r.get(1)?,
-            rating: r.get(2)?,
-            events: r.get(3)?,
-            held_out: r.get(4)?,
-        })
-    }
-
-    /// All labels, oldest first.
-    pub fn labels(&self) -> Result<Vec<LabelRow>> {
-        let mut st = self.conn.prepare(
-            "SELECT take_id, created_at, rating, events, held_out FROM player_labels ORDER BY id",
-        )?;
-        let rows = st.query_map([], Self::label_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    /// Append a snapshot of the player's review of a take. The first review
-    /// of every fourth reviewed take holds it out for the final check; later
-    /// snapshots keep that, and a take labelled blind keeps its label's
-    /// decision, so reviewing it never moves it between the held-out and
-    /// tuning sets. `review.held_out` is ignored. Returns whether the take is
-    /// held out.
-    pub fn insert_review(&self, review: &ReviewRow) -> Result<bool> {
-        let decided = match self.review(review.take_id)? {
-            Some(previous) => Some(previous.held_out),
-            None => self.label(review.take_id)?.map(|l| l.held_out),
-        };
-        let held_out = match decided {
-            Some(h) => h,
-            None => {
-                let count: i64 = self.conn.query_row(
-                    "SELECT COUNT(DISTINCT take_id) FROM take_reviews",
-                    [],
-                    |r| r.get(0),
-                )?;
-                count % 4 == 3
-            }
-        };
+    /// Append a snapshot of the player's review of a take. Findings
+    /// disputed and slips missed, and the held-out split, were for
+    /// milestone 1 validation; new reviews leave them empty.
+    pub fn insert_review(&self, review: &ReviewRow) -> Result<()> {
         self.conn.execute(
             "INSERT INTO take_reviews (take_id, evaluation_id, created_at, rating, events, disputed, missed, held_out)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             VALUES (?1, ?2, ?3, ?4, ?5, '[]', '[]', 0)",
             params![
                 review.take_id,
                 review.evaluation_id,
                 review.created_at,
                 review.rating,
                 review.events,
-                review.disputed,
-                review.missed,
-                held_out
             ],
         )?;
-        Ok(held_out)
+        Ok(())
     }
 
     fn review_from_row(r: &rusqlite::Row) -> rusqlite::Result<ReviewRow> {
@@ -1738,9 +1646,6 @@ impl Store {
             created_at: r.get(2)?,
             rating: r.get(3)?,
             events: r.get(4)?,
-            disputed: r.get(5)?,
-            missed: r.get(6)?,
-            held_out: r.get(7)?,
         })
     }
 
@@ -1749,7 +1654,7 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT take_id, evaluation_id, created_at, rating, events, disputed, missed, held_out
+                "SELECT take_id, evaluation_id, created_at, rating, events
                  FROM take_reviews WHERE take_id = ?1 ORDER BY id DESC LIMIT 1",
                 [take_id],
                 Self::review_from_row,
@@ -1757,25 +1662,11 @@ impl Store {
             .optional()?)
     }
 
-    /// The latest review of every reviewed take, in the order the takes
-    /// were first reviewed.
-    pub fn reviews(&self) -> Result<Vec<ReviewRow>> {
-        let mut st = self.conn.prepare(
-            "SELECT r.take_id, r.evaluation_id, r.created_at, r.rating, r.events, r.disputed, r.missed, r.held_out
-             FROM take_reviews r
-             JOIN (SELECT take_id, MIN(id) AS first, MAX(id) AS last FROM take_reviews GROUP BY take_id) g
-               ON r.id = g.last
-             ORDER BY g.first",
-        )?;
-        let rows = st.query_map([], Self::review_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
     /// Each take's grade as the player corrected it: the latest review of
     /// the take, where its grade differs from that of the evaluation it
     /// reviewed. A correction undone (back to the shown grade) is none.
-    /// Validation reads reviews and labels as they are; this is for
-    /// scheduling, where the player's grade wins (docs/DESIGN.md).
+    /// This is for scheduling, where the player's grade wins
+    /// (docs/DESIGN.md).
     pub fn grade_corrections(&self) -> Result<std::collections::HashMap<i64, String>> {
         let mut st = self.conn.prepare(
             "SELECT r.take_id, r.rating
@@ -1786,44 +1677,6 @@ impl Store {
              WHERE e.rating IS NOT NULL AND lower(e.rating) <> lower(r.rating)",
         )?;
         let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    pub fn insert_validation_run(&self, run: &ValidationRun) -> Result<i64> {
-        self.conn.execute(
-            "INSERT INTO validation_runs (created_at, final, evaluator_version, thresholds, acceptance, results, passed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                run.created_at,
-                run.final_check,
-                run.evaluator_version,
-                run.thresholds,
-                run.acceptance,
-                run.results,
-                run.passed
-            ],
-        )?;
-        Ok(self.conn.last_insert_rowid())
-    }
-
-    /// Final checks run so far, oldest first.
-    pub fn final_checks(&self) -> Result<Vec<ValidationRun>> {
-        let mut st = self.conn.prepare(
-            "SELECT id, created_at, final, evaluator_version, thresholds, acceptance, results, passed
-             FROM validation_runs WHERE final = 1 ORDER BY id",
-        )?;
-        let rows = st.query_map([], |r| {
-            Ok(ValidationRun {
-                id: r.get(0)?,
-                created_at: r.get(1)?,
-                final_check: r.get(2)?,
-                evaluator_version: r.get(3)?,
-                thresholds: r.get(4)?,
-                acceptance: r.get(5)?,
-                results: r.get(6)?,
-                passed: r.get(7)?,
-            })
-        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 }
@@ -1991,14 +1844,6 @@ mod tests {
             .is_empty());
         assert_eq!(s.score_xml("abc").unwrap(), "<x/>");
 
-        assert!(!s.insert_label(take_id, "hard", "[]", "now").unwrap());
-        assert!(
-            s.insert_label(take_id, "good", "[]", "now").is_err(),
-            "one label per take"
-        );
-        assert_eq!(s.label(take_id).unwrap().unwrap().rating, "hard");
-        assert_eq!(s.labels().unwrap().len(), 1);
-
         let err = s
             .conn
             .execute("UPDATE takes SET mode = 'practice'", [])
@@ -2065,8 +1910,14 @@ mod migration {
             conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES ('schema_version', '1');").unwrap();
         }
         let s = Store::open(&path).unwrap();
-        assert!(s.labels().unwrap().is_empty());
-        assert!(s.reviews().unwrap().is_empty());
+        // The milestone 1 tables are there for older logs.
+        for table in ["player_labels", "take_reviews", "validation_runs"] {
+            let n: i64 = s
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 0, "{table}");
+        }
         let v: String = s
             .conn
             .query_row(
@@ -2291,9 +2142,6 @@ mod migration {
             created_at: "now".into(),
             rating: rating.into(),
             events: "[]".into(),
-            disputed: "[]".into(),
-            missed: "[]".into(),
-            held_out: false,
         }
     }
 
@@ -2327,101 +2175,30 @@ mod migration {
     }
 
     #[test]
-    fn reviews_keep_the_latest_snapshot_and_hold_out_every_fourth_take() {
-        let (s, ids) = store_with_takes(5);
-        let mut held = Vec::new();
-        for &id in &ids {
-            held.push(s.insert_review(&review(id, "good")).unwrap());
-        }
-        assert_eq!(held, [false, false, false, true, false]);
-        // A correction appends a snapshot and keeps the held-out decision.
-        assert!(s.insert_review(&review(ids[3], "hard")).unwrap());
-        assert!(!s.insert_review(&review(ids[0], "again")).unwrap());
+    fn reviews_keep_the_latest_snapshot() {
+        let (s, ids) = store_with_takes(2);
+        s.insert_review(&review(ids[0], "good")).unwrap();
+        s.insert_review(&review(ids[1], "good")).unwrap();
+        // A correction appends a snapshot.
+        s.insert_review(&review(ids[0], "again")).unwrap();
         assert_eq!(s.review(ids[0]).unwrap().unwrap().rating, "again");
-        let all = s.reviews().unwrap();
-        assert_eq!(
-            all.iter()
-                .map(|r| (r.take_id, r.rating.as_str()))
-                .collect::<Vec<_>>(),
-            [
-                (ids[0], "again"),
-                (ids[1], "good"),
-                (ids[2], "good"),
-                (ids[3], "hard"),
-                (ids[4], "good")
-            ]
-        );
+        assert_eq!(s.review(ids[1]).unwrap().unwrap().rating, "good");
         assert!(s.review(999).unwrap().is_none());
+        // The milestone 1 columns are left empty.
+        let rest: Vec<(String, String, bool)> = s
+            .conn
+            .prepare("SELECT disputed, missed, held_out FROM take_reviews")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(rest, vec![("[]".into(), "[]".into(), false); 3]);
         assert!(s.conn.execute("DELETE FROM take_reviews", []).is_err());
         assert!(s
             .conn
             .execute("UPDATE take_reviews SET rating = 'easy'", [])
             .is_err());
-    }
-
-    #[test]
-    fn reviewing_a_labelled_take_keeps_its_labels_held_out_decision() {
-        let (s, ids) = store_with_takes(5);
-        // Three reviewed takes: the next review would hold its take out.
-        for &id in &ids[..3] {
-            assert!(!s.insert_review(&review(id, "good")).unwrap());
-        }
-        // Take 3 was labelled blind into the tuning set, take 4 held out.
-        s.conn
-            .execute(
-                "INSERT INTO player_labels (take_id, created_at, rating, events, held_out) VALUES (?1, 'now', 'good', '[]', 0), (?2, 'now', 'good', '[]', 1)",
-                params![ids[3], ids[4]],
-            )
-            .unwrap();
-        assert!(!s.insert_review(&review(ids[3], "hard")).unwrap());
-        assert!(s.insert_review(&review(ids[4], "hard")).unwrap());
-        assert!(s.insert_review(&review(ids[4], "again")).unwrap());
-    }
-
-    #[test]
-    fn every_fourth_label_is_held_out() {
-        let mut s = Store::open_in_memory().unwrap();
-        s.put_score("abc", "T", None, "<x/>", "now").unwrap();
-        let (seg, _) = s
-            .put_segment(
-                &NewSegment {
-                    item_type: ItemType::Segment,
-                    parent_id: None,
-                    score_revision: "abc",
-                    name: "A",
-                    spec: "1",
-                    unfolded_start: 0,
-                    unfolded_end: 0,
-                    target_bpm: 90.0,
-                    hands: Hands::Both,
-                    tempo_percent: 100,
-                    parser_version: score::PARSER_VERSION,
-                    unfolded_bars: None,
-                },
-                "now",
-            )
-            .unwrap();
-        let held: Vec<bool> = (0..8)
-            .map(|_| {
-                let (id, _) = s
-                    .insert_take_with_evaluation(
-                        &NewTake {
-                            segment: &seg,
-                            recorded_at: "now",
-                            practice_day: "d",
-                            mode: "cold",
-                            guidance: Guidance::None,
-                            target_bpm: 90.0,
-                            source: "t",
-                        },
-                        &RawTake::default(),
-                        &tests::eval_record(),
-                    )
-                    .unwrap();
-                s.insert_label(id, "good", "[]", "now").unwrap()
-            })
-            .collect();
-        assert_eq!(held, [false, false, false, true, false, false, false, true]);
     }
 
     #[test]

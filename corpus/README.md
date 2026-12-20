@@ -89,6 +89,5 @@ false alarms per take.
 
 ## Real takes
 
-Real takes are not kept here. They live in the event log, where the
-desktop app keeps your corrections to their reports, and `piano replay
-TAKE` re-evaluates one; see the main README.
+Real takes are not kept here: they live in the event log, and
+`piano replay TAKE` re-evaluates one; see the main README.
