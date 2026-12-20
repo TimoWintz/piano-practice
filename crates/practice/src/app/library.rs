@@ -197,7 +197,7 @@ impl Listed for LibraryPiece {
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct Library {
     /// Which library this is, of those the window was sent: an
-    /// [`Arrangement`] says which one its indices are into.
+    /// [`Arrangement`](super::Arrangement) says which one its indices are into.
     pub version: u64,
     pub db_path: String,
     /// The name of the profile whose pieces these are.
