@@ -30,13 +30,11 @@
 //! numbering must add a version and keep the earlier ones readable.
 
 mod musicxml;
-mod pitch;
 mod segment;
 mod ties;
 mod unfold;
 
 pub use musicxml::{load_file, parse_musicxml, parse_musicxml_as};
-pub use pitch::{parse_pitch, pitch_name};
 pub use segment::{ExpectedNote, Segment};
 
 /// How note IDs and unfolded measures are numbered; see the crate docs.

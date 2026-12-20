@@ -186,7 +186,7 @@ pub struct Status {
 
 /// The repertoire's state for `piano status`, at `at`.
 pub fn status(st: &Store, at: At, all: bool) -> Result<Status> {
-    let l = learner::load(st, at)?;
+    let l = crate::load(st, at)?;
     let home = home(st, &l)?;
     let titles = titles(st)?;
     let rows: HashMap<i64, store::SegmentRow> =

@@ -2,7 +2,8 @@
 //! describes the sound, not the fingers.
 
 use eval::{Evaluation, Finding, Metrics, Outcome};
-use score::{pitch_name, Hand, Position};
+use midi_io::pitch_name;
+use score::{Hand, Position};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fmt::Write;

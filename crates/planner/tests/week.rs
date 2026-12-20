@@ -5,11 +5,11 @@
 mod common;
 
 use common::*;
+use domain::{Guidance, PieceStatus};
 use eval::Rating;
 use learner::{ItemKind, Regime};
 use planner::{tuning, Kind, Phase};
 use std::collections::{BTreeMap, BTreeSet};
-use store::{Guidance, PieceStatus};
 
 const MINUTES: f64 = 15.0;
 

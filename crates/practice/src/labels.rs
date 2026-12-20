@@ -2,7 +2,7 @@
 //! are matched one to one against the evaluator's findings.
 
 use eval::Finding;
-use score::{parse_pitch, pitch_name};
+use midi_io::{parse_pitch, pitch_name};
 use serde::{Deserialize, Serialize};
 
 /// An event someone expects at a score position.

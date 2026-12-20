@@ -103,7 +103,7 @@ impl Lib {
 #[test]
 fn the_home_screen_shows_health_and_an_empty_state_while_all_is_paused() {
     let lib = Lib::new(PieceStatus::Paused);
-    let l = learner::load(&lib.st, at()).unwrap();
+    let l = schedule::load(&lib.st, at()).unwrap();
     let home = overview::home(&lib.st, &l).unwrap();
     assert_eq!(home.empty, Some(overview::Empty::AllPaused));
     assert_eq!(home.health, Default::default());
@@ -112,14 +112,14 @@ fn the_home_screen_shows_health_and_an_empty_state_while_all_is_paused() {
     assert!(home.pieces[0].title.contains("Reaper"));
 
     practice::items::set_piece_status(&lib.st, lib.piece_id, PieceStatus::Active).unwrap();
-    let l = learner::load(&lib.st, at()).unwrap();
+    let l = schedule::load(&lib.st, at()).unwrap();
     let home = overview::home(&lib.st, &l).unwrap();
     assert_eq!(home.empty, None);
     assert!(home.health.not_started > 0);
     assert_eq!(home.weekly_minutes, 0.0);
 
     let empty = Store::open_in_memory().unwrap();
-    let l = learner::load(&empty, at()).unwrap();
+    let l = schedule::load(&empty, at()).unwrap();
     assert_eq!(
         overview::home(&empty, &l).unwrap().empty,
         Some(overview::Empty::NoPieces)
@@ -166,7 +166,7 @@ fn a_new_segment_is_probed_first_and_can_start_on_the_ladder() {
         .act(&lib.st, at(), Action::Record { take_id: take })
         .unwrap();
     assert_eq!(v.takes, 1);
-    let l = learner::load(&lib.st, at()).unwrap();
+    let l = schedule::load(&lib.st, at()).unwrap();
     assert_ne!(
         l.item(lib.id("1-4")).unwrap().regime,
         learner::Regime::Unseen
@@ -217,7 +217,7 @@ fn skips_last_the_practice_day_across_sessions() {
     let v = again.view(&lib.st, now).unwrap();
     assert_eq!(v.skipped, 1);
     assert_ne!(v.step.unwrap().base_id, first.base_id);
-    let l = learner::load(&lib.st, now).unwrap();
+    let l = schedule::load(&lib.st, now).unwrap();
     assert_eq!(overview::home(&lib.st, &l).unwrap().skipped_today, 1);
 
     // A skip made past 4 a.m. in that session counts for the new day.
@@ -420,7 +420,7 @@ fn an_again_at_60_suggests_wait_mode_and_a_wait_pass_brings_back_timed_60() {
 
     // A completed wait-mode pass: the same 60 % step, timed again.
     let take = lib.wait_pass(wait.item_id);
-    let l = learner::load(&lib.st, at()).unwrap();
+    let l = schedule::load(&lib.st, at()).unwrap();
     assert!(!l.item(probe.base_id).unwrap().wait_suggested);
     let v = s
         .act(&lib.st, at(), Action::Record { take_id: take })
@@ -464,7 +464,7 @@ fn a_grade_corrected_in_the_report_drives_the_session() {
         .unwrap();
 
     // No wait mode: the ladder went up past the step played.
-    let l = learner::load(&lib.st, at()).unwrap();
+    let l = schedule::load(&lib.st, at()).unwrap();
     let item = l.item(probe.base_id).unwrap();
     assert!(!item.wait_suggested);
     assert_ne!(

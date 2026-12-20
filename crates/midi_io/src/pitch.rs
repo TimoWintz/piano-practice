@@ -1,3 +1,5 @@
+//! Pitch names: MIDI note numbers written as `C4`, `F#3`, `Bb2`.
+
 /// MIDI pitch from a name such as `C4`, `F#3`, `Bb2` (C4 = 60).
 pub fn parse_pitch(s: &str) -> Option<u8> {
     let s = s.trim();
@@ -31,7 +33,7 @@ fn split_alter(rest: &str) -> (i32, &str) {
     (alter, &rest[idx..])
 }
 
-pub(crate) fn step_semitone(step: char) -> Option<i32> {
+fn step_semitone(step: char) -> Option<i32> {
     Some(match step {
         'C' => 0,
         'D' => 2,

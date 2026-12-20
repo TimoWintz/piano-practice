@@ -937,6 +937,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "ts-rs",
+]
+
+[[package]]
 name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2101,16 +2109,14 @@ dependencies = [
 name = "learner"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "chrono",
+ "domain",
  "eval",
  "fsrs",
- "midi_io",
- "practice",
  "score",
  "serde",
  "serde_json",
- "store",
+ "ts-rs",
 ]
 
 [[package]]
@@ -2268,7 +2274,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "midir",
- "score",
  "serde",
  "serde_json",
 ]
@@ -2905,13 +2910,13 @@ name = "planner"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "domain",
  "eval",
  "learner",
- "practice",
  "score",
  "serde",
  "serde_json",
- "store",
+ "ts-rs",
 ]
 
 [[package]]
@@ -2977,6 +2982,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "dirs 5.0.1",
+ "domain",
  "eval",
  "midi_io",
  "miniz_oxide 0.8.9",
@@ -3331,6 +3337,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "domain",
  "eval",
  "learner",
  "midi_io",
@@ -3406,6 +3413,7 @@ name = "score"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "midi_io",
  "num-rational",
  "num-traits",
  "roxmltree",
@@ -3772,6 +3780,7 @@ name = "store"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "domain",
  "midi_io",
  "rusqlite",
  "score",

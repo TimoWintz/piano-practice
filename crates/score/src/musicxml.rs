@@ -286,7 +286,7 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
                                 part_flags.push((pi, mi, "microtonal alteration"));
                             }
                             let octave = parse_int(child_text(p, "octave")).unwrap_or(4) as i32;
-                            let base = crate::pitch::step_semitone(step.to_ascii_uppercase())
+                            let base = step_semitone(step.to_ascii_uppercase())
                                 .ok_or_else(|| anyhow!("bad step {step}"))?;
                             let midi = (octave + 1) * 12 + base + alter.round() as i32;
                             if !(0..128).contains(&midi) {
@@ -669,7 +669,7 @@ fn written_pitch(p: roxmltree::Node) -> Option<u8> {
         .and_then(|a| a.parse::<f64>().ok())
         .unwrap_or(0.0);
     let octave = parse_int(child_text(p, "octave"))? as i32;
-    let base = crate::pitch::step_semitone(step.to_ascii_uppercase())?;
+    let base = step_semitone(step.to_ascii_uppercase())?;
     u8::try_from((octave + 1) * 12 + base + alter.round() as i32)
         .ok()
         .filter(|&m| m < 128)
@@ -720,4 +720,18 @@ fn check_voices(notes: &[WrittenNote], flag: &mut impl FnMut(Option<usize>, &str
             flag(Some(key.0), "two voices in one hand");
         }
     }
+}
+
+/// Semitones above C of a note's step (`C` to `B`).
+fn step_semitone(step: char) -> Option<i32> {
+    Some(match step {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return None,
+    })
 }

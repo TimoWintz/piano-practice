@@ -186,10 +186,10 @@ fn grade_of(o: &Outcome) -> String {
 fn describe_message(bytes: &[u8]) -> String {
     match (bytes.first().map(|b| b & 0xF0), bytes.get(1), bytes.get(2)) {
         (Some(0x90), Some(&p), Some(&v)) if v > 0 => {
-            format!("note on   {:<4} vel {v}", score::pitch_name(p))
+            format!("note on   {:<4} vel {v}", midi_io::pitch_name(p))
         }
         (Some(0x90), Some(&p), Some(_)) | (Some(0x80), Some(&p), _) => {
-            format!("note off  {}", score::pitch_name(p))
+            format!("note off  {}", midi_io::pitch_name(p))
         }
         (Some(0xB0), Some(64), Some(&v)) => format!("pedal     {v}"),
         _ => bytes

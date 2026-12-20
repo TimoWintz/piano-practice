@@ -4,10 +4,10 @@
 //! a lapse, which chains are unlocked, and the repertoire's health.
 //!
 //! The rebuild is pure: [`rebuild`] takes the items, the takes (as
-//! [`practice::history::rebuild`] decides them, in the order they were
-//! played) and the time to rebuild at, and reads no clock. [`load`] gathers
-//! that input from a [`store::Store`]. Takes recorded in Free play count
-//! like any other.
+//! `practice::history::rebuild` decides them, in the order they were
+//! played) and the time to rebuild at, and reads no clock and no log
+//! (`schedule::load` gathers that input from the event log). Takes
+//! recorded in Free play count like any other.
 //!
 //! # Regimes
 //!
@@ -49,19 +49,17 @@
 //! unlocked, even if a part is added to it later.
 
 pub mod ladder;
-mod load;
 
 pub use ladder::{Ladder, Step};
-pub use load::{gather, load};
 
 use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
+use domain::IndirectCredit;
+use domain::{Guidance, PieceStatus};
 use eval::Rating;
 use fsrs::{MemoryState, FSRS};
-use practice::history::IndirectCredit;
 use score::Hand;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use store::{Guidance, PieceStatus};
 
 /// The retention FSRS schedules for, and below which an item in retention
 /// needs a refresh.

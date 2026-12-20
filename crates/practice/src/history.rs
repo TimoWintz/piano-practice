@@ -22,7 +22,6 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use eval::Passage;
 use score::{Hand, Hands, Score, Segment};
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use store::{Guidance, SegmentRow, Store, TakeExposure};
 
@@ -66,14 +65,7 @@ pub fn material(score: &Score, item: &SegmentRow) -> Material {
     .collect()
 }
 
-/// Part of another item's material that a take played: implicit practice,
-/// kept apart from the take's direct review of its own item.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct IndirectCredit {
-    pub item_id: i64,
-    /// The share of the item's material the take played, from 0 to 1.
-    pub share: f64,
-}
+pub use domain::IndirectCredit;
 
 /// Whether a take counts as a cold review, and the credit it gives.
 #[derive(Clone, Debug, PartialEq)]

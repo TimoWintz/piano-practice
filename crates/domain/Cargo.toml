@@ -1,0 +1,15 @@
+[package]
+name = "domain"
+description = "Small value types the event log, the learner and the planner share: item types, piece statuses, guidance, indirect credit"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# TypeScript types for the desktop window (see apps/desktop/src/bindings).
+ts = ["dep:ts-rs"]
+
+[dependencies]
+serde.workspace = true
+ts-rs = { workspace = true, optional = true }

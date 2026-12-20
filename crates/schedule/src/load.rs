@@ -1,9 +1,11 @@
-//! Gathering a rebuild's [`Input`] from the event log.
+//! Gathering the learner's [`Input`] from the event log: the adapter
+//! between `store` and `practice`'s history on one side and the pure
+//! [`learner`] on the other.
 
-use crate::{rebuild, At, Bars, Input, ItemDef, ItemKind, Learner, Step, TakeRecord};
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
 use eval::Rating;
+use learner::{rebuild, At, Bars, Input, ItemDef, ItemKind, Learner, Step, TakeRecord};
 use std::collections::{BTreeMap, HashMap};
 use store::{ItemType, Store, TakeOutcome};
 

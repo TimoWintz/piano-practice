@@ -2,7 +2,8 @@
 //! notes come first, and the count-in's rhythm.
 
 use crate::pipeline::Loaded;
-use score::{pitch_name, Hand, NoteId, Q};
+use midi_io::pitch_name;
+use score::{Hand, NoteId, Q};
 use serde::Serialize;
 use std::time::Duration;
 use ts_rs::TS;

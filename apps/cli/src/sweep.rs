@@ -23,9 +23,10 @@
 use crate::synth::{render, Lcg, Plan, Pos};
 use anyhow::{bail, Result};
 use eval::{Thresholds, EVALUATOR_VERSION};
+use midi_io::pitch_name;
 use practice::labels::{describe_finding, match_events, Annotated};
 use practice::repertoire::{self, Piece};
-use score::{fmt_beat, pitch_name, ExpectedNote, Hand, Hands, Score, Segment};
+use score::{fmt_beat, ExpectedNote, Hand, Hands, Score, Segment};
 use serde::Serialize;
 use std::collections::BTreeMap;
 

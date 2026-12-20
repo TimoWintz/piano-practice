@@ -375,6 +375,7 @@ piano export 7 take7.json
 ## Layout
 
 ```
+crates/domain   value types the log, learner and planner share: item types, piece status
 crates/score    MusicXML import, note and occurrence IDs, hands, repeats, segments
 crates/midi_io  timestamped takes, take files, live capture (midir)
 crates/eval     alignment, metrics, rating

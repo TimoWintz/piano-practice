@@ -265,7 +265,7 @@ impl AutoSession {
 
     /// The session now: the step to play, or why it is over.
     pub fn view(&mut self, st: &Store, at: At) -> Result<SessionView> {
-        let l = learner::load(st, at)?;
+        let l = crate::load(st, at)?;
         self.view_with(st, &l)
     }
 
@@ -273,7 +273,7 @@ impl AutoSession {
     /// an archive are written to `st`, as is a skip (to the profile's
     /// state), so `st` must be writable.
     pub fn act(&mut self, st: &Store, at: At, action: Action) -> Result<SessionView> {
-        let l = learner::load(st, at)?;
+        let l = crate::load(st, at)?;
         // The step on offer: what the escape hatches act on. Not asked for
         // before a take is recorded: the take is in the log already, and
         // the block it belongs to must not end before it is counted.
@@ -361,7 +361,7 @@ impl AutoSession {
             }
         }
         // The log changed (a take, a tempo, an archive): look again.
-        let l = learner::load(st, at)?;
+        let l = crate::load(st, at)?;
         self.view_with(st, &l)
     }
 

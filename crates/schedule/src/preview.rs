@@ -47,7 +47,7 @@ pub struct Preview {
 
 /// Preview a session of `minutes` starting at `at`, with today's skips.
 pub fn preview(st: &Store, at: At, minutes: f64) -> Result<Preview> {
-    let mut input = learner::gather(st)?;
+    let mut input = crate::gather(st)?;
     // Ids of the takes imagined, after any in the log.
     let first_id = input.takes.iter().map(|t| t.take_id).max().unwrap_or(0) + 1;
     let names = Names::read(st)?;

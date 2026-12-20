@@ -76,12 +76,12 @@
 pub mod tuning;
 
 use chrono::{DateTime, NaiveDate, Utc};
+use domain::PieceStatus;
 use eval::Rating;
 use learner::{share_bars, Bars, ItemKind, ItemState, Learner, Regime, Step};
 use score::Hands;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use store::PieceStatus;
 use tuning::*;
 
 /// What a step asks the player to do.
