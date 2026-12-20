@@ -1,0 +1,11 @@
+{
+  // The window alone, without the tests (only the browser preview's mock,
+  // which it imports in dev builds): what a release build type-checks
+  // (src-tauri/build.rs) before Vite bundles it. `npm run build` checks
+  // everything, with tsconfig.json.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["vite/client"]
+  },
+  "include": ["src"]
+}

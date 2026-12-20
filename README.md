@@ -199,10 +199,19 @@ are no other profiles.
 
 `npm run dev` without Tauri serves the window in a browser with a stand-in
 backend made from real takes (`test/fixtures.json`), for trying the
-interface without a piano. `npm test` checks that every note of every
-included score is found on Verovio's engraving and that slips are placed
-correctly; `npm run e2e` (with `npm run dev` running) drives a whole take in
-Chromium.
+interface without a piano; what it keeps lasts until the tab is closed.
+`npm test` checks that every note of every included score is found on
+Verovio's engraving and that slips are placed correctly; `npm run e2e`
+drives the window in Chromium with Playwright (`e2e/`), starting
+`npm run dev` itself if it is not running (`npx playwright install
+chromium` first, once). The fixtures are written by the `practice` crate's
+tests, which fail when they are out of date; rewrite them with
+`UPDATE_FIXTURES=1 cargo test -p practice --test ui_fixtures`.
+
+Every push and pull request runs the same checks on GitHub Actions
+(`.github/workflows/ci.yml`): `cargo fmt`, `clippy` and the tests, the
+repertoire's build check, the desktop crate with its window embedded, and
+the window's type check, unit tests and end-to-end tests.
 
 ## Start with the included pieces
 

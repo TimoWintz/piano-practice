@@ -6,7 +6,7 @@
 // are current; test/scores/note_ids.musicxml has the notes pitch and time
 // alone cannot tell apart.
 
-import { describe, expect, it, beforeAll } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import createVerovioModule from "verovio/wasm";
@@ -21,6 +21,9 @@ let tk: VerovioToolkit;
 beforeAll(async () => {
   tk = new VerovioToolkit(await createVerovioModule());
 });
+// Each score is engraved synchronously: let the worker answer vitest
+// between them, or its calls time out over the whole file (a minute).
+afterEach(() => new Promise((r) => setTimeout(r)));
 
 function load(file: string): { xml: string; notes: NoteEntry[] } {
   const { score, notes } = JSON.parse(readFileSync(join(tables, file), "utf8")) as { score: string; notes: NoteEntry[] };
