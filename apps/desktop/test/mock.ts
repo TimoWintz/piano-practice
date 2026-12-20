@@ -1,27 +1,41 @@
 // A stand-in for the Rust side in a plain browser (`npm run dev`), built
-// from real segment views and saved takes (test/fixtures.json, written by
-// `cargo test -p practice --test ui_fixtures -- --ignored`).
+// from real segment views and saved takes (test/fixtures.ts).
 //
 // Record plays the count-in at the segment's tempo, "receives" a few notes
 // while it goes through the bars, and at the end saves the next fixture take
 // recorded on that segment. In wait mode it waits for the keys played on
 // the window's piano instead, onset by onset, as the Rust side does.
+//
+// What it keeps is kept in the tab (sessionStorage), so that a reload finds
+// the takes, the profiles and the Auto-schedule session where they were, as
+// the app finds them in its log.
 
-import fixtures from "./fixtures.json";
-import { fixtureViews } from "./fixtureviews";
+import { type FixtureTake, fixtures } from "./fixtures";
 import type { Backend, TakeHandlers } from "../src/api";
-import { type AutoContext, type AutoDay, MockSession, mockHome, newDay } from "./mockauto";
-import type { ItemChange, Library, LibraryPiece, PieceView, Profiles, Query, Review, Saved, SegmentSummary, SegmentView, TakeResult, TakeSummary } from "../src/types";
+import { type AutoContext, type AutoDay, MockSession, type SessionState, mockHome, newDay } from "./mockauto";
+import type { ItemChange, Library, LibraryPiece, Profiles, Query, Review, SegmentSummary, SegmentView, TakeSummary } from "../src/types";
 
-interface FixtureTake {
-  segment: number;
-  saved: Saved;
-  result: TakeResult;
+/** What the end-to-end tests see of the backend, and steer: `window.mock`.
+ * A test may set it before the page loads; the backend fills in the rest. */
+export interface MockHooks {
+  /** Players besides Default, when the tab has nothing kept yet. */
+  profiles?: string[];
+  /** Every call made to the backend, in order. */
+  calls: { method: keyof Backend; args: unknown[] }[];
+  /** Calls to these take this long, in milliseconds. */
+  delay: Partial<Record<keyof Backend, number>>;
+  /** The next call to each of these fails. */
+  fail: (keyof Backend)[];
 }
 
-export function mockBackend(): Backend {
-  const segments = fixtureViews();
-  const pool = fixtures.takes as unknown as FixtureTake[];
+const KEPT = "mock-backend";
+
+export function mockBackend(storage: Pick<Storage, "getItem" | "setItem"> | undefined = globalThis.sessionStorage): Backend {
+  const segments = fixtures.segments();
+  const previews = fixtures.previews();
+  const pool = fixtures.takes;
+  const hooks: MockHooks = { calls: [], delay: {}, fail: [], ...(globalThis as { mock?: Partial<MockHooks> }).mock };
+  (globalThis as { mock?: MockHooks }).mock = hooks;
   let handlers: TakeHandlers | null = null;
   let stop: (() => void) | null = null;
   /** A wait-mode take: what a key played does. */
@@ -54,8 +68,8 @@ export function mockBackend(): Backend {
     session: null as MockSession | null,
   });
   const profiles: MockProfile[] = [{ id: "default", name: "Default", added: new Set(["schumann-op68-18"]), recorded: [], reviews: new Map(), imported: true, ...fresh() }];
-  // The e2e test can start with more players: their names, before the page loads.
-  for (const name of (globalThis as { mockProfiles?: string[] }).mockProfiles ?? []) {
+  // The e2e test can start with more players.
+  for (const name of hooks.profiles ?? []) {
     const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "profile";
     profiles.push({ id, name, added: new Set(), recorded: [], reviews: new Map(), imported: false, ...fresh() });
   }
@@ -78,7 +92,7 @@ export function mockBackend(): Backend {
 
   /** The fixtures' library as the open profile has it: what it added, and
    * the takes recorded here on each segment and variant. */
-  const base = fixtures.library as unknown as Library;
+  const base = fixtures.library;
   /** Every segment and variant of the fixtures, archived or not. */
   const allSegments = base.pieces.flatMap((p) => p.groups.flatMap((g) => g.variants));
   /** Archived itself, or with its segment. */
@@ -89,15 +103,10 @@ export function mockBackend(): Backend {
     if (tempo === undefined) return v.target_bpm;
     return v.parent_id === null ? tempo : Math.max(1, Math.round((tempo * v.tempo_percent) / 100));
   };
-  /** A piece's id in the library once added: the fixtures' own, or one made
-   * up for a piece added in the preview. */
-  const pieceIdOf = (p: LibraryPiece, index: number, added: boolean) => p.piece_id ?? (added ? 1000 + index : null);
-
   const library = async (): Promise<Library> => {
     const pieces: LibraryPiece[] = base.pieces
-      .map((p, index) => ({ p, index }))
-      .filter(({ p }) => p.id !== null || open.imported)
-      .map(({ p, index }) => {
+      .filter((p) => p.id !== null || open.imported)
+      .map((p) => {
         const added = p.id === null || open.added.has(p.id);
         const groups = (added ? p.groups : [])
           .filter((g) => !open.archived.has(g.id))
@@ -111,8 +120,10 @@ export function mockBackend(): Backend {
               });
             return { ...g, variants, ...progress(variants) };
           });
-        const piece_id = pieceIdOf(p, index, added);
-        const status = (piece_id !== null && open.statuses.get(piece_id)) || p.status;
+        // The fixtures have every piece added; one not added here has no id,
+        // and is paused.
+        const piece_id = added ? p.piece_id : null;
+        const status = (piece_id !== null && open.statuses.get(piece_id)) || (added ? p.status : "paused");
         // Archived segments are listed apart, to be restored.
         const archived = (added ? p.groups : []).filter((g) => open.archived.has(g.id)).map((g) => g.variants.find((v) => v.id === g.id) ?? g.variants[0]);
         return { ...p, added, piece_id, status, groups, archived, ...progress(groups.flatMap((g) => g.variants)) };
@@ -121,7 +132,7 @@ export function mockBackend(): Backend {
     for (const t of pieces.flatMap((p) => p.tags)) tags.set(t, (tags.get(t) ?? 0) + 1);
     return {
       version: 0,
-      db_path: "(browser preview: nothing is saved)",
+      db_path: "(browser preview: kept in this tab until it is closed)",
       profile: open.name,
       pieces,
       tags: [...tags].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : 1)),
@@ -197,8 +208,8 @@ export function mockBackend(): Backend {
       return { version: sent.version, order: arrange(sent, q) };
     },
     async addPiece(id) {
-      // The fixtures have no segments for the other pieces: they show as
-      // added, with none.
+      // As the app adds it: with the segments the fixtures have for it.
+      if (!base.pieces.some((p) => p.id === id)) throw new Error(`no piece ${JSON.stringify(id)} in the repertoire`);
       open.added.add(id);
     },
     async archiveSegment(id) {
@@ -225,22 +236,27 @@ export function mockBackend(): Backend {
       return { piece_id: pieceId, before: p.status, status };
     },
     async previewPiece(id) {
-      const p = (fixtures.previews as unknown as Record<string, PieceView>)[id];
+      const p = previews[id];
       if (!p) throw new Error(`no piece ${JSON.stringify(id)} in the repertoire`);
       return p;
     },
     async segment(id) {
       const s = segments.find((x) => x.segment_id === id);
       if (!s) throw new Error(`no segment ${id}`);
-      return s;
+      // At its target tempo as set here: the cue's times follow it.
+      const listed = allSegments.find((v) => v.id === id);
+      const bpm = listed ? targetOf(listed) : s.target_bpm;
+      if (bpm === s.target_bpm) return s;
+      const k = s.target_bpm / bpm;
+      const c = s.cue;
+      const cue = { ...c, target_bpm: bpm, beat: c.beat * k, lead_in: c.lead_in * k, length: c.length * k, first_onset: c.first_onset * k, bars: c.bars.map((b) => ({ ...b, start: b.start * k })) };
+      return { ...s, target_bpm: bpm, cue };
     },
     async ports() {
       return { inputs: ["Digital Piano MIDI 1"], outputs: ["Digital Piano MIDI 1", "Midi Through Port-0"] };
     },
     async startTake(req) {
-      // Kept for the end-to-end test.
-      (window as unknown as { lastTake?: unknown }).lastTake = req;
-      const s = await this.segment(req.segment);
+      const s = await backend.segment(req.segment);
       // The fixtures' takes first; after them, in an Auto-schedule
       // session, one made up from a fixture take (an ungraded one for wait
       // mode), so the session can go on.
@@ -261,6 +277,7 @@ export function mockBackend(): Backend {
           return;
         }
         open.recorded.push(take);
+        keep();
         h.saved({ ...take.saved, cold_review: req.cold && take.saved.cold_review, cold_note: req.cold ? take.saved.cold_note : null });
       };
       stop = finish;
@@ -292,9 +309,7 @@ export function mockBackend(): Backend {
       stop?.();
     },
     async playKey(bytes) {
-      // The preview saves its recorded takes; the keys are only logged, for
-      // the end-to-end test.
-      ((window as unknown as { playedKeys?: number[][] }).playedKeys ??= []).push(bytes);
+      // The preview saves its recorded takes; the keys only move wait mode on.
       if (bytes[0] >> 4 === 9 && bytes[2] > 0) waitKey?.(bytes[1]);
     },
     async takes(segment) {
@@ -306,16 +321,6 @@ export function mockBackend(): Backend {
       return { ...t.result, take: summary(t), label: null, review: open.reviews.get(takeId) ?? null };
     },
     async reviewTake(takeId, rating, disputed, missed) {
-      // The e2e test slows saves down, or fails the next one.
-      const knobs = (globalThis as { mockReviews?: { delayMs: number; failNext: boolean; calls: number[][] } }).mockReviews;
-      if (knobs) {
-        knobs.calls.push([...disputed]);
-        await new Promise((r) => setTimeout(r, knobs.delayMs));
-        if (knobs.failNext) {
-          knobs.failNext = false;
-          throw new Error("the review could not be saved (test)");
-        }
-      }
       const t = open.recorded.find((x) => x.saved.take_id === takeId);
       if (!t) throw new Error(`no take ${takeId}`);
       const o = t.result.evaluation.outcome;
@@ -333,10 +338,8 @@ export function mockBackend(): Backend {
       open.reviews.set(takeId, r);
       return r;
     },
-    async reportTake(takeId, comment) {
+    async reportTake(takeId, _comment) {
       if (!open.recorded.some((x) => x.saved.take_id === takeId)) throw new Error(`no take ${takeId}`);
-      // The e2e test reads what the window sent.
-      ((globalThis as { mockReports?: { takeId: number; comment: string }[] }).mockReports ??= []).push({ takeId, comment });
       const dir = "/home/player/.local/share/piano-practice/reports";
       return { dir, path: `${dir}/take-${takeId}-${open.id}-20261210-101500.txt` };
     },
@@ -385,14 +388,102 @@ export function mockBackend(): Backend {
     },
     async sessionAct(action) {
       if (!open.session) throw new Error("No Auto-schedule session is under way.");
-      // Kept for the end-to-end test.
-      ((globalThis as { sessionActions?: unknown[] }).sessionActions ??= []).push(action);
       return open.session.act(action);
     },
     async sessionFinish() {
       open.session = null;
     },
   };
+
+  // What the tab keeps, and what it finds after a reload.
+  interface Kept {
+    open: string;
+    versions: number;
+    madeUpIds: number;
+    profiles: {
+      id: string;
+      name: string;
+      added: string[];
+      /** A fixture take by its place in the pool, or one made up. */
+      recorded: (number | FixtureTake)[];
+      reviews: [number, Review][];
+      imported: boolean;
+      archived: number[];
+      tempos: [number, number][];
+      statuses: [number, LibraryPiece["status"]][];
+      day: { played: number[]; skipped: number[]; ladder: [number, { hands: SegmentSummary["hands"]; pct: number }][]; waitDone: number[] };
+      session: SessionState | null;
+    }[];
+  }
+  function keep() {
+    if (!storage) return;
+    const kept: Kept = {
+      open: open.id,
+      versions,
+      madeUpIds,
+      profiles: profiles.map((p) => ({
+        id: p.id,
+        name: p.name,
+        added: [...p.added],
+        recorded: p.recorded.map((t) => (pool.includes(t) ? pool.indexOf(t) : t)),
+        reviews: [...p.reviews],
+        imported: p.imported,
+        archived: [...p.archived],
+        tempos: [...p.tempos],
+        statuses: [...p.statuses],
+        day: { played: [...p.day.played], skipped: [...p.day.skipped], ladder: [...p.day.ladder], waitDone: [...p.day.waitDone] },
+        session: p.session?.state() ?? null,
+      })),
+    };
+    storage.setItem(KEPT, JSON.stringify(kept));
+  }
+  const found = storage?.getItem(KEPT);
+  if (found) {
+    const kept = JSON.parse(found) as Kept;
+    profiles.splice(0, profiles.length);
+    for (const k of kept.profiles) {
+      const day: AutoDay = { played: new Set(k.day.played), skipped: new Set(k.day.skipped), ladder: new Map(k.day.ladder), waitDone: new Set(k.day.waitDone) };
+      profiles.push({
+        id: k.id,
+        name: k.name,
+        added: new Set(k.added),
+        recorded: k.recorded.map((t) => (typeof t === "number" ? pool[t] : t)),
+        reviews: new Map(k.reviews),
+        imported: k.imported,
+        archived: new Set(k.archived),
+        tempos: new Map(k.tempos),
+        statuses: new Map(k.statuses),
+        day,
+        session: k.session && MockSession.resume(auto, day, k.session),
+      });
+    }
+    open = profiles.find((p) => p.id === kept.open) ?? profiles[0];
+    versions = kept.versions;
+    madeUpIds = kept.madeUpIds;
+  }
+
+  // Every call is logged for the tests, may be slowed down or made to fail
+  // by them, and leaves what changed kept.
+  for (const method of Object.keys(backend) as (keyof Backend)[]) {
+    const call: (...args: never[]) => Promise<unknown> = backend[method];
+    Object.assign(backend, {
+      [method]: async (...args: never[]) => {
+        hooks.calls.push({ method, args });
+        try {
+          const ms = hooks.delay[method];
+          if (ms) await new Promise((r) => setTimeout(r, ms));
+          const failing = hooks.fail.indexOf(method);
+          if (failing >= 0) {
+            hooks.fail.splice(failing, 1);
+            throw new Error(`${method} failed (test)`);
+          }
+          return await call.apply(backend, args);
+        } finally {
+          keep();
+        }
+      },
+    });
+  }
   return backend;
 }
 

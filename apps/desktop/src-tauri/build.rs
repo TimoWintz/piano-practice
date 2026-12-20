@@ -1,6 +1,6 @@
 //! When the window is embedded in the binary (a build with the
 //! `tauri/custom-protocol` feature, which `npm run tauri build` turns on),
-//! build it first with Vite, so that
+//! type-check it and build it first with Vite, so that
 //! `cargo build -p piano-desktop --features tauri/custom-protocol` alone
 //! gives a complete app. It is skipped when the build is up to date (as
 //! after `npm run tauri build`, which builds the window itself first), and
@@ -18,13 +18,14 @@ fn main() {
 }
 
 /// What the window is built from.
-const SOURCES: [&str; 6] = [
+const SOURCES: [&str; 7] = [
     "src",
     "index.html",
     "package.json",
     "package-lock.json",
     "vite.config.ts",
     "tsconfig.json",
+    "tsconfig.app.json",
 ];
 
 fn build_window() {
@@ -48,8 +49,9 @@ fn build_window() {
     if !app.join("node_modules").exists() {
         run(app, npm, &["ci"]);
     }
-    // Vite alone: the type check (`npm run build`) also covers the tests,
-    // which the app does not need to build.
+    // Vite bundles TypeScript without checking it: check the window's
+    // sources first, not the tests, which `npm run build` checks too.
+    run(app, npm, &["exec", "--", "tsc", "-p", "tsconfig.app.json"]);
     run(app, npm, &["exec", "--", "vite", "build"]);
 }
 

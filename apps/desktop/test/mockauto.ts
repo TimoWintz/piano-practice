@@ -75,6 +75,18 @@ export function newDay(): AutoDay {
   return { played: new Set(), skipped: new Set(), ladder: new Map(), waitDone: new Set() };
 }
 
+/** A session as the preview keeps it across a reload. */
+export interface SessionState {
+  budget: number;
+  started: number;
+  takes: number[];
+  items: number[];
+  block: Block | null;
+  ended: SessionView["end"];
+  closed: boolean;
+  dry: boolean;
+}
+
 export class MockSession {
   started = Date.now();
   takes: number[] = [];
@@ -89,6 +101,18 @@ export class MockSession {
     readonly day: AutoDay,
     readonly budget: number,
   ) {}
+
+  state(): SessionState {
+    const { budget, started, takes, block, ended, closed, dry } = this;
+    return { budget, started, takes: [...takes], items: [...this.items], block, ended, closed, dry };
+  }
+
+  /** The session kept before a reload, under way again. */
+  static resume(ctx: AutoContext, day: AutoDay, k: SessionState): MockSession {
+    const s = new MockSession(ctx, day, k.budget);
+    Object.assign(s, { started: k.started, takes: [...k.takes], items: new Set(k.items), block: k.block, ended: k.ended, closed: k.closed, dry: k.dry });
+    return s;
+  }
 
   private async scheduled(): Promise<Scheduled[]> {
     const lib = await this.ctx.library();

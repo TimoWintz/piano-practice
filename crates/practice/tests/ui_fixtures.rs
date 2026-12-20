@@ -1,7 +1,7 @@
 //! Fixtures for the desktop app's browser preview and UI tests: real
 //! segment views and saved takes, made with the same code the app calls.
-//! Rewrite them with
-//! `cargo test -p practice --test ui_fixtures -- --ignored`.
+//! This test fails when `apps/desktop/test/fixtures.json` is out of date;
+//! rewrite it with `UPDATE_FIXTURES=1 cargo test -p practice --test ui_fixtures`.
 
 use practice::app::{take_result, Saved};
 use practice::pipeline::{save_take, TakeSettings};
@@ -42,9 +42,17 @@ fn define(st: &Store, score: &str, bars: &str, name: &str, bpm: f64) -> i64 {
     .id
 }
 
-#[test]
-#[ignore]
-fn write_ui_fixtures() {
+/// When the fixtures' takes are said to be recorded, whenever they are
+/// written, so that writing them twice gives the same file.
+const RECORDED_AT: &str = "2026-12-10T06:32:06+00:00";
+const PRACTICE_DAY: &str = "2026-12-10";
+
+/// The pieces the preview lists without having added them. Their segments
+/// are in the fixtures too, after the others', so that adding one in the
+/// preview gives it the segments the app would.
+const PREVIEWED: [&str; 2] = ["schumann-op68-1", "bartok-for-children-1"];
+
+fn ui_fixtures() -> String {
     let mut st = Store::open_in_memory().unwrap();
     let piece = repertoire::pick(&["schumann-op68-18".into()], false).unwrap();
     let added = repertoire::add_piece(&st, &piece[0]).unwrap();
@@ -97,11 +105,12 @@ fn write_ui_fixtures() {
     }
     practice::variants::ensure_variants(&st).unwrap();
     let first = added.iter().find(|s| s.bars == "1-4").unwrap().id;
+    let mut bases = vec![first, five_to_eight, five, repeat];
+    for p in repertoire::pick(&PREVIEWED.map(String::from), false).unwrap() {
+        bases.extend(repertoire::add_piece(&st, &p).unwrap().iter().map(|s| s.id));
+    }
     // Each of these segments with its hand and tempo variants.
-    let groups: Vec<_> = [first, five_to_eight, five, repeat]
-        .iter()
-        .map(|id| st.segment(*id).unwrap())
-        .collect();
+    let groups: Vec<_> = bases.iter().map(|id| st.segment(*id).unwrap()).collect();
     let rows = st.segments().unwrap();
     let mut segments = Vec::new();
     let mut scores = serde_json::Map::new();
@@ -124,18 +133,22 @@ fn write_ui_fixtures() {
         }
     }
     // Pieces the preview lists but has not added, as the window previews
-    // them.
-    let previews: serde_json::Map<_, _> = ["schumann-op68-1", "bartok-for-children-1"]
+    // them, without the parts their segments' views already gave.
+    let previews: serde_json::Map<_, _> = PREVIEWED
         .iter()
         .map(|id| {
-            (
-                id.to_string(),
-                serde_json::to_value(piece_view(id).unwrap()).unwrap(),
-            )
+            let mut v = serde_json::to_value(piece_view(id).unwrap()).unwrap();
+            let o = v.as_object_mut().unwrap();
+            let shared = &scores[o["title"].as_str().unwrap()];
+            for key in ["xml", "notes", "score_bars"] {
+                assert_eq!(o.remove(key).as_ref(), shared.get(key), "{id}: {key}");
+            }
+            (id.to_string(), v)
         })
         .collect();
     // The library as the window gets it, with the repertoire cut down to
-    // the pieces above; the preview adds its own takes and profiles.
+    // the pieces above; the preview adds its own takes and profiles, and
+    // shows the previewed pieces as not added until they are.
     let mut library = practice::app::library(
         &st,
         &practice::catalogue::catalogue().unwrap(),
@@ -143,11 +156,7 @@ fn write_ui_fixtures() {
         String::new(),
     )
     .unwrap();
-    let keep = [
-        "schumann-op68-18",
-        "schumann-op68-1",
-        "bartok-for-children-1",
-    ];
+    let keep = ["schumann-op68-18", PREVIEWED[0], PREVIEWED[1]];
     library
         .pieces
         .retain(|p| p.id.as_deref().is_none_or(|id| keep.contains(&id)));
@@ -161,12 +170,33 @@ fn write_ui_fixtures() {
     }
     library.tags = practice::catalogue::tag_counts(&library.pieces);
     library.levels = practice::catalogue::levels(&library.pieces);
-    let out = root().join("apps/desktop/test/fixtures.json");
-    std::fs::write(
-        out,
-        serde_json::to_string(&json!({ "scores": scores, "segments": segments, "takes": takes, "previews": previews, "library": library }))
-            .unwrap()
-            + "\n",
+    let mut text = serde_json::to_string(
+        &json!({ "scores": scores, "segments": segments, "takes": takes, "previews": previews, "library": library }),
     )
-    .unwrap();
+    .unwrap()
+        + "\n";
+    // The takes were saved now: say they were saved at a fixed time.
+    for t in &takes {
+        let take = &t["result"]["take"];
+        for (now, fixed) in [("recorded_at", RECORDED_AT), ("practice_day", PRACTICE_DAY)] {
+            text = text.replace(take[now].as_str().unwrap(), fixed);
+        }
+    }
+    text
+}
+
+#[test]
+fn ui_fixtures_are_current() {
+    let path = root().join("apps/desktop/test/fixtures.json");
+    let want = ui_fixtures();
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        std::fs::write(&path, want).unwrap();
+        return;
+    }
+    let have = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        have == want,
+        "apps/desktop/test/fixtures.json is out of date; rewrite it with \
+         `UPDATE_FIXTURES=1 cargo test -p practice --test ui_fixtures`"
+    );
 }
