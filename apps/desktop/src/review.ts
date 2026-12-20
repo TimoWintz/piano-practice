@@ -1,12 +1,10 @@
 // A take's report beside the score, as the backend words it
-// (practice::report::ReportView), and the player's corrections of it: the
-// grade, findings that were not mistakes, and slips the evaluator missed.
+// (practice::report::ReportView), and the player's correction of its grade.
 // Report writes the take, its report, the player's grade and a comment to
 // a text file for further analysis (practice::take_report).
 
 import { continueButton } from "./auto";
-import { GRADE_LABEL, capitalize, h } from "./dom";
-import { RATINGS, SLIP_KINDS, type ScoreSpot, addSlip, describeSlip, hasRepeats, slipAt } from "./label";
+import { GRADE_LABEL, h } from "./dom";
 import { refreshLibrary } from "./library";
 import { renderPanel } from "./panel";
 import type { Phase, ReportDraft, ReviewState } from "./phase";
@@ -15,7 +13,15 @@ import type { ScoreTarget } from "./score";
 import { fail, inSession, nav, navIs, navNow, score, setPhase, state } from "./state";
 import { startTake } from "./take";
 import { tempoChart } from "./tempochart";
-import type { Rating, ReportView, Review, Saved, Slip, TakeResult } from "./types";
+import type { Rating, ReportView, Review, Saved, TakeResult } from "./types";
+
+/** The grades a player can give a take instead of the evaluator's. */
+export const RATINGS: { rating: Rating; label: string; hint: string }[] = [
+  { rating: "again", label: "Again", hint: "stopped, restarted, or below the passing standard" },
+  { rating: "hard", label: "Hard", hint: "passed, with slips, hesitation or a slow tempo" },
+  { rating: "good", label: "Good", hint: "clean at the target tempo" },
+  { rating: "easy", label: "Easy", hint: "clean, above the target tempo, even" },
+];
 
 export async function openTake(id: number) {
   await showReport(id, null);
@@ -60,16 +66,6 @@ export function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
     ),
     h("p", { class: "summary" }, view.summary),
   );
-  if (r.label) {
-    const agree = r.label.rating === grade;
-    out.push(
-      h(
-        "p",
-        { class: "small" },
-        `You said ${GRADE_LABEL[r.label.rating]}${agree ? ", and so does the evaluator." : "."}`,
-      ),
-    );
-  }
   const rv = p.review;
   if (rv) out.push(reviewStatus(rv));
   out.push(...reportSection(p, grade));
@@ -88,7 +84,6 @@ export function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
   );
   const pitch = view.findings.filter((f) => f.section === "notes");
   const flow = view.findings.filter((f) => f.section === "flow");
-  if (rv && (pitch.length || flow.length)) out.push(h("p", { class: "muted small" }, "Tap ✗ beside anything that was not a mistake."));
   for (const [title, list] of [
     ["Notes", pitch],
     ["Flow", flow],
@@ -99,41 +94,21 @@ export function reportPanel(p: Extract<Phase, { kind: "report" }>): Node[] {
       h(
         "ul",
         { class: "findings" },
-        ...list.map((f) => {
-          const i = f.index;
-          const disputed = rv?.disputed.includes(i) ?? false;
-          const where = f.place;
-          return h(
+        ...list.map((f) =>
+          h(
             "li",
-            { class: disputed ? "disputed" : "" },
+            {},
             h(
               "button",
-              { class: `finding finding-${f.kind}`, "data-finding": String(i), onclick: () => score.flash(f.note !== null ? { note: f.note } : { finding: i }) },
-              h("span", { class: "where" }, where, f.hand ? ` · ${f.hand}` : ""),
+              { class: `finding finding-${f.kind}`, "data-finding": String(f.index), onclick: () => score.flash(f.note !== null ? { note: f.note } : { finding: f.index }) },
+              h("span", { class: "where" }, f.place, f.hand ? ` · ${f.hand}` : ""),
               h("span", {}, f.text),
             ),
-            rv
-              ? h(
-                  "button",
-                  {
-                    class: "ghost dispute",
-                    "aria-pressed": String(disputed),
-                    "aria-label": `${f.text}, ${where}: not a mistake`,
-                    title: disputed ? "It was a mistake after all" : "Not a mistake",
-                    onclick: () => {
-                      rv.disputed = disputed ? rv.disputed.filter((j) => j !== i) : [...rv.disputed, i].sort((x, y) => x - y);
-                      void saveReview(p);
-                    },
-                  },
-                  "✗",
-                )
-              : null,
-          );
-        }),
+          ),
+        ),
       ),
     );
   }
-  if (rv) out.push(...missedReview(p, rv));
   if (e.outcome.status === "graded") out.push(...tempoSection(view));
   const cold =
     r.take.mode === "cold"
@@ -179,23 +154,16 @@ export function reviewState(r: TakeResult): ReviewState | null {
   const v = r.review;
   return {
     rating: v && v.rating !== o.rating ? v.rating : null,
-    disputed: v?.disputed ?? [],
-    // The backend takes only these kinds (practice::labels::KINDS).
-    missed: (v?.missed ?? []) as Slip[],
-    picking: false,
-    slipKind: "pitch",
-    pass: 1,
-    message: null,
     saving: false,
     again: false,
   };
 }
 
 /**
- * Save the corrections as they stand, as a new snapshot of the review. One
- * save at a time: edits made while one is on its way go in the next, so
+ * Save the grade as it stands, as a new snapshot of the review. One save at
+ * a time: a change made while one is on its way goes in the next, so
  * snapshots are appended in the order they were made. A failed save puts the
- * corrections back as they were last saved.
+ * grade back as it was last saved.
  */
 /** The review being saved, if any: a change of profile waits for it, since
  * take ids belong to the profile open when it started. */
@@ -221,12 +189,12 @@ export async function saveReview(p: Extract<Phase, { kind: "report" }>) {
     try {
       do {
         rv.again = false;
-        const saved: Review = await state.api.reviewTake(p.result.take.id, rv.rating, [...rv.disputed], [...rv.missed]);
+        const saved: Review = await state.api.reviewTake(p.result.take.id, rv.rating);
         p.result.review = saved;
       } while (rv.again);
     } catch (e) {
       const last = reviewState(p.result);
-      if (last) Object.assign(rv, { rating: last.rating, disputed: last.disputed, missed: last.missed });
+      if (last) rv.rating = last.rating;
       rv.again = false;
       failed = true;
       fail(e);
@@ -247,14 +215,13 @@ export async function saveReview(p: Extract<Phase, { kind: "report" }>) {
   if (pendingReview === run) pendingReview = null;
 }
 
-/** Whether the player has corrected the report, and that they can. */
+/** Whether the player has corrected the grade, and that they can. */
 export function reviewStatus(rv: ReviewState): Node {
-  const corrected = rv.rating !== null || rv.disputed.length > 0 || rv.missed.length > 0;
   const status = rv.saving
-    ? "Saving your corrections…"
-    : corrected
-      ? `Your corrections are saved${rv.rating ? `: you would give it ${GRADE_LABEL[rv.rating]}` : ""}.`
-      : "Anything wrong? Correct a finding below, or report the take and give your own grade.";
+    ? "Saving your grade…"
+    : rv.rating
+      ? `Your grade is saved: you would give it ${GRADE_LABEL[rv.rating]}.`
+      : "Wrong grade? Report the take and give your own.";
   return h("p", { class: "muted small review-status" }, status);
 }
 
@@ -264,8 +231,8 @@ export function reportDraft(): ReportDraft {
 
 /**
  * Report: the grade the player would give (saved at once as a correction,
- * as `piano validate` reads them), a comment, and a button that writes the
- * take, its report and both to a text file.
+ * which scheduling uses), a comment, and a button that writes the take, its
+ * report and both to a text file.
  */
 export function reportSection(p: Extract<Phase, { kind: "report" }>, grade: string): Node[] {
   const d = p.draft;
@@ -359,104 +326,6 @@ export async function saveReport(p: Extract<Phase, { kind: "report" }>) {
     d.saving = false;
     if (state.phase === p) renderPanel();
   }
-}
-
-/** Slips the evaluator did not find, placed by tapping the score. */
-export function missedReview(p: Extract<Phase, { kind: "report" }>, rv: ReviewState): Node[] {
-  const v = state.view!;
-  const out: Node[] = [];
-  if (rv.missed.length || rv.picking) out.push(h("h3", {}, "Missed by the evaluator"));
-  if (!rv.picking) {
-    out.push(h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => ((rv.picking = true), renderPanel()) }, "Missed a slip?")));
-  } else {
-    out.push(
-      h("p", { class: "muted small" }, "Choose what happened, then tap the note (or the bar) on the score."),
-      h(
-        "div",
-        { class: "kinds", role: "radiogroup", "aria-label": "What happened" },
-        ...SLIP_KINDS.map((k) =>
-          h(
-            "button",
-            {
-              class: `kind${rv.slipKind === k.kind ? " chosen" : ""}`,
-              role: "radio",
-              "aria-checked": String(rv.slipKind === k.kind),
-              onclick: () => ((rv.slipKind = k.kind), renderPanel()),
-            },
-            k.label,
-          ),
-        ),
-      ),
-    );
-    // Shown, not a tooltip: a finger has no hover.
-    const hint = SLIP_KINDS.find((k) => k.kind === rv.slipKind)?.hint;
-    if (hint) out.push(h("p", { class: "muted small kind-hint" }, `${capitalize(hint)}.`));
-    if (hasRepeats(v)) {
-      const passes = [...new Set(v.bars.filter((b) => b.passes.length > 1).flatMap((b) => b.passes))].sort((a, b) => a - b);
-      if (passes.length && !passes.includes(rv.pass)) rv.pass = passes[0];
-      out.push(
-        h(
-          "div",
-          { class: "passes", role: "radiogroup", "aria-label": "Pass" },
-          h("span", { class: "muted small" }, "In repeated bars, on pass"),
-          ...passes.map((n) =>
-            h(
-              "button",
-              { class: `kind${rv.pass === n ? " chosen" : ""}`, role: "radio", "aria-checked": String(rv.pass === n), "aria-label": `Pass ${n}`, onclick: () => ((rv.pass = n), renderPanel()) },
-              String(n),
-            ),
-          ),
-        ),
-      );
-    }
-    if (rv.message) out.push(h("p", { class: "notice" }, rv.message));
-  }
-  if (rv.missed.length) {
-    out.push(
-      h(
-        "ul",
-        { class: "slips" },
-        ...rv.missed.map((s, i) =>
-          h(
-            "li",
-            {},
-            describeSlip(s),
-            h(
-              "button",
-              {
-                class: "ghost remove",
-                "aria-label": `Remove ${describeSlip(s)}`,
-                onclick: () => {
-                  rv.missed = rv.missed.filter((_, j) => j !== i);
-                  void saveReview(p);
-                },
-              },
-              "×",
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-  if (rv.picking) out.push(h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => ((rv.picking = false), (rv.message = null), renderPanel()) }, "Done adding")));
-  return out;
-}
-
-export function onSpot(spot: ScoreSpot) {
-  const p = state.phase;
-  if (p.kind !== "report" || !p.review?.picking || !state.view) return;
-  const rv = p.review;
-  const s = slipAt(state.view, spot, rv.slipKind, rv.pass);
-  if (typeof s === "string") {
-    rv.message = s;
-    renderPanel();
-    return;
-  }
-  rv.message = null;
-  const next = addSlip(rv.missed, s);
-  if (next === rv.missed) return renderPanel();
-  rv.missed = next;
-  void saveReview(p);
 }
 
 /** A coloured note or marker tapped on the score: show its finding in the

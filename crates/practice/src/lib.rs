@@ -1,6 +1,6 @@
 //! The practice loop shared by the `piano` CLI and the desktop app: load a
-//! segment, cue and record a take, evaluate and save it, and label it with
-//! the player's own judgement.
+//! segment, cue and record a take, evaluate and save it, and keep the
+//! player's own grade of it.
 
 pub mod app;
 pub mod capture;

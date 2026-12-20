@@ -51,9 +51,9 @@ kind and position, false alarms per take, and that every grade follows the
 rules. Slips stay away from the segment's first onset and last three, and
 at least four onsets apart: the cases above cover the edges and
 neighbouring slips. Every failing take is printed with the `piano synth`
-and `piano check` commands that reproduce it. `piano validate` runs it with
-4 takes per segment and profile; it must find 98% of the slips with at
-most 0.05 false alarms per take.
+and `piano check` commands that reproduce it. By default it plays 4 takes
+per segment and profile; it must find 98% of the slips with at most 0.05
+false alarms per take.
 
 ## Case format
 
@@ -89,6 +89,5 @@ most 0.05 false alarms per take.
 
 ## Real takes
 
-Real takes are not kept here. Label them as you play with
-`piano record SEGMENT --label` and check them with `piano validate`; see
-the main README.
+Real takes are not kept here: they live in the event log, and
+`piano replay TAKE` re-evaluates one; see the main README.

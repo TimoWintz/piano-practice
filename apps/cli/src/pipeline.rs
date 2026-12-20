@@ -264,9 +264,6 @@ pub fn save_and_report(
         },
     )?;
     let e = &saved.evaluation;
-    if opts.label {
-        crate::validate::ask_label(st, saved.take_id, e)?;
-    }
     if opts.json {
         println!(
             "{}",

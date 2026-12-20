@@ -15,7 +15,6 @@ mod pipeline;
 mod repertoire;
 mod sweep;
 mod synth;
-mod validate;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -122,9 +121,6 @@ enum Command {
     /// Grade random slips injected into every repertoire segment, under
     /// steady and human timing, and measure what is found
     Sweep(sweep::SweepArgs),
-    /// Run every milestone 1 check: corpus, replay of stored takes, and
-    /// agreement with your labelled takes
-    Validate(validate::ValidateArgs),
     /// Players on this computer, each with the pieces and segments they
     /// added and their own takes
     #[command(subcommand)]
@@ -263,10 +259,6 @@ pub struct TakeOpts {
     /// Grading thresholds as JSON (default: built in)
     #[arg(long)]
     thresholds: Option<PathBuf>,
-    /// Before the report, give your own grade and the slips you noticed, to
-    /// validate the evaluator (see `piano validate`)
-    #[arg(long)]
-    label: bool,
     #[arg(long)]
     json: bool,
 }
@@ -460,12 +452,6 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Corpus { ref dir } => {
             if !corpus::run(dir, false)?.failed.is_empty() {
-                std::process::exit(1);
-            }
-            Ok(())
-        }
-        Command::Validate(ref args) => {
-            if !validate::run(&open()?, args)? {
                 std::process::exit(1);
             }
             Ok(())

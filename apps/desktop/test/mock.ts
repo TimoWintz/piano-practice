@@ -174,7 +174,7 @@ export function mockBackend(storage: Pick<Storage, "getItem" | "setItem"> | unde
     };
   };
 
-  const summary = (t: FixtureTake): TakeSummary => ({ ...t.result.take, labelled: open.reviews.has(t.saved.take_id) });
+  const summary = (t: FixtureTake): TakeSummary => ({ ...t.result.take });
 
   /** Ids of takes made up, after the fixtures'. */
   let madeUpIds = 1000;
@@ -324,23 +324,14 @@ export function mockBackend(storage: Pick<Storage, "getItem" | "setItem"> | unde
     async takeResult(takeId) {
       const t = open.recorded.find((x) => x.saved.take_id === takeId);
       if (!t) throw new Error(`no take ${takeId}`);
-      return { ...t.result, take: summary(t), label: null, review: open.reviews.get(takeId) ?? null };
+      return { ...t.result, take: summary(t), review: open.reviews.get(takeId) ?? null };
     },
-    async reviewTake(takeId, rating, disputed, missed) {
+    async reviewTake(takeId, rating) {
       const t = open.recorded.find((x) => x.saved.take_id === takeId);
       if (!t) throw new Error(`no take ${takeId}`);
       const o = t.result.evaluation.outcome;
       if (o.status !== "graded") throw new Error(`take ${takeId} is ungraded, so there is nothing to review`);
-      if (disputed.some((i) => i >= t.result.evaluation.findings.length)) throw new Error("no such finding");
-      // The first review of every fourth reviewed take holds it out.
-      const held = open.reviews.get(takeId)?.held_out ?? open.reviews.size % 4 === 3;
-      const r: Review = {
-        rating: rating ?? o.rating,
-        corrected: (rating !== null && rating !== o.rating) || disputed.length > 0 || missed.length > 0,
-        disputed: [...disputed],
-        missed: [...missed],
-        held_out: held,
-      };
+      const r: Review = { rating: rating ?? o.rating, corrected: rating !== null && rating !== o.rating };
       open.reviews.set(takeId, r);
       return r;
     },

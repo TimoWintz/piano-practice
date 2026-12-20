@@ -35,7 +35,7 @@ import { refreshLibrary } from "./library";
 import { renderPanel } from "./panel";
 import { saved } from "./phase";
 import { chooseAtStart, closeProfiles } from "./profiles";
-import { onMark, onSpot } from "./review";
+import { onMark } from "./review";
 import { ScoreView } from "./score";
 import { closeSettings, loadPorts } from "./settings";
 import { fail, initScore, setPhase, setScreen, state } from "./state";
@@ -44,7 +44,6 @@ import { onCaptureEvent, onSaved } from "./take";
 async function main() {
   // During a take the score has the window's width, less its margins.
   const score = new ScoreView($("score"), () => $("app").clientWidth - ($("stage").clientWidth - $("score").clientWidth));
-  score.onSpot = onSpot;
   score.onMark = onMark;
   initScore(score);
   // A tap on the dimmed window around the sheet closes it.

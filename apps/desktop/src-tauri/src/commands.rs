@@ -26,7 +26,6 @@ use practice::app::{
 use practice::capture::CaptureSettings;
 use practice::catalogue::{self, Entry, Query};
 use practice::items::{self, ItemChange, PieceStatusChange};
-use practice::labels::Annotated;
 use practice::pipeline::{self, load_segment};
 use practice::profiles::{self, Profile};
 use practice::repertoire;
@@ -555,20 +554,14 @@ pub async fn take_result(app: AppHandle, take_id: i64) -> Res<TakeResult> {
     .await
 }
 
-/// Save the player's corrections of a take's report, as a new snapshot.
-/// The window calls it only when the player corrects something (or undoes
-/// a correction); a report left alone saves nothing.
+/// Save the player's grade of a take's report, as a new snapshot. The
+/// window calls it only when the player corrects the grade (or undoes a
+/// correction); a report left alone saves nothing.
 #[tauri::command]
-pub async fn review_take(
-    app: AppHandle,
-    take_id: i64,
-    rating: Option<Rating>,
-    disputed: Vec<usize>,
-    missed: Vec<Annotated>,
-) -> Res<Review> {
+pub async fn review_take(app: AppHandle, take_id: i64, rating: Option<Rating>) -> Res<Review> {
     blocking(app, move |state| {
         let log = state.log()?;
-        let review = app::review_take(&*log.write()?, take_id, rating, &disputed, missed);
+        let review = app::review_take(&*log.write()?, take_id, rating);
         state.changed();
         review.map_err(anyhow_err)
     })

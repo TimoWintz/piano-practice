@@ -166,7 +166,7 @@ mod capture {
         let done = Arc::new(AtomicBool::new(false));
         // Only an entered line ends the take. At end of input (stdin closed or
         // not a terminal) keep recording until --seconds or the silence
-        // timeout. The watcher gives up stdin when the take ends, for --label.
+        // timeout.
         let watcher = {
             let (stop, done) = (stop.clone(), done.clone());
             std::thread::spawn(move || {

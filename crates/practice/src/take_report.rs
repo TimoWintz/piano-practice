@@ -10,7 +10,6 @@
 //! revision in `scores/` beside the reports.
 
 use crate::app::{self, TakeResult};
-use crate::labels::Annotated;
 use crate::pipeline::{self, load_segment};
 use anyhow::{Context, Result};
 use eval::Outcome;
@@ -183,33 +182,6 @@ fn grade_of(o: &Outcome) -> String {
     }
 }
 
-/// `missed note at bar 3 beat 2 (pass 2), RH, E4`
-pub fn describe_slip(a: &Annotated) -> String {
-    let mut s = format!("{} at bar {}", a.kind.replace('_', " "), a.bar);
-    if let Some(b) = a.beat {
-        let _ = write!(s, " beat {b}");
-    }
-    if let Some(p) = a.pass {
-        let _ = write!(s, " (pass {p})");
-    }
-    if let Some(h) = &a.hand {
-        let _ = write!(s, ", {h}");
-    }
-    match (&a.written, &a.played) {
-        (Some(w), Some(p)) => {
-            let _ = write!(s, ", {p} instead of {w}");
-        }
-        (Some(w), None) => {
-            let _ = write!(s, ", {w}");
-        }
-        (None, Some(p)) => {
-            let _ = write!(s, ", played {p}");
-        }
-        (None, None) => {}
-    }
-    s
-}
-
 /// One MIDI message in words: `note on  C4  vel 66`.
 fn describe_message(bytes: &[u8]) -> String {
     match (bytes.first().map(|b| b & 0xF0), bytes.get(1), bytes.get(2)) {
@@ -317,21 +289,10 @@ pub fn render(f: &ReportFacts, file: &str) -> String {
                     format!("{} (saved as a correction)", v.rating)
                 }
             );
-            for &i in &v.disputed {
-                if let Some(l) = r.view.findings.iter().find(|l| l.index == i) {
-                    let _ = writeln!(out, "Not a mistake: [{i}] {}: {}", l.place, l.text);
-                }
-            }
-            for m in &v.missed {
-                let _ = writeln!(out, "Missed by the evaluator: {}", describe_slip(m));
-            }
         }
         None => {
             let _ = writeln!(out, "Yours:       no correction");
         }
-    }
-    if let Some(l) = &r.label {
-        let _ = writeln!(out, "Label (given blind): {}", l.rating);
     }
 
     section(&mut out, "Report");
@@ -480,7 +441,7 @@ mod tests {
     #[test]
     fn a_report_holds_the_take_its_grade_and_the_comment() {
         let (st, id) = log_with_take();
-        app::review_take(&st, id, Some(Rating::Good), &[], vec![]).unwrap();
+        app::review_take(&st, id, Some(Rating::Good)).unwrap();
         let f = facts(&st, id, "Tim", "  The F was on purpose.\nSecond line.  ").unwrap();
         let text = render(&f, "take-1-default-x.txt");
         assert!(text.starts_with("piano-report/1\n"), "{text}");
@@ -523,25 +484,11 @@ mod tests {
     }
 
     #[test]
-    fn disputed_and_missed_slips_are_listed() {
+    fn a_grade_kept_as_shown_agrees() {
         let (st, id) = log_with_take();
-        let missed = Annotated {
-            kind: "hesitation".into(),
-            bar: "4".into(),
-            beat: Some(1.0),
-            pass: None,
-            hand: None,
-            written: None,
-            played: None,
-        };
-        app::review_take(&st, id, None, &[0], vec![missed]).unwrap();
+        app::review_take(&st, id, None).unwrap();
         let text = render(&facts(&st, id, "Tim", "").unwrap(), "r.txt");
         assert!(text.contains("Yours:       Hard (agrees)"), "{text}");
-        assert!(text.contains("Not a mistake: [0] bar 3 beat 2"), "{text}");
-        assert!(
-            text.contains("Missed by the evaluator: hesitation at bar 4 beat 1"),
-            "{text}"
-        );
     }
 
     #[test]

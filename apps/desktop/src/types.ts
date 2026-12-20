@@ -2,7 +2,6 @@
 // Rust types into ./bindings (see crates/schedule/tests/bindings.rs); only
 // the window's own narrowings and combinations are written here.
 
-import type { Annotated } from "./bindings/Annotated";
 import type { SegmentView } from "./bindings/SegmentView";
 
 export type { Action } from "./bindings/Action";
@@ -23,7 +22,6 @@ export type { Health } from "./bindings/Health";
 export type { Home } from "./bindings/Home";
 export type { LadderStep } from "./bindings/LadderStep";
 export type { ItemChange } from "./bindings/ItemChange";
-export type { Label } from "./bindings/Label";
 export type { Library } from "./bindings/Library";
 export type { LibraryPiece } from "./bindings/LibraryPiece";
 export type { Marker } from "./bindings/Marker";
@@ -66,12 +64,6 @@ export type { Thresholds } from "./bindings/Thresholds";
 /** What the score pane engraves: a segment, or a piece being previewed
  * (whose `bars` are the segment picked in the preview, or none). */
 export type Engraving = Pick<SegmentView, "xml" | "bars" | "notes" | "score_bars" | "hands">;
-
-/** The kinds of slip a player can name (practice::labels::KINDS). */
-export type SlipKind = "wrong_note" | "missed_note" | "extra_note" | "pitch" | "hesitation" | "stop" | "restart";
-
-/** A slip on the score (practice::labels::Annotated), as the window places one. */
-export type Slip = Omit<Annotated, "kind"> & { kind: SlipKind };
 
 /** A piece's practice status: whether Auto schedule practises it. */
 export type PieceStatus = "active" | "maintaining" | "paused";

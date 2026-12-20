@@ -14,8 +14,7 @@
 import createVerovioModule from "verovio/wasm";
 import { VerovioToolkit } from "verovio/esm";
 import { elementId, engravable, mapNotes } from "./notemap";
-import type { Engraving, Marker, NoteEntry, NoteMark } from "./types";
-import type { ScoreSpot } from "./label";
+import type { Engraving, Marker, NoteMark } from "./types";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -66,7 +65,6 @@ export class ScoreView {
   private loads = 0;
   /** The bars the toolkit lays out (Verovio's measureRange), "" for all. */
   private selected = "";
-  private notesById = new Map<number, NoteEntry>();
   /** The id each written note's drawing has (see notemap.ts), both ways. */
   private svgIds = new Map<number, string>();
   private noteOfSvg = new Map<string, number>();
@@ -85,9 +83,7 @@ export class ScoreView {
   private wrongTimer = 0;
   private resizeTimer = 0;
   private prepareTimer = 0;
-  /** Called with the bar (and beat, for a note) the player clicked. */
-  onSpot: ((spot: ScoreSpot) => void) | null = null;
-  /** Called, outside labelling, with a take's mark the player tapped. */
+  /** Called with a take's mark the player tapped. */
   onMark: ((target: ScoreTarget) => void) | null = null;
   /** How far from a note a tap still hits it: wider for a finger. */
   private reach = 14;
@@ -113,15 +109,6 @@ export class ScoreView {
     }).observe(el);
     el.addEventListener("pointerdown", (e) => (this.reach = e.pointerType === "mouse" ? 14 : 32));
     el.addEventListener("click", (e) => this.click(e));
-  }
-
-  /** Whether clicks on the score place slips (changes the cursor). */
-  set picking(on: boolean) {
-    this.el.classList.toggle("picking", on);
-  }
-
-  get picking(): boolean {
-    return this.el.classList.contains("picking");
   }
 
   /** Show the score large, for a take (the segment's bars only), or back at
@@ -204,7 +191,6 @@ export class ScoreView {
       const missing = mapNotes(view.notes, layer.pages).unmatchedNotes;
       if (missing.length) console.warn("notes not found on the engraving", missing);
     }
-    this.notesById = new Map(view.notes.map((n) => [n.id, n]));
     this.svgIds = new Map(view.notes.map((n) => [n.id, elementId(n.element)]));
     this.noteOfSvg = new Map(view.notes.map((n) => [elementId(n.element), n.id]));
     if (this.shown !== layer) {
@@ -298,13 +284,6 @@ export class ScoreView {
   private measure(index: number): SVGGElement | undefined {
     const l = this.shown;
     return l && index >= l.first ? l.measures[index - l.first] : undefined;
-  }
-
-  /** The written index of an engraved bar. */
-  private measureIndex(m: Element): number {
-    const l = this.shown;
-    const i = l ? l.measures.indexOf(m as SVGGElement) : -1;
-    return i < 0 ? -1 : l!.first + i;
   }
 
   private shade() {
@@ -569,33 +548,7 @@ export class ScoreView {
 
   private click(e: MouseEvent) {
     if (!this.view) return;
-    const target = e.target as Element;
-    if (!this.picking) {
-      this.clickMark(target, e.clientX, e.clientY);
-      return;
-    }
-    if (!this.onSpot) return;
-    // Blank paper between the staff lines belongs to the bar around it.
-    const m =
-      target.closest("g.measure") ??
-      this.shown?.measures.find((g) => {
-        const r = g.getBoundingClientRect();
-        return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-      }) ??
-      null;
-    // A click on a note, or close enough to one in the same bar.
-    let note = target.closest("g.note");
-    if (!note && m) note = nearest(m.querySelectorAll("g.note"), e.clientX, e.clientY, this.reach);
-    const noteId = note ? this.noteOfSvg.get(note.id) : undefined;
-    const n = noteId !== undefined ? this.notesById.get(noteId) : undefined;
-    if (n) {
-      this.onSpot({ bar: n.bar, beat: n.beat });
-      return;
-    }
-    if (!m) return;
-    const index = this.measureIndex(m);
-    const info = this.view.score_bars[index];
-    if (info) this.onSpot({ bar: info.label });
+    this.clickMark(e.target as Element, e.clientX, e.clientY);
   }
 
   /** A tap on a coloured note or a marker, or near enough to one. */

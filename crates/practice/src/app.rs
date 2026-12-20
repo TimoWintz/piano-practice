@@ -6,13 +6,13 @@
 
 use crate::capture::CaptureSettings;
 use crate::catalogue::{levels, tag_counts, Entry, Listed, TagCount};
-use crate::labels::{review_events, Annotated, KINDS};
+use crate::labels::Annotated;
 use crate::pipeline::{self, load_segment, SavedTake};
 use crate::profiles::Profile;
 use crate::repertoire;
 use crate::report::{self, ReportContext, ReportView};
 use anyhow::{anyhow, bail, Result};
-use eval::{Evaluation, Finding, Rating};
+use eval::{Evaluation, Rating};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use store::{ReviewRow, Store};
@@ -425,8 +425,6 @@ pub struct TakeSummary {
     /// The latest evaluation's grade, `ungraded`, or none without one.
     pub grade: Option<String>,
     pub cold_review: bool,
-    /// The player labelled or reviewed it.
-    pub labelled: bool,
 }
 
 pub fn take_summary(st: &Store, t: &store::TakeRow) -> Result<TakeSummary> {
@@ -442,7 +440,6 @@ pub fn take_summary(st: &Store, t: &store::TakeRow) -> Result<TakeSummary> {
         target_bpm: t.target_bpm,
         grade: latest.map(|e| e.record.rating.clone().unwrap_or_else(|| "ungraded".into())),
         cold_review: latest.is_some_and(|e| e.record.cold_review),
-        labelled: st.label(t.id)?.is_some() || st.review(t.id)?.is_some(),
     })
 }
 
@@ -454,26 +451,14 @@ pub fn takes(st: &Store, segment: i64) -> Result<Vec<TakeSummary>> {
     rows.iter().map(|t| take_summary(st, t)).collect()
 }
 
-/// A label from before reviews: a grade and slips, given blind.
-#[derive(Clone, Debug, Serialize, TS)]
-pub struct Label {
-    pub rating: Rating,
-    pub events: Vec<Annotated>,
-    pub held_out: bool,
-}
-
-/// The player's review of a take's report: their grade, the findings they
-/// marked as not a mistake (indices into the evaluation's findings) and the
-/// slips the evaluator missed. Leaving the report alone saves none.
+/// The player's review of a take's report: the grade they would give it.
+/// Leaving the report alone saves none.
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct Review {
     /// The player's grade: the evaluator's unless corrected.
     pub rating: Rating,
-    /// Whether the player changed anything: grade, findings or missed slips.
+    /// Whether it differs from the grade the player was shown.
     pub corrected: bool,
-    pub disputed: Vec<usize>,
-    pub missed: Vec<Annotated>,
-    pub held_out: bool,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -485,7 +470,6 @@ pub struct TakeResult {
     pub report: String,
     /// The report as the window shows it, on the score and beside it.
     pub view: ReportView,
-    pub label: Option<Label>,
     pub review: Option<Review>,
 }
 
@@ -524,28 +508,14 @@ pub fn take_result(st: &Store, take_id: i64) -> Result<TakeResult> {
         &e,
     );
     let view = report::report_view(&l.score, &l.segment, &e);
-    let label = match st.label(take_id)? {
-        Some(lr) => Some(Label {
-            rating: rating(&lr.rating)?,
-            events: serde_json::from_str(&lr.events)?,
-            held_out: lr.held_out,
-        }),
-        None => None,
-    };
     let review = match st.review(take_id)? {
         Some(row) => {
-            let same_eval = row.evaluation_id == latest.id;
-            let shown = if same_eval {
-                latest.record.rating.as_deref()
-            } else {
-                evals
-                    .iter()
-                    .find(|ev| ev.id == row.evaluation_id)
-                    .and_then(|ev| ev.record.rating.as_deref())
-                    .or(latest.record.rating.as_deref())
-            };
-            let beat_tol = if same_eval { 0.0 } else { 0.5 };
-            Some(review_of(row, shown, &e.findings, beat_tol)?)
+            let shown = evals
+                .iter()
+                .find(|ev| ev.id == row.evaluation_id)
+                .and_then(|ev| ev.record.rating.as_deref())
+                .or(latest.record.rating.as_deref());
+            Some(review_of(&row.rating, shown)?)
         }
         None => None,
     };
@@ -555,62 +525,22 @@ pub fn take_result(st: &Store, take_id: i64) -> Result<TakeResult> {
         evaluation: e,
         report,
         view,
-        label,
         review,
     })
 }
 
-/// The findings `disputed` points at, by matching each to one finding.
-fn disputed_indices(
-    disputed: &[Annotated],
-    findings: &[Finding],
-    beat_tolerance: f64,
-) -> Vec<usize> {
-    let mut used = vec![false; findings.len()];
-    for a in disputed {
-        if let Some(i) =
-            (0..findings.len()).find(|&i| !used[i] && a.matches(&findings[i], beat_tolerance))
-        {
-            used[i] = true;
-        }
-    }
-    (0..findings.len()).filter(|&i| used[i]).collect()
-}
-
-fn review_of(
-    row: ReviewRow,
-    shown: Option<&str>,
-    findings: &[Finding],
-    beat_tolerance: f64,
-) -> Result<Review> {
-    let raw_disputed: Vec<Annotated> = serde_json::from_str(&row.disputed)?;
-    let missed: Vec<Annotated> = serde_json::from_str(&row.missed)?;
-    let disputed = disputed_indices(&raw_disputed, findings, beat_tolerance);
+fn review_of(rating_given: &str, shown: Option<&str>) -> Result<Review> {
     Ok(Review {
-        corrected: shown != Some(row.rating.as_str())
-            || !raw_disputed.is_empty()
-            || !missed.is_empty(),
-        rating: rating(&row.rating)?,
-        disputed,
-        missed,
-        held_out: row.held_out,
+        corrected: shown != Some(rating_given),
+        rating: rating(rating_given)?,
     })
 }
 
-/// Save the player's corrections of a take's report, as a new snapshot.
-/// The window calls it only when the player corrects something (or undoes
-/// a correction); a report left alone saves nothing. A `None` rating
-/// agrees with the evaluator's.
-pub fn review_take(
-    st: &Store,
-    take_id: i64,
-    rating: Option<Rating>,
-    disputed: &[usize],
-    missed: Vec<Annotated>,
-) -> Result<Review> {
-    if let Some(e) = missed.iter().find(|e| !KINDS.contains(&e.kind.as_str())) {
-        bail!("unknown slip {:?}", e.kind);
-    }
+/// Save the player's grade of a take's report, as a new snapshot. The
+/// window calls it only when the player corrects the grade (or undoes a
+/// correction); a report left alone saves nothing. A `None` rating agrees
+/// with the evaluator's.
+pub fn review_take(st: &Store, take_id: i64, rating: Option<Rating>) -> Result<Review> {
     let evals = st.evaluations(take_id)?;
     let latest = evals
         .last()
@@ -619,24 +549,16 @@ pub fn review_take(
         bail!("take {take_id} is ungraded, so there is nothing to review");
     };
     let e = pipeline::from_record(&latest.record)?;
-    let (events, not) = review_events(&e.findings, disputed, &missed)?;
+    let events: Vec<Annotated> = e.findings.iter().map(Annotated::from_finding).collect();
     let row = ReviewRow {
         take_id,
         evaluation_id: latest.id,
         created_at: pipeline::now(),
         rating: rating.map_or_else(|| shown.clone(), |r| r.to_string().to_lowercase()),
         events: serde_json::to_string(&events)?,
-        disputed: serde_json::to_string(&not)?,
-        missed: serde_json::to_string(&missed)?,
-        held_out: false,
     };
-    let held_out = st.insert_review(&row)?;
-    review_of(
-        ReviewRow { held_out, ..row },
-        Some(&shown),
-        &e.findings,
-        0.0,
-    )
+    st.insert_review(&row)?;
+    review_of(&row.rating, Some(&shown))
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

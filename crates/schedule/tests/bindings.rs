@@ -30,7 +30,6 @@ fn generate(dir: &Path) {
         practice::catalogue::Query,
         practice::items::ItemChange,
         practice::items::PieceStatusChange,
-        practice::labels::Annotated,
         practice::take_report::ReportSaved,
         practice::view::PieceView,
         practice::view::SegmentView,

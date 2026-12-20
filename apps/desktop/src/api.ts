@@ -18,7 +18,6 @@ import type {
   Saved,
   SegmentView,
   SessionView,
-  Slip,
   TakeRequest,
   TakeResult,
   TakeSummary,
@@ -57,7 +56,7 @@ export interface Backend {
   takes(segment: number): Promise<TakeSummary[]>;
   takeResult(takeId: number): Promise<TakeResult>;
   /** Save the player's review of a take; a null rating agrees with the evaluator's. */
-  reviewTake(takeId: number, rating: Rating | null, disputed: number[], missed: Slip[]): Promise<Review>;
+  reviewTake(takeId: number, rating: Rating | null): Promise<Review>;
   /** Write a take's report, with the player's comment, to a text file. */
   reportTake(takeId: number, comment: string): Promise<ReportSaved>;
   /** Open the folder of reports in the file manager. */
@@ -100,7 +99,7 @@ async function tauriBackend(): Promise<Backend> {
     playKey: (bytes) => invoke("virtual_midi", { bytes }),
     takes: (segment) => invoke("takes", { segment }),
     takeResult: (takeId) => invoke("take_result", { takeId }),
-    reviewTake: (takeId, rating, disputed, missed) => invoke("review_take", { takeId, rating, disputed, missed }),
+    reviewTake: (takeId, rating) => invoke("review_take", { takeId, rating }),
     reportTake: (takeId, comment) => invoke("report_take", { takeId, comment }),
     openReports: () => invoke("open_reports"),
     profiles: () => invoke("profiles"),

@@ -1,8 +1,6 @@
 //! One reader of stdin for the whole process.
 //!
-//! `record` waits for Enter while capturing, and `--label` then asks
-//! questions. Both read lines from here, so a watcher left over from the
-//! capture cannot swallow the first answer.
+//! `record` waits for Enter while capturing, reading lines from here.
 
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock};
@@ -50,9 +48,4 @@ pub fn line_within(d: Duration) -> Wait {
         Err(RecvTimeoutError::Timeout) => Wait::Timeout,
         Err(RecvTimeoutError::Disconnected) => Wait::Closed,
     }
-}
-
-/// The next line, or `None` at end of input.
-pub fn read_line() -> Option<String> {
-    lines().lock().unwrap().recv().ok()
 }

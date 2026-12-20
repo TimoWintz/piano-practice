@@ -108,7 +108,7 @@ First check that the MIDI capture is usable. A device disconnect can look like a
 
 Define the minimum passing performance for the segment before the take. It requires a complete, continuous play-through within agreed limits for pitch errors, hesitations and minimum tempo. The minimum tempo can be lower than the target. Award the highest rating whose criteria are met. FSRS interprets Hard as successful recall with difficulty. [Anki manual](https://docs.ankiweb.net/deck-options.html#fsrs)
 
-The player sees the grade in the report and can correct it. A corrected grade overrides the evaluator's for scheduling: FSRS, ladder moves, graduation, lapses and repair all use the player's grade, and the planner records a session's take once its report is left, so a correction made there counts. The evaluator's grade and the correction are both kept, so validation still compares the two.
+The player sees the grade in the report and can correct it. A corrected grade overrides the evaluator's for scheduling: FSRS, ladder moves, graduation, lapses and repair all use the player's grade, and the planner records a session's take once its report is left, so a correction made there counts. The evaluator's grade and the correction are both kept, so the two can still be compared.
 
 | Rating | Cold attempt |
 | --- | --- |
@@ -248,7 +248,7 @@ Milestone 1 tests the riskiest assumption first: that grading from MIDI is relia
 
 ### Milestone 1 acceptance checks
 
-Status: met. The desktop app no longer saves a report left alone as agreement; corrections made in a report are still saved.
+Status: met. The validation tools described here (`piano validate`, the CLI's `--label`, and disputing findings or adding missed slips in the desktop report) have since been removed; the report keeps only the grade correction, and older logs keep what was recorded. The corpus, the synthetic sweep and the replay of stored takes remain.
 
 Replay a small corpus of scores and timestamped takes automatically through the CLI. Include a clean reference and examples of a substituted, missed or extra note, a hesitation and a stop. Annotate the expected events by bar, beat and repeat occurrence. For real takes, the report shows straight after the take. The player corrects only what is wrong: the grade, a finding that was not a mistake, or a slip the evaluator missed. A report left alone counts as agreement. Recalling and placing every slip before the report was too much work, and slips that were forgotten counted against the evaluator. The cost is that judgements are no longer blind: a player who has seen the report may accept it too readily. Labels given blind with the CLI's `--label` still count. Reserve several real takes for a final check and tune on the remaining examples.
 
