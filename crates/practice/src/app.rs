@@ -554,7 +554,7 @@ pub fn review_take(st: &Store, take_id: i64, rating: Option<Rating>) -> Result<R
         take_id,
         evaluation_id: latest.id,
         created_at: pipeline::now(),
-        rating: rating.map_or_else(|| shown.clone(), |r| r.to_string().to_lowercase()),
+        rating: rating.map_or_else(|| shown.clone(), |r| r.as_str().to_string()),
         events: serde_json::to_string(&events)?,
     };
     st.insert_review(&row)?;

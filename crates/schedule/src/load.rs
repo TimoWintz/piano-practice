@@ -4,7 +4,6 @@
 
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
-use eval::Rating;
 use learner::{rebuild, At, Bars, Input, ItemDef, ItemKind, Learner, Step, TakeRecord};
 use std::collections::{BTreeMap, HashMap};
 use store::{ItemType, Store, TakeOutcome};
@@ -113,7 +112,7 @@ pub fn gather(st: &Store) -> Result<Input> {
             item_id: h.segment_id,
             at,
             day,
-            rating: h.rating.as_deref().and_then(parse_rating),
+            rating: h.rating.as_deref().and_then(|r| r.parse().ok()),
             guidance: h.guidance,
             reached_end: h.reached_end,
             played: h.played,
@@ -131,7 +130,7 @@ pub fn gather(st: &Store) -> Result<Input> {
     let corrections = st
         .grade_corrections()?
         .into_iter()
-        .filter_map(|(take, r)| Some((take, parse_rating(&r)?)))
+        .filter_map(|(take, r)| Some((take, r.parse().ok()?)))
         .collect();
     Ok(Input {
         items,
@@ -140,10 +139,6 @@ pub fn gather(st: &Store) -> Result<Input> {
         takes,
         corrections,
     })
-}
-
-fn parse_rating(s: &str) -> Option<Rating> {
-    serde_json::from_value(serde_json::Value::String(s.to_ascii_lowercase())).ok()
 }
 
 /// Wrong and missed notes in each hand, from an evaluation's findings. Read
@@ -182,12 +177,5 @@ mod tests {
         ]"#;
         assert_eq!(hand_errors(findings), (1, 2));
         assert_eq!(hand_errors("not json"), (0, 0));
-    }
-
-    #[test]
-    fn ratings_are_read_from_the_log() {
-        assert_eq!(parse_rating("good"), Some(Rating::Good));
-        assert_eq!(parse_rating("Again"), Some(Rating::Again));
-        assert_eq!(parse_rating("meh"), None);
     }
 }

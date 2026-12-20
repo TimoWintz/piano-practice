@@ -4,7 +4,18 @@
 //! it did not practise directly. Kept apart from `store` so that the
 //! learning model and the planner need no database.
 
+use chrono::{DateTime, Duration, NaiveDate, TimeZone};
 use serde::{Deserialize, Serialize};
+
+/// The hour of the night a practice day rolls over at, like Anki's.
+pub const DAY_ROLLOVER_HOUR: i64 = 4;
+
+/// The practice day `at` falls in, in `at`'s time zone: a practice day
+/// rolls over at [`DAY_ROLLOVER_HOUR`], so a take at 1 a.m. counts towards
+/// the evening before.
+pub fn practice_day<Tz: TimeZone>(at: DateTime<Tz>) -> NaiveDate {
+    (at - Duration::hours(DAY_ROLLOVER_HOUR)).date_naive()
+}
 
 /// The kinds of item in docs/DESIGN.md. Only segments exist so far; the
 /// others are named so that the log can hold them when they come.

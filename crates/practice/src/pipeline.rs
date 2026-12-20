@@ -16,11 +16,9 @@ pub fn now() -> String {
     chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
 }
 
-/// The practice day; like Anki, it rolls over at 4 a.m.
+/// Today's practice day on this machine (see [`domain::practice_day`]).
 pub fn practice_day() -> String {
-    (chrono::Local::now() - chrono::Duration::hours(4))
-        .date_naive()
-        .to_string()
+    domain::practice_day(chrono::Local::now()).to_string()
 }
 
 /// A target tempo must be a positive number of quarter notes per minute.
@@ -92,11 +90,9 @@ pub fn to_record(
     replaces: Option<i64>,
 ) -> Result<EvaluationRecord> {
     let (rating, reasons, ungraded) = match &e.outcome {
-        Outcome::Graded { rating, reasons } => (
-            Some(rating.to_string().to_lowercase()),
-            reasons.clone(),
-            None,
-        ),
+        Outcome::Graded { rating, reasons } => {
+            (Some(rating.as_str().to_string()), reasons.clone(), None)
+        }
         Outcome::Ungraded { reason } => (None, vec![], Some(reason.clone())),
     };
     Ok(EvaluationRecord {
@@ -368,7 +364,7 @@ pub fn record_evaluated(st: &mut Store, t: EvaluatedTake, s: &TakeSettings) -> R
         guidance: s.guidance,
         hands: l.row.hands,
         passages: serde_json::to_string(&e.passages)?,
-        rating: e.outcome.rating().map(|r| r.to_string().to_lowercase()),
+        rating: e.outcome.rating().map(|r| r.as_str().to_string()),
         reached_end: e.metrics.reached_end,
     });
     let Assessment {
@@ -460,10 +456,7 @@ pub fn reproduce(st: &Store, take_id: i64) -> Result<Reproduced> {
     let mut day = st.take_exposures(Some((&row.score_revision, &row.practice_day)))?;
     for t in day.iter_mut().filter(|t| t.take_id == take_id) {
         t.passages = serde_json::to_string(&evaluation.passages)?;
-        t.rating = evaluation
-            .outcome
-            .rating()
-            .map(|r| r.to_string().to_lowercase());
+        t.rating = evaluation.outcome.rating().map(|r| r.as_str().to_string());
         t.reached_end = evaluation.metrics.reached_end;
     }
     let a = history::assess(st, &loaded.score, &day, take_id)?;

@@ -543,7 +543,7 @@ fn record(
         st.clean_takes_with_false_alarms += 1;
     }
     let want = expected_grade(&take.slips, notes, th);
-    let got = crate::corpus::outcome_name(&e.outcome);
+    let got = e.outcome.name();
     if got == want {
         st.grade_agree += 1;
     } else {
@@ -558,7 +558,7 @@ fn record(
         problems.push(format!("grade rules broken: {why}"));
     }
     for m in &missing {
-        problems.push(format!("not found: {}", describe(m)));
+        problems.push(format!("not found: {}", m.describe_in_full()));
     }
     for f in &extra {
         problems.push(format!("false alarm: {}", describe_finding(f)));
@@ -572,20 +572,6 @@ fn record(
         st.failures
             .push((take.describe(), problems, take.commands()));
     }
-}
-
-fn describe(a: &Annotated) -> String {
-    let mut s = a.describe();
-    if let Some(h) = &a.hand {
-        s += &format!(" {h} hand");
-    }
-    match (&a.written, &a.played) {
-        (Some(w), Some(p)) => s += &format!(" ({w} played as {p})"),
-        (Some(w), None) => s += &format!(" ({w})"),
-        (None, Some(p)) => s += &format!(" ({p})"),
-        _ => {}
-    }
-    s
 }
 
 fn mark(ok: bool) -> &'static str {

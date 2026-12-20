@@ -132,7 +132,7 @@ impl Sim {
     }
 
     pub fn at(&self) -> At {
-        At::new(self.now, (self.now - Duration::hours(4)).date_naive())
+        At::new(self.now, domain::practice_day(self.now))
     }
 
     pub fn learner(&self) -> Learner {

@@ -78,7 +78,7 @@ pub mod tuning;
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::PieceStatus;
 use eval::Rating;
-use learner::{share_bars, Bars, ItemKind, ItemState, Learner, Regime, Step};
+use learner::{share_bars, Bars, ItemKind, ItemState, Ladder, Learner, Regime, Step};
 use score::Hands;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -627,7 +627,7 @@ impl Session {
                 Kind::Acquisition => item.step,
                 _ => item.repair.map(|r| r.step),
             }?;
-            if rank(l, b.base, current) > rank(l, b.base, b.start) {
+            if Ladder::rank(current) > Ladder::rank(b.start) {
                 return None;
             }
         }
@@ -1052,20 +1052,6 @@ fn label(kind: Kind) -> &'static str {
 /// time).
 fn by_score(a: f64, b: f64, ida: i64, idb: i64) -> std::cmp::Ordering {
     a.total_cmp(&b).then(ida.cmp(&idb))
-}
-
-/// A step's place on a segment's ladder; a repair step sits just below the
-/// top.
-fn rank(l: &Learner, base: i64, step: Step) -> usize {
-    let steps: Vec<Step> = match l.ladder(base) {
-        Some(ladder) => ladder.steps().collect(),
-        None => vec![Step::TOP],
-    };
-    match steps.iter().position(|&s| s == step) {
-        Some(i) => 2 * i,
-        None if step.is_repair() => (2 * steps.len()).saturating_sub(3),
-        None => 0,
-    }
 }
 
 /// Seconds one take of `step` of `item` is expected to last, its report

@@ -295,7 +295,7 @@ impl AutoSession {
                     let rating = corrected
                         .as_deref()
                         .or(latest.as_ref().and_then(|e| e.record.rating.as_deref()))
-                        .and_then(parse_rating);
+                        .and_then(|r| r.parse::<Rating>().ok());
                     self.session.record(
                         &l,
                         Played {
@@ -411,10 +411,6 @@ impl AutoSession {
     }
 }
 
-fn parse_rating(s: &str) -> Option<Rating> {
-    serde_json::from_value(serde_json::Value::String(s.to_ascii_lowercase())).ok()
-}
-
 /// The names the window shows, read once per view.
 pub(crate) struct Names {
     rows: HashMap<i64, store::SegmentRow>,
@@ -436,18 +432,9 @@ impl Names {
         let target_bpm = base.map(|r| r.target_bpm).unwrap_or_default();
         let on_ladder = matches!(s.kind, Kind::Acquisition | Kind::Repair | Kind::Probe);
         let ladder = match l.ladder(s.base_id) {
-            Some(ladder) if controls && on_ladder => {
-                let mut steps: Vec<Step> = ladder.steps().collect();
-                // Hands alone at full tempo repair a hand that keeps
-                // failing: offered when the segment has them.
-                for h in [Hands::Right, Hands::Left] {
-                    let r = Step::new(h, 100);
-                    if ladder.has(r) {
-                        steps.insert(steps.len().saturating_sub(1), r);
-                    }
-                }
-                steps
-            }
+            // Hands alone at full tempo repair a hand that keeps failing:
+            // offered when the segment has them.
+            Some(ladder) if controls && on_ladder => ladder.all_steps().collect(),
             _ => Vec::new(),
         };
         let at_top = s.step == Step::TOP;

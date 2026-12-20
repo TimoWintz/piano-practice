@@ -33,10 +33,6 @@ impl Step {
     /// Both hands at 100 %: the segment itself, the top of the ladder.
     pub const TOP: Step = Step::new(Hands::Both, 100);
 
-    /// The least and greatest steps by `Ord`, for ranges.
-    pub(crate) const MIN: Step = Step::new(Hands::Both, 0);
-    pub(crate) const MAX: Step = Step::new(Hands::Left, u32::MAX);
-
     /// Whether this is a repair step: one hand alone at full tempo.
     pub fn is_repair(self) -> bool {
         self.hands != Hands::Both && self.tempo_percent == 100
@@ -78,10 +74,6 @@ pub(crate) const ORDER: [Step; 9] = [
     Step::TOP,
 ];
 
-fn rank(step: Step) -> usize {
-    ORDER.iter().position(|&s| s == step).unwrap_or(ORDER.len())
-}
-
 /// The steps one segment has: those of [`ORDER`] it has a variant for, and
 /// always the top, the segment itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,15 +108,22 @@ pub(crate) struct Move {
 }
 
 impl Ladder {
+    /// A step's place in order of difficulty ([`ORDER`]): a higher rank is
+    /// a harder step, and the repair steps sit just below the top. A step
+    /// on no ladder ranks above them all.
+    pub fn rank(step: Step) -> usize {
+        ORDER.iter().position(|&s| s == step).unwrap_or(ORDER.len())
+    }
+
     /// The ladder of a segment with variants at `steps` (in any order; steps
     /// not on [`ORDER`] are ignored).
     pub fn new(steps: impl IntoIterator<Item = Step>) -> Ladder {
         let mut steps: Vec<Step> = steps
             .into_iter()
             .chain([Step::TOP])
-            .filter(|s| rank(*s) < ORDER.len())
+            .filter(|s| Ladder::rank(*s) < ORDER.len())
             .collect();
-        steps.sort_by_key(|&s| rank(s));
+        steps.sort_by_key(|&s| Ladder::rank(s));
         steps.dedup();
         Ladder { steps }
     }
@@ -132,6 +131,12 @@ impl Ladder {
     /// The ladder's steps from the bottom, repair steps left out.
     pub fn steps(&self) -> impl Iterator<Item = Step> + '_ {
         self.steps.iter().copied().filter(|s| !s.is_repair())
+    }
+
+    /// Every step the segment has from the bottom, the repair steps it has
+    /// included just below the top: what the player can pick from.
+    pub fn all_steps(&self) -> impl Iterator<Item = Step> + '_ {
+        self.steps.iter().copied()
     }
 
     /// Whether the segment has this step (a repair step included).
@@ -153,7 +158,7 @@ impl Ladder {
             return self.resolve(Step::new(step.hands, 80));
         }
         self.steps()
-            .find(|&s| rank(s) >= rank(step))
+            .find(|&s| Ladder::rank(s) >= Ladder::rank(step))
             .unwrap_or(Step::TOP)
     }
 
@@ -163,7 +168,7 @@ impl Ladder {
             return Step::TOP;
         }
         self.steps()
-            .find(|&s| rank(s) > rank(step))
+            .find(|&s| Ladder::rank(s) > Ladder::rank(step))
             .unwrap_or(Step::TOP)
     }
 
@@ -174,7 +179,7 @@ impl Ladder {
             return self.resolve(Step::new(step.hands, 80));
         }
         self.steps()
-            .filter(|&s| rank(s) < rank(step))
+            .filter(|&s| Ladder::rank(s) < Ladder::rank(step))
             .last()
             .unwrap_or(self.bottom())
     }
@@ -225,9 +230,21 @@ impl Ladder {
                 wait: None,
             };
         }
-        let higher = |a: Step, b: Step| if rank(b) > rank(a) { b } else { a };
-        let lower = |a: Step, b: Step| if rank(b) < rank(a) { b } else { a };
-        let clears = (rank(played) >= rank(current)).then_some(false);
+        let higher = |a: Step, b: Step| {
+            if Ladder::rank(b) > Ladder::rank(a) {
+                b
+            } else {
+                a
+            }
+        };
+        let lower = |a: Step, b: Step| {
+            if Ladder::rank(b) < Ladder::rank(a) {
+                b
+            } else {
+                a
+            }
+        };
+        let clears = (Ladder::rank(played) >= Ladder::rank(current)).then_some(false);
         match take.rating {
             Rating::Good | Rating::Easy => Move {
                 step: higher(current, self.up(played)),

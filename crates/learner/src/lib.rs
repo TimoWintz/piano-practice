@@ -93,12 +93,12 @@ impl At {
         At { now, today }
     }
 
-    /// `now` on this machine, the practice day rolling over at 4 a.m. local
-    /// time like the log's (`practice::pipeline::practice_day`).
+    /// `now` on this machine, the practice day rolling over in local time
+    /// like the log's ([`domain::practice_day`]).
     pub fn local(now: DateTime<Local>) -> At {
         At {
             now: now.with_timezone(&Utc),
-            today: (now - Duration::hours(4)).date_naive(),
+            today: domain::practice_day(now),
         }
     }
 }
@@ -668,15 +668,15 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
     for (&id, &(p, step)) in variants.iter().filter(|(id, _)| !archived.contains(id)) {
         playable.entry((p, step)).or_insert(id);
     }
-    let mut ladders: BTreeMap<i64, Ladder> = BTreeMap::new();
-    for (&id, item) in &items {
-        if item.kind == ItemKind::Segment {
-            let steps = playable
-                .range((id, Step::MIN)..=(id, Step::MAX))
-                .map(|(&(_, s), _)| s);
-            ladders.insert(id, Ladder::new(steps));
-        }
+    let mut steps: BTreeMap<i64, Vec<Step>> = BTreeMap::new();
+    for &(p, step) in playable.keys() {
+        steps.entry(p).or_default().push(step);
     }
+    let ladders: BTreeMap<i64, Ladder> = items
+        .iter()
+        .filter(|(_, item)| item.kind == ItemKind::Segment)
+        .map(|(&id, _)| (id, Ladder::new(steps.remove(&id).unwrap_or_default())))
+        .collect();
 
     // The player's corrected grades replace the evaluator's.
     let corrected: Vec<TakeRecord> = input

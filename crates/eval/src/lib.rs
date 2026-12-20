@@ -93,6 +93,18 @@ pub enum Rating {
     Easy,
 }
 
+impl Rating {
+    /// The rating as the log stores it: `again`, `hard`, `good` or `easy`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Rating::Again => "again",
+            Rating::Hard => "hard",
+            Rating::Good => "good",
+            Rating::Easy => "easy",
+        }
+    }
+}
+
 impl fmt::Display for Rating {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -130,6 +142,11 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    /// The grade as the log stores it, or `ungraded`.
+    pub fn name(&self) -> &'static str {
+        self.rating().map_or("ungraded", Rating::as_str)
+    }
+
     pub fn rating(&self) -> Option<Rating> {
         match self {
             Outcome::Graded { rating, .. } => Some(*rating),
@@ -1332,6 +1349,13 @@ fn rate(take: &RawTake, m: &Metrics, tempo_applies: bool, th: &Thresholds) -> Ou
 mod tests {
     use super::*;
     use score::{NoteId, Q};
+
+    #[test]
+    fn ratings_are_read_whatever_their_case() {
+        assert_eq!("good".parse(), Ok(Rating::Good));
+        assert_eq!("Again".parse(), Ok(Rating::Again));
+        assert!("meh".parse::<Rating>().is_err());
+    }
 
     #[test]
     fn a_clean_take_without_a_measured_tempo_is_at_best_hard() {

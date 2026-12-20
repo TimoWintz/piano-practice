@@ -11,7 +11,7 @@
 
 use crate::pipeline::{self, differences, to_record};
 use anyhow::{anyhow, bail, Context, Result};
-use eval::{Evaluation, Outcome, Thresholds};
+use eval::{Evaluation, Thresholds};
 use midi_io::RawTake;
 use practice::labels::{describe_finding, match_events, Annotated};
 use score::{load_file, Segment};
@@ -65,13 +65,6 @@ fn yes() -> bool {
 
 /// Controlled annotations give exact beats.
 const BEAT_TOLERANCE: f64 = 1e-3;
-
-pub fn outcome_name(o: &Outcome) -> String {
-    match o {
-        Outcome::Graded { rating, .. } => rating.to_string().to_lowercase(),
-        Outcome::Ungraded { .. } => "ungraded".into(),
-    }
-}
 
 struct Loaded {
     score: score::Score,
@@ -218,7 +211,7 @@ pub fn run(dir: &Path) -> Result<Summary> {
             problems.push(format!("grade rules broken: {why}"));
         }
         let x = &c.expect;
-        let got = outcome_name(&e.outcome);
+        let got = e.outcome.name();
         if got != x.outcome.to_lowercase() {
             problems.push(format!("outcome {got}, expected {}", x.outcome));
         }
