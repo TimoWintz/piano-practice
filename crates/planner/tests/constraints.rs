@@ -1026,6 +1026,29 @@ fn a_take_off_the_plan_counts_as_what_it_was_not_what_it_led_to() {
     );
     assert_eq!(done_kinds(&s), [kind(Kind::Probe)]);
 
+    // A take abandoned before a note was played was no take of it: the
+    // probe after it is still the probe.
+    let mut sim = Sim::new();
+    let p = sim.piece("a", PieceStatus::Active, 2, false);
+    let other = sim.pieces[p].segments[1];
+    let mut s = Session::new(15.0, sim.now);
+    let offered = next(&sim, &mut s).unwrap();
+    assert_ne!(offered.base_id, other);
+    sim.take(other, None, false, Guidance::None);
+    let empty = sim.input.takes.last_mut().unwrap();
+    (empty.played, empty.reached_end, empty.credit) = (false, false, Vec::new());
+    let t = sim.take(other, Some(Good), true, Guidance::None);
+    assert!(t.cold_review);
+    s.record(
+        &sim.learner(),
+        Played {
+            item_id: other,
+            rating: Some(Good),
+            cold_review: true,
+        },
+    );
+    assert_eq!(done_kinds(&s), [kind(Kind::Probe)]);
+
     // A lapsed cold review starts a repair, but was a cold review.
     let mut sim = Sim::new();
     let p = sim.piece("p", PieceStatus::Maintaining, 2, false);

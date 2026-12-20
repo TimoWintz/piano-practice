@@ -17,13 +17,35 @@ import { recordingPanel, startTake, stopButton } from "./take";
 import type { Hands } from "./types";
 import { HAND_ROWS, TEMPO_COLUMNS, handName, variantAt } from "./variants";
 
+/** What the panel shows: drawn again for the same thing, it keeps where it
+ * was scrolled to; drawn for another (a report left, another take, the next
+ * step), it starts at the top. */
+function shown(p: Phase): [string, unknown] {
+  switch (p.kind) {
+    case "preview":
+      return [`preview:${p.piece.piece_id}`, null];
+    case "ready":
+      return [`ready:${state.view?.segment_id ?? ""}:${state.stepOpts?.key ?? ""}`, null];
+    case "report":
+      // A take's result is kept, as is, while its report is open.
+      return ["report", p.result];
+    default:
+      return [p.kind, null];
+  }
+}
+
+let drawn: [string, unknown] | null = null;
+
 export function renderPanel() {
   // A held − or + is about to be removed with the rest of the panel.
   stopHold();
   const el = $("panel");
-  // Drawn again in place: keep where it was scrolled to, and a text field
+  // Drawn again in place: keep where it was scrolled to (see `shown`), and a text field
   // being typed in (a report's comment) focused where the caret was.
-  const scroll = el.scrollTop;
+  const now = shown(state.phase);
+  const same = drawn !== null && drawn[0] === now[0] && drawn[1] === now[1];
+  drawn = now;
+  const scroll = same ? el.scrollTop : 0;
   const focused = document.activeElement;
   const typing =
     (focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement) && focused.id && el.contains(focused)

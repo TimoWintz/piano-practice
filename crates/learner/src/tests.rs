@@ -439,7 +439,8 @@ fn the_repair_moves_like_the_ladder_and_ends_with_the_day() {
 fn a_take_that_played_nothing_warms_up_and_starts_nothing() {
     let takes = vec![take(1, SEG, 1, 0, None).empty().cold()];
     let s = state(takes, 1);
-    assert_eq!((s.regime, s.started_on, s.takes), (Regime::Unseen, None, 1));
+    assert_eq!((s.regime, s.started_on, s.takes), (Regime::Unseen, None, 0));
+    assert_eq!((s.last_played, s.last_day), (None, None));
     assert!(!s.played_today);
     assert!(s.cold_review_available());
     // Not even in wait mode, nor on a variant.

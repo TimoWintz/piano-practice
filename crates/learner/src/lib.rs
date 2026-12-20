@@ -357,9 +357,9 @@ pub struct ItemState {
     /// An `Again` at 60 % suggests wait mode, until a completed wait-mode
     /// pass or a timed pass.
     pub wait_suggested: bool,
-    /// Takes of it or its variants.
+    /// Takes of it or its variants that played some of it.
     pub takes: u32,
-    /// The latest take of it or its variants.
+    /// The latest of those takes.
     pub last_played: Option<DateTime<Utc>>,
     /// The practice day of that take.
     pub last_day: Option<NaiveDate>,
@@ -725,13 +725,15 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
                 .all(|p| items.get(p).is_none_or(|i| i.archived || i.graduated()))
         });
         let item = items.get_mut(&base).expect("variants point at items");
+        if !t.played {
+            // Nothing was played: nothing is warmed up, started or learnt,
+            // and it is not a take of the item (the planner counts a
+            // segment's first take, cold, as its probe).
+            continue;
+        }
         item.takes += 1;
         item.last_played = Some(t.at);
         item.last_day = Some(t.day);
-        if !t.played {
-            // Nothing was played: nothing is warmed up, started or learnt.
-            continue;
-        }
         item.started_on.get_or_insert(t.day);
         if t.guidance != Guidance::Wait
             && t.reached_end

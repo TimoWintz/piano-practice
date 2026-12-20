@@ -156,6 +156,9 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
     let mut measures: Vec<Measure> = Vec::new();
     // Whether any part so far writes a time signature at each measure's start.
     let mut time_declared: Vec<bool> = Vec::new();
+    // The time signature a measure changes to, anywhere in it: the next
+    // measure is in it unless that one declares its own.
+    let mut time_changed: Vec<Option<TimeSig>> = Vec::new();
     let mut content_len: Vec<Q> = Vec::new();
     let mut notes: Vec<WrittenNote> = Vec::new();
     // The clef sign each note is written under, by index in `notes`.
@@ -198,6 +201,7 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
             let mut this_ending: Option<Vec<u32>> = None;
             let mut time_at_start = st.time;
             let mut declares_time = false;
+            let mut changes_time = None;
 
             for el in m.children().filter(|c| c.is_element()) {
                 match el.tag_name().name() {
@@ -221,6 +225,7 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
                                 beats: beats.max(1),
                                 beat_type: beat_type.max(1),
                             };
+                            changes_time = Some(st.time);
                             if pos == Q::from_integer(0) {
                                 time_at_start = st.time;
                                 declares_time = true;
@@ -466,6 +471,7 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
                 });
                 content_len.push(max_pos);
                 time_declared.push(declares_time);
+                time_changed.push(changes_time);
             } else if version >= 3 {
                 // Repeats, endings and time signatures may be written in any
                 // part (a duet's primo is often not the first): take each
@@ -487,6 +493,9 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
                     m.time = time_at_start;
                     time_declared[mi] = true;
                 }
+                if time_changed[mi].is_none() {
+                    time_changed[mi] = changes_time;
+                }
                 if max_pos > content_len[mi] {
                     content_len[mi] = max_pos;
                 }
@@ -500,10 +509,14 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
         part_staves.push(staves);
     }
 
-    // A measure no part gives a time signature keeps the one before it.
-    for i in 1..measures.len() {
-        if !time_declared[i] {
-            measures[i].time = measures[i - 1].time;
+    // A measure no part gives a time signature is in the one the measure
+    // before it ended in, whichever part wrote it. Earlier versions carry
+    // the first part's only, which it already has.
+    if version >= 3 {
+        for i in 1..measures.len() {
+            if !time_declared[i] {
+                measures[i].time = time_changed[i - 1].unwrap_or(measures[i - 1].time);
+            }
         }
     }
 

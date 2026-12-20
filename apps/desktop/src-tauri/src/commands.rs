@@ -266,10 +266,11 @@ pub async fn library(app: AppHandle) -> Res<Library> {
 }
 
 fn library_of(state: &AppState) -> Res<Library> {
-    // Made with the kept library locked (before the log: the only order
-    // these two are taken in), so libraries are made one at a time, each
-    // newer than the last, and a change to the log clears the kept one
-    // only after any made before it.
+    // Made with the kept library locked, so libraries are made one at a
+    // time, each newer than the last, and a change to the log clears the
+    // kept one only after any made before it. Locks are taken in one order
+    // everywhere: `running`, `library`, the log, `session`, the store's
+    // connection; `changed` is called with none of the last three held.
     let mut kept = lock(&state.library);
     let log = state.log()?;
     let st = log.read()?;
@@ -667,19 +668,21 @@ fn open_profile(
     let opened = Arc::new(Log::profile(dir, p).map_err(anyhow_err)?);
     // Swapped in only if no take started meanwhile; `running` is held
     // until the swap is done, so none starts in the old log after it.
-    let running = lock(&state.running);
-    if running.is_some() {
-        return Err(TAKE_UNDER_WAY.into());
+    {
+        let running = lock(&state.running);
+        if running.is_some() {
+            return Err(TAKE_UNDER_WAY.into());
+        }
+        // The library sent, and the session, were the other profile's (one
+        // under way stays kept in that profile). Taken in the order of
+        // `library_of`: the kept library, then the log, then the session.
+        let mut library = lock(&state.library);
+        let mut log = state.log.write().map_err(err)?;
+        *log = opened.clone();
+        *library = None;
+        *lock(&state.session) = None;
     }
-    let mut log = state.log.write().map_err(err)?;
-    *log = opened;
-    // The library sent, and the session, were the other profile's (one
-    // under way stays kept in that profile). Locks are taken log first,
-    // then session, everywhere.
-    *lock(&state.library) = None;
-    *lock(&state.session) = None;
-    drop(running);
-    list_profiles(&log)
+    list_profiles(&opened)
 }
 
 #[tauri::command]
@@ -786,18 +789,19 @@ pub async fn session_view(app: AppHandle) -> Res<Option<SessionView>> {
 pub async fn session_act(app: AppHandle, action: Action) -> Res<SessionView> {
     blocking(app, move |state| {
         let log = state.log()?;
-        let mut session = state.session.lock().map_err(err)?;
-        let s = session
-            .as_mut()
-            .ok_or("No Auto-schedule session is under way.")?;
-        // A tempo, an archive and a skip are written, and the session is
-        // kept: the writer's connection.
         let view = {
+            let mut session = state.session.lock().map_err(err)?;
+            let s = session
+                .as_mut()
+                .ok_or("No Auto-schedule session is under way.")?;
+            // A tempo, an archive and a skip are written, and the session
+            // is kept: the writer's connection.
             let st = log.write()?;
             let view = s.act(&st, at_now(), action).map_err(anyhow_err);
             view.and_then(|v| s.save(&st).map(|()| v).map_err(anyhow_err))
         };
-        // A tempo or an archive changes the library.
+        // A tempo or an archive changes the library. The session is let go
+        // of first: `library` is taken before it.
         state.changed();
         view
     })

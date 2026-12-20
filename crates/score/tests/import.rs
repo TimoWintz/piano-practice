@@ -591,6 +591,25 @@ fn a_duet_reads_repeats_endings_and_time_from_either_part() {
 }
 
 #[test]
+fn a_time_signature_changed_within_a_bar_holds_from_the_next_bar() {
+    // Bar 1 is 4/4 and changes to 3/4 after its note: bar 2 writes no
+    // time signature and is in 3/4, under every parser version.
+    let xml = one_part(&[
+        &format!(
+            "<attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>{}<attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes>",
+            pitched("C", 4, 4, "")
+        ),
+        &pitched("D", 4, 3, ""),
+        &pitched("E", 4, 3, ""),
+    ]);
+    for v in 1..=score::PARSER_VERSION {
+        let score = score::parse_musicxml_as(&xml, v).unwrap();
+        let times: Vec<_> = score.measures.iter().map(|m| m.time.beats).collect();
+        assert_eq!(times, [4, 3, 3], "parser version {v}");
+    }
+}
+
+#[test]
 fn two_one_staff_parts_are_still_one_piano() {
     let part = |id: &str, clef: &str, step: &str, octave: u8| {
         format!(
