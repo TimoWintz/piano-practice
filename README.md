@@ -18,8 +18,9 @@ There are two ways in, sharing that log:
 - the **desktop app** (`apps/desktop`): the segment on its score, Record
   with a count-in, your own grade and slips clicked on the score, then the
   report with wrong and missed notes coloured on the notation;
-- the **`piano` command line**: the same loop, plus importing scores,
-  defining segments, replay and validation.
+- the **`piano` command line**: grading takes from files, importing
+  scores, defining segments, replaying stored takes and checking the
+  evaluator. Playing on the piano is the desktop app's.
 
 ## Build
 
@@ -27,10 +28,8 @@ There are two ways in, sharing that log:
 cargo build --release
 ```
 
-The binary is `target/release/piano`. On Windows and macOS nothing else is
-needed. On Linux, live MIDI capture needs the ALSA headers (`libasound2-dev`);
-without them, build with `--no-default-features` to get everything except
-`record` and `ports`.
+The binary is `target/release/piano`. It needs nothing else on any
+platform: it reads takes from files and never opens a MIDI port.
 
 ## Install with cargo
 
@@ -60,8 +59,8 @@ Windows, see *Use*).
 
 Run the same command again to update to the latest commit, and
 `cargo uninstall piano-cli` (or `piano-desktop`) to remove one. The same
-commands work on macOS and Linux, with the Linux headers listed above and
-below.
+commands work on macOS and Linux, with the desktop app's Linux headers
+listed below.
 
 ## Desktop app
 
@@ -231,7 +230,6 @@ piano repertoire list
 piano repertoire list --level 2 --tag folk-song --sort tempo
 piano repertoire show schumann-op68-1  # its segments; --musicxml FILE writes the score
 piano repertoire add schumann-op68-1
-piano record 1 --cold --label         # count-in, play, then answer two questions
 ```
 
 Every piece has a level and tags: what it is (folk song, character piece)
@@ -246,7 +244,7 @@ the filters that are on); tap a tag to show the pieces that carry it.
 
 Each segment also gets its hand and tempo variants, numbered after all the
 segments; `piano segment list` shows them with their hands and tempo, and
-`piano record` takes their ids like any other segment's. `piano segment add`
+`piano grade` takes their ids like any other segment's. `piano segment add`
 defines them too, and logs made before variants existed get them when the
 desktop app starts.
 
@@ -309,9 +307,7 @@ session re-plans after every take.
 piano import piece.musicxml              # also .mxl; prints bars, tempo, unsupported notation
 piano bars piece.musicxml                # unfolded bar order with repeat passes
 piano segment add piece.musicxml 5-8 --name "B section" --tempo 92
-piano ports                              # list MIDI inputs and outputs
-piano record 1 --cold                    # count-in, play; ends after the last bar (or Enter)
-piano grade 1 take.json --cold           # same pipeline, from a take file
+piano grade 1 take.json --cold           # save and grade a take file, print the report
 piano replay 7                           # re-evaluate take 7 and compare with what was stored
 piano show 7                             # print the stored report
 piano takes
@@ -331,8 +327,8 @@ piano export 7 take7.json
   and its variants (`segment list --all` still shows them, and their takes
   stay), and `piano segment restore 3`, or adding the same bars again,
   brings it back. Adding the same bars again with `--name` or `--tempo`
-  sets those. Pass `--tempo` to `record` or `grade` to practise one take
-  at another tempo.
+  sets those. Pass `--tempo` to `grade` to grade one take at another
+  tempo.
 - **Repertoire updates**: when a later version of the app gives a
   repertoire segment another name or its piece another tempo, the desktop
   app (and `piano repertoire add` again) takes it, unless you set that
@@ -341,8 +337,7 @@ piano export 7 take7.json
   `%APPDATA%\piano-practice\piano.sqlite3` on Windows). Override it with
   `--db PATH` or `PIANO_DB`.
 - **Profiles**: each player on the computer has a log of their own, so
-  their pieces, segments, takes and reviews (and `piano validate`) stay
-  apart. The first profile is `piano.sqlite3`; the others are in
+  their pieces, segments, takes and reviews stay apart. The first profile is `piano.sqlite3`; the others are in
   `profiles/` beside it. `piano profile list` shows them, `piano profile
   add Anna` makes one and `piano profile rename Default Tim` renames one.
   Pass `--profile Anna` (or set `PIANO_PROFILE`) to any command to use it;
@@ -358,77 +353,10 @@ piano export 7 take7.json
 - **Thresholds**: `--thresholds file.json` overrides any of the detection and
   grading thresholds in `eval::Thresholds`. They are stored with every
   evaluation.
-- `--json` on `grade`, `record`, `check`, `replay` and `show` prints the full
+- `--json` on `grade`, `check`, `replay` and `show` prints the full
   evaluation.
 
 `piano check score.musicxml 1-4 take.json` evaluates a take without touching the log.
-
-## Recording a take
-
-`piano record SEGMENT` first says where the segment starts and which notes
-come first:
-
-```
-Segment 2: The Reaper's Song, Album for the Young op. 68 no. 18, bars 5–8, first time
-6/8 at 100 quarter notes per minute; count-in: one bar (6 beats)
-First notes at bar 5 beat 1 (pass 1): RH D4 B4 · LH G3
-Recording starts now. It ends one beat after the last bar; press Enter to end it sooner, or stop playing for 4 s.
-  1 2 3 4 5 6  play!
-End of the segment.
-```
-
-Once the MIDI input is open, it counts in one bar at the target tempo, on
-screen and with clicks sent to the piano. Start on the beat after the last
-count; if you start early, the notes are still recorded.
-
-- `--count-in N` changes the number of bars (0 for none).
-- `--click piano` (the default) plays a short high note that any digital
-  piano can sound. `--click drums` uses a General MIDI woodblock on channel
-  10, and `--click off` counts on screen only.
-- `--click-port` picks the MIDI output; by default it is the output named
-  like the input.
-- `--metronome` keeps clicking while you play, each bar in its own time
-  signature and following the score's tempo markings inside the segment
-  (the target tempo holds where the segment starts). That is guidance, so
-  the take is not a cold review.
-- `--wait` records in wait mode: each onset's keys are named and awaited
-  in turn, untimed, wrong keys are told, and the take ends after the last
-  one. It is saved ungraded and is not a cold review.
-- If the piano echoes the clicks back, they are left out of the take.
-- The take ends one beat after the segment's last bar at the target tempo,
-  timed from the beat after the count-in (with no count-in, from your first
-  note). `--keep-recording` records past it, until Enter, `--seconds` or
-  the silence timeout.
-
-### Without a piano: the computer keyboard
-
-`piano record 1 --keyboard` turns the computer keyboard into a small piano,
-to try the whole loop without MIDI. It also works in builds without the
-`live` feature.
-
-```
-Computer keyboard (AZERTY):
-     s d   g h j   l m
-    w x c v b n , ; : !  C3–E4
-     é "   ( - è   ç à
-    a z e r t y u i o p  C4–E5
-←/→ change the octave and the space bar is the sustain pedal.
-```
-
-- The keys start at the C at or below the segment's lowest note; ←/→ (or
-  ↓/↑) move them by an octave.
-- `--layout azerty` (the default), `qwerty` or `qwertz`.
-- Enter or Esc ends the take, as do the end of the segment and the silence
-  timeout; Ctrl+C cancels it.
-- Every note has velocity 80. With a MIDI output (`--click-port`, or the
-  only one there is, such as Microsoft GS Wavetable Synth on Windows), you
-  hear your notes and the count-in.
-- Note lengths need key releases. Windows reports them; elsewhere only
-  terminals with the kitty keyboard protocol do (kitty, WezTerm, foot,
-  Ghostty, Alacritty, recent iTerm2). In other terminals every note lasts
-  250 ms and the pedal toggles.
-- Takes are saved with source `keyboard`. To keep them out of your real
-  log, pass `--db scratch.sqlite3`.
 
 ## What the report contains
 
@@ -457,7 +385,7 @@ crates/practice the loop both apps share: cue, capture, saving and labelling tak
 crates/learner  learning state rebuilt from the log: FSRS, the ladder, health
 crates/planner  time-budgeted Auto-schedule sessions: what to play next, and why
 crates/schedule Auto schedule for the apps: the session wrapper, day skips, status, plan
-apps/cli        the `piano` binary
+apps/cli        the `piano` binary: take files, the log, the corpus and sweep
 apps/desktop    the desktop app: Tauri 2, TypeScript, Verovio 6.4.1 (bundled)
 corpus/         replay corpus: scores, takes, annotated cases
 repertoire/     starter pieces: Mutopia sources, MusicXML, segments, build.py
@@ -473,68 +401,22 @@ notation the levels 1–3 evaluator does not handle.
 ## Validating milestone 1
 
 Milestone 1 was done when grading from MIDI agreed with the player's own
-judgement, and that validation is complete. While it ran, the desktop app
-saved every report left alone as agreeing with the evaluator; it no longer
-does, so everyday takes add no validation data. Corrections made in a
-report are still saved, and still count in `piano validate`. The rest of
-this section describes the checks, which remain useful after a change to
-the evaluator.
+judgement, and that validation is complete; the `piano validate` command
+that ran it has been removed. Corrections made in a desktop report (your
+grade, a finding that was not a mistake, a slip the evaluator missed) are
+still saved in the event log as reviews.
 
-How the takes were reviewed:
+After a change to the evaluator, these checks remain:
 
-1. Record takes in the desktop app. The report appears straight after each
-   take.
-2. When something in the report is wrong, correct it there. Each change is
-   saved at once.
-   - **Report**, then pick the grade you would give.
-   - **✗** beside a finding means it was not a mistake.
-   - **Missed a slip?** Choose what happened, then tap the note, or the bar,
-     on the score.
-3. Run `piano validate` from the repository.
-
-Reviews go into the event log, and every fourth reviewed take is held out
-for the final check automatically. You can reopen an older take from the
-list and correct it the same way.
-
-The CLI still has the older, blind flow. **`--label`** on `record` or
-`grade` asks for your grade and the slips you noticed before the report:
-`5 wrong`, `6:1 hes`, `5.2 missed` (bar 5 on its second pass). Those
-labels count too, unless the take also has a review.
-
-**`piano validate`** prints one summary:
-
-- the controlled corpus (`corpus/`, 33 hand-written synthetic cases)
-- the synthetic sweep: every repertoire segment played with random slips
-  under steady and human timing, which must find 98% of the slips with at
-  most 0.05 false alarms per take (`piano sweep` shows the failing takes,
-  each with the commands that reproduce it)
-- the replay of every stored take, which must reproduce its stored
-  evaluation exactly
-- the grade rules: every stored grade must follow from its evaluation's
-  findings and metrics
-- agreement on the tuning takes, each figure against its acceptance
-  threshold:
-  - grades that match yours, for information only: milestone 1 checks
-    that grades follow the rules, and milestone 4 judges the rules by how
-    well grades predict later attempts;
-  - your slips that were found (the findings you kept, plus the ones you
-    added);
-  - false alarms per take (findings you marked as not a mistake, or that are
-    not among your slips)
-- every take where you and the evaluator differ, and what to do next
-
-Try other grading thresholds on the tuning takes with
-`piano validate --thresholds t.json`; the synthetic sweep grades with them
-too (`piano sweep --thresholds t.json` on its own). When the tuning takes pass and at
-least 3 takes are held out, run `piano validate --final` once. It opens the
-held-out takes and gives the verdict for moving on to scheduling. Every run
-is recorded, and a later final check says it is no longer blind.
-
-The default acceptance thresholds: at least 8 tuning and 3 held-out takes,
-85% of your slips found, and at most 0.5 false alarms
-per take. Change them with `--acceptance a.json` (fields
-`min_tuning_takes`, `min_held_out_takes`, `event_recall`,
-`unnoted_findings_per_take`, `beat_tolerance`), but before the final check.
+- `piano corpus`: the controlled corpus (`corpus/`, hand-written synthetic
+  cases), each with its expected outcome and findings
+- `piano sweep`: every repertoire segment played with random slips under
+  steady and human timing, which must find 98% of the slips with at most
+  0.05 false alarms per take; it shows the failing takes, each with the
+  commands that reproduce it. `piano sweep --thresholds t.json` tries
+  other grading thresholds
+- `piano replay TAKE`: re-evaluates a stored take and compares it with
+  its stored evaluation (`--append` stores the new one)
 
 `cargo test` runs the unit tests, the corpus and the replay checks end to
 end. See [corpus/README.md](corpus/README.md) for the controlled case

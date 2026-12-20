@@ -264,7 +264,7 @@ export function reportDraft(): ReportDraft {
 
 /**
  * Report: the grade the player would give (saved at once as a correction,
- * as `piano validate` reads them), a comment, and a button that writes the
+ * kept in the event log as a review), a comment, and a button that writes the
  * take, its report and both to a text file.
  */
 export function reportSection(p: Extract<Phase, { kind: "report" }>, grade: string): Node[] {

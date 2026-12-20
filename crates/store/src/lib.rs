@@ -171,7 +171,7 @@ CREATE INDEX IF NOT EXISTS takes_by_day ON takes(score_revision, practice_day);
 CREATE INDEX IF NOT EXISTS evaluations_by_take ON evaluations(take_id);
 
 -- The player's own judgement of a take, given before seeing the report
--- (milestone 1 validation, with the CLI's --label).
+-- (milestone 1 validation, with the CLI's former --label).
 CREATE TABLE IF NOT EXISTS player_labels (
     id          INTEGER PRIMARY KEY,
     take_id     INTEGER NOT NULL UNIQUE REFERENCES takes(id),

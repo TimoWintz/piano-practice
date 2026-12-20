@@ -314,7 +314,7 @@ mod tests {
             .pdf_url
             .unwrap()
             .contains("schumann-op68-18-moissonneurs-a4.pdf"));
-        assert!(v.cue.lines()[2].starts_with("First notes at bar 5 beat 1"));
+        assert!(v.cue.first.unwrap().position.starts_with("bar 5 beat 1"));
 
         // The whole piece: 36 written bars, the repeated ones (1-8) with two
         // passes.

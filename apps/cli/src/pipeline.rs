@@ -248,7 +248,6 @@ pub fn save_and_report(
     segment_id: i64,
     raw: RawTake,
     source: &str,
-    guidance: store::Guidance,
     opts: &TakeOpts,
 ) -> Result<()> {
     let saved = save_take(
@@ -259,14 +258,11 @@ pub fn save_and_report(
             cold: opts.cold,
             tempo: opts.tempo,
             thresholds: load_thresholds(opts.thresholds.as_deref())?,
-            guidance,
+            guidance: store::Guidance::None,
             source: source.to_string(),
         },
     )?;
     let e = &saved.evaluation;
-    if opts.label {
-        crate::validate::ask_label(st, saved.take_id, e)?;
-    }
     if opts.json {
         println!(
             "{}",

@@ -184,31 +184,6 @@ pub enum CaptureEvent {
     },
 }
 
-impl CaptureEvent {
-    /// What a terminal says of a wait-mode event: the keys expected next
-    /// (once per onset), a wrong key, or the end reached.
-    pub fn wait_line(&self) -> Option<String> {
-        let names = |ps: &[u8]| {
-            ps.iter()
-                .map(|&p| score::pitch_name(p))
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        match self {
-            CaptureEvent::WaitFor {
-                index,
-                of,
-                pitches,
-                heard,
-                ..
-            } if heard.is_empty() => Some(format!("{}/{of}: {}", index + 1, names(pitches))),
-            CaptureEvent::WrongKey { pitch, .. } => Some(format!("  not {}", names(&[*pitch]))),
-            CaptureEvent::Completed => Some("Played through.".into()),
-            _ => None,
-        }
-    }
-}
-
 /// Drop our own clicks if the piano echoed them back to its output: note
 /// messages on the click's channel and key within 300 ms after a click.
 /// Returns how many echoed clicks were removed.

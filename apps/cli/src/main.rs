@@ -1,21 +1,18 @@
-//! `piano`: the milestone 1 command-line loop.
+//! `piano`: a headless tool for development and evaluator QA.
 //!
-//! Load a MusicXML piece, pick a segment, capture or replay a take, print a
-//! report that locates errors by bar, beat and repeat pass, and keep the take
-//! and its evaluation in the SQLite event log. From milestone 2, inspect
-//! Auto schedule: `piano status`, `piano plan` and `piano piece status`.
+//! Load a MusicXML piece, grade or replay a take from a file, print a report
+//! that locates errors by bar, beat and repeat pass, and inspect the SQLite
+//! event log and the Auto schedule (`piano status`, `piano plan`). Synthetic
+//! takes, the replay corpus and the sweep check the evaluator. Playing on
+//! the piano is the desktop app's.
 
 mod auto;
 mod corpus;
 mod grade_rules;
-mod input;
-mod keyboard;
-mod live;
 mod pipeline;
 mod repertoire;
 mod sweep;
 mod synth;
-mod validate;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -40,6 +37,8 @@ struct Cli {
     command: Command,
 }
 
+// Parsed once per run, so the size of its largest variant does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum Command {
     /// Import a MusicXML (.musicxml, .xml or .mxl) score
@@ -55,17 +54,7 @@ enum Command {
     /// Pieces that come with the app, with segments already defined
     #[command(subcommand)]
     Repertoire(RepertoireCmd),
-    /// List MIDI input and output ports
-    Ports,
-    /// Capture a take from the piano after a count-in, save it and print the report
-    Record {
-        segment: i64,
-        #[command(flatten)]
-        rec: live::RecordArgs,
-        #[command(flatten)]
-        opts: TakeOpts,
-    },
-    /// Save a take from a file through the same pipeline and print the report
+    /// Save a take file, grade it and print the report
     Grade {
         segment: i64,
         take: PathBuf,
@@ -122,9 +111,6 @@ enum Command {
     /// Grade random slips injected into every repertoire segment, under
     /// steady and human timing, and measure what is found
     Sweep(sweep::SweepArgs),
-    /// Run every milestone 1 check: corpus, replay of stored takes, and
-    /// agreement with your labelled takes
-    Validate(validate::ValidateArgs),
     /// Players on this computer, each with the pieces and segments they
     /// added and their own takes
     #[command(subcommand)]
@@ -263,10 +249,6 @@ pub struct TakeOpts {
     /// Grading thresholds as JSON (default: built in)
     #[arg(long)]
     thresholds: Option<PathBuf>,
-    /// Before the report, give your own grade and the slips you noticed, to
-    /// validate the evaluator (see `piano validate`)
-    #[arg(long)]
-    label: bool,
     #[arg(long)]
     json: bool,
 }
@@ -393,25 +375,6 @@ fn run(cli: Cli) -> Result<()> {
             all,
             ref filter,
         }) => repertoire::add(&open()?, ids, all, filter),
-        Command::Ports => ports(),
-        Command::Record {
-            segment,
-            ref rec,
-            ref opts,
-        } => {
-            let mut st = open()?;
-            let l = pipeline::load_segment(&st, segment)?;
-            // Check the tempo before playing, not after.
-            let target = pipeline::valid_tempo(opts.tempo.unwrap_or(l.row.target_bpm))?;
-            let cue = practice::cue::cue(&l, target, rec.count_in());
-            let (raw, source) = if rec.keyboard {
-                (keyboard::record(&cue, rec)?, "keyboard")
-            } else {
-                (record(&cue, rec)?, "live")
-            };
-            let guidance = rec.settings().guidance();
-            pipeline::save_and_report(&mut st, segment, raw, source, guidance, opts)
-        }
         Command::Grade {
             segment,
             ref take,
@@ -423,7 +386,6 @@ fn run(cli: Cli) -> Result<()> {
                 segment,
                 raw,
                 &take.display().to_string(),
-                store::Guidance::None,
                 opts,
             )
         }
@@ -459,52 +421,10 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Corpus { ref dir } => {
-            if !corpus::run(dir, false)?.failed.is_empty() {
-                std::process::exit(1);
-            }
-            Ok(())
-        }
-        Command::Validate(ref args) => {
-            if !validate::run(&open()?, args)? {
+            if !corpus::run(dir)?.failed.is_empty() {
                 std::process::exit(1);
             }
             Ok(())
         }
     }
-}
-
-#[cfg(feature = "live")]
-fn ports() -> Result<()> {
-    let names = midi_io::live::list_inputs()?;
-    if names.is_empty() {
-        println!("No MIDI inputs found. Connect the piano over USB and try again.");
-    } else {
-        println!("Inputs (--port):");
-    }
-    for (i, n) in names.iter().enumerate() {
-        println!("  {i}: {n}");
-    }
-    let outs = midi_io::live::list_outputs()?;
-    if !outs.is_empty() {
-        println!("Outputs, for the count-in clicks (--click-port):");
-    }
-    for (i, n) in outs.iter().enumerate() {
-        println!("  {i}: {n}");
-    }
-    Ok(())
-}
-
-#[cfg(not(feature = "live"))]
-fn ports() -> Result<()> {
-    anyhow::bail!("this build has no live MIDI support (built without the `live` feature)")
-}
-
-#[cfg(feature = "live")]
-fn record(cue: &practice::cue::Cue, args: &live::RecordArgs) -> Result<midi_io::RawTake> {
-    live::record(cue, args)
-}
-
-#[cfg(not(feature = "live"))]
-fn record(_: &practice::cue::Cue, _: &live::RecordArgs) -> Result<midi_io::RawTake> {
-    anyhow::bail!("this build has no live MIDI support (built without the `live` feature); `--keyboard` still works")
 }
