@@ -126,6 +126,7 @@ fn input(takes: Vec<T>) -> Input {
     Input {
         items: items(),
         pieces: [(PIECE.to_string(), PieceStatus::Active)].into(),
+        piece_order: vec![PIECE.to_string()],
         takes: takes.into_iter().map(|t| t.0).collect(),
         corrections: BTreeMap::new(),
     }
@@ -747,6 +748,7 @@ fn a_segment_without_variants_climbs_only_itself() {
     let input = Input {
         items: vec![def(SEG, ItemKind::Segment, None, TOP)],
         pieces: [(PIECE.to_string(), PieceStatus::Active)].into(),
+        piece_order: vec![PIECE.to_string()],
         takes: vec![
             take(1, SEG, 1, 0, Some(Again)).cold().left_errors(3).0,
             take(2, SEG, 1, 1, Some(Good)).0,
@@ -918,4 +920,35 @@ fn a_correction_counts_only_for_a_graded_take_and_rebuilds_the_same() {
     );
     assert_eq!(forward, backward);
     assert_eq!(forward.item(SEG).unwrap().last_review.unwrap().rating, Hard);
+}
+
+#[test]
+fn acquired_on_records_only_acquisition_entry_and_piece_order_follows_input() {
+    // Clean cold probe: straight to retention, never entered acquisition.
+    let clean_probe = state(vec![take(1, SEG, 1, 0, Some(Good)).cold()], 1);
+    assert_eq!(clean_probe.started_on, Some(day(1)));
+    assert_eq!(clean_probe.acquired_on, None);
+
+    // Failed cold probe: enters acquisition on day 1, keeps acquired_on
+    // even after graduating on day 2.
+    let acq = state(
+        vec![
+            take(1, SEG, 1, 0, Some(Hard)).cold(),
+            take(2, SEG, 1, 5, Some(Good)),
+            take(3, SEG, 2, 0, Some(Good)),
+        ],
+        2,
+    );
+    assert!(acq.graduated());
+    assert_eq!(acq.started_on, Some(day(1)));
+    assert_eq!(acq.acquired_on, Some(day(1)));
+
+    // Library piece order follows Input::piece_order.
+    let mut inp = input(Vec::new());
+    inp.piece_order = vec!["z".into(), "a".into(), "m".into()];
+    let l = rebuild(&inp, at(1));
+    assert_eq!(l.piece_order("z"), 0);
+    assert_eq!(l.piece_order("a"), 1);
+    assert_eq!(l.piece_order("m"), 2);
+    assert_eq!(l.piece_order("unknown"), usize::MAX);
 }

@@ -83,19 +83,18 @@ fn new_segments_are_capped_per_piece_and_day() {
     let mut sim = Sim::new();
     sim.piece("a", PieceStatus::Active, 8, false);
     sim.piece("b", PieceStatus::Active, 8, false);
-    // Every probe is Hard, so every new segment stays in acquisition.
+    // Every probe is Hard, so every new segment enters acquisition.
     let steps = sim.session(30.0, |_, s| {
         Some(if s.kind == Kind::Probe { Hard } else { Good })
     });
     let probes: Vec<&PlanStep> = steps.iter().filter(|s| s.kind == Kind::Probe).collect();
     assert_eq!(probes.len(), tuning::NEW_PER_DAY);
     let pieces: BTreeSet<&str> = probes.iter().map(|s| s.piece.as_str()).collect();
-    assert_eq!(pieces.len(), 2, "new material is spread over pieces");
-    for piece in ["a", "b"] {
-        assert!(
-            probes.iter().filter(|s| s.piece == piece).count() <= tuning::NEW_PER_PIECE_PER_DAY
-        );
-    }
+    assert_eq!(
+        pieces,
+        BTreeSet::from(["a"]),
+        "new material stays on the open piece until exhausted"
+    );
 }
 
 #[test]
@@ -413,7 +412,11 @@ fn acquisition_blocks_rotate_after_four_takes() {
     let steps = sim.session(30.0, |_, s| {
         Some(if s.kind == Kind::Probe { Again } else { Hard })
     });
-    let runs = runs(&steps);
+    let acq: Vec<PlanStep> = steps
+        .into_iter()
+        .filter(|s| s.kind == Kind::Acquisition)
+        .collect();
+    let runs = runs(&acq);
     assert!(
         runs.iter()
             .all(|&(_, n)| n <= tuning::MAX_BLOCK_TAKES as usize),
@@ -734,14 +737,14 @@ fn a_session_across_4_am_keeps_its_day() {
     }
     // The caps hold for the session's day.
     let probes = steps.iter().filter(|s| s.kind == Kind::Probe).count();
-    let started_day1 = sim
+    let acquired_day1 = sim
         .learner()
         .items()
-        .filter(|i| i.started_on == Some(day(1)))
+        .filter(|i| i.acquired_on == Some(day(1)))
         .count();
     assert!(
-        started_day1 <= tuning::NEW_PER_DAY,
-        "{started_day1} started on day 1"
+        acquired_day1 <= tuning::NEW_PER_DAY,
+        "{acquired_day1} entered acquisition on day 1"
     );
     assert_eq!(
         probes, 0,
@@ -922,10 +925,12 @@ fn the_new_segment_extra_is_next_in_score_order() {
     let mut sim = Sim::new();
     let p = sim.piece("p", PieceStatus::Active, 5, false);
     let segs = sim.pieces[p].segments.clone();
-    // Today's two new segments, both clean probes straight into retention.
-    learnt(&mut sim, segs[0], 1);
-    learnt(&mut sim, segs[1], 1);
-    let mut s = run_dry(&mut sim, 15.0);
+    // Today's two new segments entered acquisition and were skipped for
+    // today, so the session runs dry while unseen segments remain.
+    sim.take(segs[0], Some(Hard), true, Guidance::None);
+    sim.take(segs[1], Some(Hard), true, Guidance::None);
+    let mut s = Session::new(15.0, sim.now).with_skipped([segs[0], segs[1]]);
+    assert_eq!(next(&sim, &mut s), None);
     assert_eq!(s.ended(), Some(planner::End::NothingToOffer));
     let l = sim.learner();
     let extras = s.extras(&l);
@@ -1083,4 +1088,131 @@ fn a_session_that_ran_dry_looks_again_after_a_replan() {
     sim.status(0, PieceStatus::Active);
     s.replan();
     assert_eq!(next(&sim, &mut s).unwrap().kind, Kind::Probe);
+}
+
+#[test]
+fn clean_cold_probes_do_not_burn_daily_cap_and_exhaust_easy_piece() {
+    let mut sim = Sim::new();
+    let easy = sim.piece("easy", PieceStatus::Active, 4, false);
+    let hard = sim.piece("hard", PieceStatus::Active, 4, false);
+    let easy_segs = sim.pieces[easy].segments.clone();
+    let hard_segs = sim.pieces[hard].segments.clone();
+
+    // Every segment of `easy` passes on the first cold probe (`Good`);
+    // `hard`'s probes are `Hard` (entering acquisition).
+    let steps = sim.session(30.0, |_, s| {
+        if s.kind == Kind::Probe && s.piece == "easy" {
+            Some(Good)
+        } else {
+            Some(Hard)
+        }
+    });
+    let probes: Vec<i64> = steps
+        .iter()
+        .filter(|s| s.kind == Kind::Probe)
+        .map(|s| s.base_id)
+        .collect();
+    // All 4 segments of `easy` probed first in score order, then NEW_PER_DAY
+    // segments of `hard` entered acquisition.
+    let mut expected = easy_segs.clone();
+    expected.extend(&hard_segs[..tuning::NEW_PER_DAY]);
+    assert_eq!(probes, expected);
+    let l = sim.learner();
+    for &seg in &easy_segs {
+        assert!(l.item(seg).unwrap().graduated());
+        assert_eq!(l.item(seg).unwrap().acquired_on, None);
+    }
+    for &seg in &hard_segs[..tuning::NEW_PER_DAY] {
+        assert_eq!(l.item(seg).unwrap().regime, Regime::Acquisition);
+        assert_eq!(l.item(seg).unwrap().acquired_on, Some(day(1)));
+    }
+}
+
+#[test]
+fn new_piece_waits_until_open_piece_is_exhausted_for_today() {
+    let mut sim = Sim::new();
+    let a = sim.piece("a", PieceStatus::Active, 2, false);
+    let b = sim.piece("b", PieceStatus::Active, 2, false);
+    let sa = sim.pieces[a].segments.clone();
+    let sb = sim.pieces[b].segments.clone();
+
+    // Piece a: seg 0 passed cold probe; seg 1 is in acquisition and NOT yet
+    // clean today. Piece a has no unseen segments left, but still has
+    // unfinished acquisition work today, so piece b must not open yet.
+    learnt(&mut sim, sa[0], 1);
+    sim.take(sa[1], Some(Hard), true, Guidance::None);
+    let mut s = Session::new(15.0, sim.now);
+    let step = next(&sim, &mut s).unwrap();
+    assert_eq!(step.piece, "a");
+    assert_eq!(step.kind, Kind::Acquisition);
+
+    // Even if we finish several blocks on sa[1] without getting it clean
+    // today, piece b stays closed.
+    let steps = sim.session(10.0, |_, _| Some(Hard));
+    assert!(
+        steps.iter().all(|s| s.piece == "a"),
+        "b should not open while a still has unfinished acquisition today: {steps:?}"
+    );
+
+    // Once sa[1] gets its clean take today (1 of 2 clean days), piece a has
+    // no unseen segments and no unfinished acquisition left for today: b opens.
+    sim.take(sa[1], Some(Good), false, Guidance::None);
+    let mut s = Session::new(15.0, sim.now);
+    let step = next(&sim, &mut s).unwrap();
+    assert_eq!((step.kind, step.base_id), (Kind::Probe, sb[0]));
+}
+
+#[test]
+fn brand_new_pieces_open_in_library_order() {
+    let mut sim = Sim::new();
+    // Reverse alphabetical names: library order must beat name/hash order.
+    let first = sim.piece("z-first", PieceStatus::Active, 2, false);
+    sim.piece("m-second", PieceStatus::Active, 2, false);
+    sim.piece("a-third", PieceStatus::Active, 2, false);
+    let mut s = Session::new(15.0, sim.now);
+    let step = next(&sim, &mut s).unwrap();
+    assert_eq!(step.kind, Kind::Probe);
+    assert_eq!(step.base_id, sim.pieces[first].segments[0]);
+}
+
+#[test]
+fn multiple_already_open_pieces_finish_closest_first() {
+    let mut sim = Sim::new();
+    let long = sim.piece("long", PieceStatus::Active, 5, false);
+    let almost = sim.piece("almost", PieceStatus::Active, 2, false);
+    let untouched = sim.piece("untouched", PieceStatus::Active, 2, false);
+
+    // Both `long` (4 unseen left) and `almost` (1 unseen left) were already
+    // started; `untouched` was not.
+    let long_seg = sim.pieces[long].segments[0];
+    let almost_seg = sim.pieces[almost].segments[0];
+    learnt(&mut sim, long_seg, 1);
+    learnt(&mut sim, almost_seg, 1);
+    sim.go_to_day(2);
+
+    let mut s = Session::new(15.0, sim.now);
+    let step = next(&sim, &mut s).unwrap();
+    // `almost` has fewer unseen segments left, so it finishes before `long`,
+    // and `untouched` is not opened.
+    assert_eq!(step.kind, Kind::Probe);
+    assert_eq!(step.base_id, sim.pieces[almost].segments[1]);
+    assert_ne!(step.piece, sim.pieces[untouched].name);
+}
+
+#[test]
+fn failing_probe_gets_a_ladder_block_before_probing_next_segment() {
+    let mut sim = Sim::new();
+    let p = sim.piece("a", PieceStatus::Active, 4, false);
+    let segs = sim.pieces[p].segments.clone();
+    let mut s = Session::new(15.0, sim.now);
+    let first = next(&sim, &mut s).unwrap();
+    assert_eq!((first.kind, first.base_id), (Kind::Probe, segs[0]));
+    // Bomb the probe (Again -> enters ladder at 60%).
+    sim.play(&mut s, &first, Some(Again));
+    let second = next(&sim, &mut s).unwrap();
+    assert_eq!(
+        (second.kind, second.base_id),
+        (Kind::Acquisition, segs[0]),
+        "work on the segment that just failed its probe before probing the next one"
+    );
 }

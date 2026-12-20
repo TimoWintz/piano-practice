@@ -77,8 +77,12 @@ pub fn gather(st: &Store) -> Result<Input> {
             })
         })
         .collect();
-    let pieces = st
-        .pieces()?
+    let piece_rows = st.pieces()?;
+    let piece_order = piece_rows
+        .iter()
+        .map(|p| p.score_revision.clone())
+        .collect();
+    let pieces = piece_rows
         .into_iter()
         .map(|p| (p.score_revision, p.status))
         .collect();
@@ -130,6 +134,7 @@ pub fn gather(st: &Store) -> Result<Input> {
     Ok(Input {
         items,
         pieces,
+        piece_order,
         takes,
         corrections,
     })

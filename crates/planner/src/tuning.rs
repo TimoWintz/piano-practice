@@ -47,11 +47,13 @@ pub const MAX_REVIEWS_IN_A_ROW: usize = 3;
 
 // ---------------------------------------------------------------- new material
 
-/// Brand-new segments started per practice day in each Active piece, in
-/// score order.
+/// Brand-new segments entering acquisition per practice day in each Active
+/// piece, in score order. Cold probes passed `Good`/`Easy` on the first go
+/// enter retention directly and do not count against this cap.
 pub const NEW_PER_PIECE_PER_DAY: usize = 2;
 
-/// Brand-new segments started per practice day, all pieces together.
+/// Brand-new segments entering acquisition per practice day, all pieces
+/// together. Cold probes passed `Good`/`Easy` on the first go do not count.
 pub const NEW_PER_DAY: usize = 2;
 
 /// Segments on the acquisition ladder at once, all Active pieces together:
@@ -92,8 +94,11 @@ pub const STALE_BOOST_MAX_DAYS: i64 = 7;
 /// benefit for the rest of the day.
 pub const CLEAN_TODAY: f64 = 0.2;
 
-/// The benefit of starting a new segment (its cold probe).
-pub const NEW_SEGMENT_BENEFIT: f64 = 0.15;
+/// The benefit of starting a new segment (its cold probe): kept below a
+/// fresh acquisition block's rate so a segment that just failed its probe
+/// gets a ladder block before probing the next segment, while still
+/// rotating in right after a block finishes.
+pub const NEW_SEGMENT_BENEFIT: f64 = 0.12;
 
 /// The benefit of a repair mini-block after a lapse today: high, so it
 /// follows the lapse at once.

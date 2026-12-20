@@ -79,6 +79,7 @@ impl Sim {
     /// score order, so score order is not id order.
     pub fn piece(&mut self, name: &str, status: PieceStatus, n: usize, chain: bool) -> usize {
         self.input.pieces.insert(name.into(), status);
+        self.input.piece_order.push(name.into());
         let mut segments = Vec::new();
         for i in (0..n).rev() {
             let id = self.id();

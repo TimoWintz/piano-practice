@@ -64,11 +64,14 @@
 //!   gained or [`tuning::MAX_AGAINS_IN_ROW`] `Again`s in a row; then the
 //!   planner rotates to another item, preferably of another piece.
 //! - New segments start in score order, at most
-//!   [`tuning::NEW_PER_PIECE_PER_DAY`] a day in each Active piece and
-//!   [`tuning::NEW_PER_DAY`] in all, and none while
-//!   [`tuning::MAX_ACQUIRING`] segments are being learnt. The next one comes
-//!   from the Active piece with the least on its ladder, then the one that
-//!   started something longest ago, so every piece gets its turn.
+//!   [`tuning::NEW_PER_PIECE_PER_DAY`] entering acquisition a day in each
+//!   Active piece and [`tuning::NEW_PER_DAY`] in all (cold probes passed
+//!   `Good`/`Easy` on the first go enter retention directly and do not count
+//!   against the daily cap), and none while [`tuning::MAX_ACQUIRING`]
+//!   segments are being learnt. New segments come from already-open Active
+//!   pieces first (closest to finishing, then library order), and a
+//!   brand-new Active piece is only opened once open pieces have no unseen
+//!   segments or unfinished acquisition work left for today.
 
 pub mod tuning;
 
@@ -652,40 +655,35 @@ impl Session {
             )
     }
 
-    /// The new segment to start, if any: the next in score order of the
-    /// Active piece with the least on its ladder, then the one that started
-    /// something longest ago, so every piece gets its turn. With `caps`,
-    /// within the daily and concurrent caps on new material; without, one
-    /// more beyond them (an extra).
+    /// The new segment to start, if any: in score order from an already-open
+    /// Active piece first (fewest unseen segments left, then library order),
+    /// opening a brand-new Active piece in library order only once no open
+    /// piece still has unseen segments or unfinished acquisition work for
+    /// today. With `caps`, within the daily cap on segments entering
+    /// acquisition (clean `Good`/`Easy` cold probes do not count) and the
+    /// concurrent acquisition cap; without, one more beyond them (an extra).
     fn next_new(&self, l: &Learner, caps: bool) -> Option<i64> {
         let today = self.today(l);
-        let acquiring = |piece: Option<&str>| {
-            l.items()
-                .filter(|i| {
-                    i.regime == Regime::Acquisition
-                        && !i.archived
-                        && l.piece_status(&i.piece) == PieceStatus::Active
-                        && piece.is_none_or(|p| i.piece == p)
-                })
-                .count()
-        };
-        let started = |piece: &str| {
-            l.items()
-                .filter(|i| i.kind == ItemKind::Segment && i.piece == piece)
-                .filter_map(|i| i.started_on)
-                .max()
-        };
+        let acquiring = l
+            .items()
+            .filter(|i| {
+                i.regime == Regime::Acquisition
+                    && !i.archived
+                    && l.piece_status(&i.piece) == PieceStatus::Active
+            })
+            .count();
         let new_today = |piece: Option<&str>| {
             l.items()
                 .filter(|i| {
                     i.kind == ItemKind::Segment
-                        && i.started_on == Some(today)
+                        && !i.archived
+                        && i.acquired_on == Some(today)
                         && l.piece_status(&i.piece) == PieceStatus::Active
                         && piece.is_none_or(|p| i.piece == p)
                 })
                 .count()
         };
-        if caps && (acquiring(None) >= MAX_ACQUIRING || new_today(None) >= NEW_PER_DAY) {
+        if caps && (acquiring >= MAX_ACQUIRING || new_today(None) >= NEW_PER_DAY) {
             return None;
         }
         let pieces: BTreeSet<&str> = l
@@ -693,11 +691,60 @@ impl Session {
             .filter(|i| l.piece_status(&i.piece) == PieceStatus::Active)
             .map(|i| i.piece.as_str())
             .collect();
-        pieces
-            .into_iter()
+        let is_started = |piece: &str| {
+            l.items().any(|i| {
+                i.kind == ItemKind::Segment
+                    && !i.archived
+                    && i.piece == piece
+                    && i.regime != Regime::Unseen
+            })
+        };
+        let unseen_count = |piece: &str| {
+            l.items()
+                .filter(|i| i.piece == piece && i.probe_pending() && self.schedulable(l, i))
+                .count()
+        };
+        let has_unfinished_today = |piece: &str| {
+            l.items().any(|i| {
+                i.kind == ItemKind::Segment
+                    && i.piece == piece
+                    && self.schedulable(l, i)
+                    && i.regime == Regime::Acquisition
+                    && !i.clean_days.contains(&today)
+            })
+        };
+
+        // 1. Continue already-open pieces that still have unseen segments.
+        let from_open = pieces
+            .iter()
+            .copied()
+            .filter(|p| is_started(p))
             .filter(|p| !caps || new_today(Some(p)) < NEW_PER_PIECE_PER_DAY)
             .filter_map(|p| Some((p, self.first_new_of_piece(l, p)?)))
-            .min_by_key(|(p, _)| (acquiring(Some(p)), started(p), new_today(Some(p)), *p))
+            .min_by_key(|(p, _)| (unseen_count(p), l.piece_order(p), *p))
+            .map(|(_, id)| id);
+        if from_open.is_some() {
+            return from_open;
+        }
+
+        // 2. Do not open a brand-new piece while an open piece still has
+        //    unseen segments (e.g. capped per piece) or unfinished
+        //    acquisition work today.
+        if caps
+            && pieces.iter().any(|p| {
+                is_started(p)
+                    && (has_unfinished_today(p) || self.first_new_of_piece(l, p).is_some())
+            })
+        {
+            return None;
+        }
+
+        // 3. Open the next unstarted Active piece in library order.
+        pieces
+            .into_iter()
+            .filter(|p| !is_started(p))
+            .filter_map(|p| Some((p, self.first_new_of_piece(l, p)?)))
+            .min_by_key(|(p, _)| (l.piece_order(p), *p))
             .map(|(_, id)| id)
     }
 
