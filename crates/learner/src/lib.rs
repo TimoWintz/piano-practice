@@ -143,6 +143,17 @@ impl Bars {
     }
 }
 
+/// Whether two items of one piece play some of the same bars: the same
+/// written measures, as `practice::history` folds the passes of a repeat
+/// together. Where either's written measures are not known (empty), their
+/// unfolded bars stand in.
+pub fn share_bars(a: Bars, a_written: &[usize], b: Bars, b_written: &[usize]) -> bool {
+    if a_written.is_empty() || b_written.is_empty() {
+        return a.overlaps(b);
+    }
+    a_written.iter().any(|m| b_written.binary_search(m).is_ok())
+}
+
 /// An item of the log as the learner needs it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemDef {
@@ -159,6 +170,9 @@ pub struct ItemDef {
     pub prerequisites: Vec<i64>,
     /// The unfolded measures it covers.
     pub bars: Bars,
+    /// The written measures it plays, ascending, each once (see
+    /// [`share_bars`]); empty if not known.
+    pub written: Vec<usize>,
 }
 
 /// A take as the learner needs it, its cold-review decision and credit
@@ -175,6 +189,10 @@ pub struct TakeRecord {
     pub guidance: Guidance,
     /// Played to the end of its item: how a wait-mode pass is complete.
     pub reached_end: bool,
+    /// Whether it reached any of the item's material. A take abandoned
+    /// before its first note, or that captured nothing, did not: it warms
+    /// nothing up and starts nothing.
+    pub played: bool,
     pub cold_review: bool,
     pub credit: Vec<IndirectCredit>,
     /// Wrong and missed notes in each hand.
@@ -285,8 +303,9 @@ pub struct Repair {
 }
 
 /// The latest take that played part of an item's material without playing
-/// the item or one of its variants: a chain's take crediting its segments,
-/// a segment's crediting its chain.
+/// the item or one of its variants, and passed at full tempo in both hands,
+/// unguided: a chain's take crediting its segments, a segment's crediting
+/// its chain.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Credit {
     pub take_id: i64,
@@ -309,6 +328,10 @@ pub struct ItemState {
     pub archived: bool,
     /// The unfolded measures it covers: its place in the score.
     pub bars: Bars,
+    /// The written measures it plays, ascending, each once; empty if not
+    /// known.
+    #[serde(default)]
+    pub written: Vec<usize>,
     pub regime: Regime,
     /// In acquisition, the ladder step to practise.
     pub step: Option<Step>,
@@ -334,9 +357,9 @@ pub struct ItemState {
     /// An `Again` at 60 % suggests wait mode, until a completed wait-mode
     /// pass or a timed pass.
     pub wait_suggested: bool,
-    /// Takes of it or its variants.
+    /// Takes of it or its variants that played some of it.
     pub takes: u32,
-    /// The latest take of it or its variants.
+    /// The latest of those takes.
     pub last_played: Option<DateTime<Utc>>,
     /// The practice day of that take.
     pub last_day: Option<NaiveDate>,
@@ -347,6 +370,8 @@ pub struct ItemState {
     /// of its timed takes and its variants' played to the end, each scaled
     /// to full tempo.
     pub take_secs: Option<f64>,
+    /// The last pass, at full tempo in both hands and unguided, of another
+    /// item that played some of this one's material.
     pub last_credit: Option<Credit>,
     /// Whether any of its material was played today, directly or as part
     /// of another item: if so, a take of it today cannot be a cold review.
@@ -391,6 +416,7 @@ impl ItemState {
             piece: def.piece.clone(),
             archived: def.archived,
             bars: def.bars,
+            written: def.written.clone(),
             regime: Regime::Unseen,
             step: None,
             memory: None,
@@ -668,24 +694,43 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
         let Some((base, step)) = base_step else {
             continue;
         };
+        // Only a pass at full tempo in both hands, unguided, stands in for
+        // a review of the material it covers. Any take plays it, though.
+        let credits = step == Step::TOP
+            && t.guidance == Guidance::None
+            && t.rating.is_some_and(|r| r != Rating::Again);
         for c in t
             .credit
             .iter()
-            .filter(|c| c.item_id != base && c.share > 0.0)
+            .filter(|c| t.played && c.item_id != base && c.share > 0.0)
         {
             if let Some(other) = items.get_mut(&c.item_id) {
-                other.last_credit = Some(Credit {
-                    take_id: t.take_id,
-                    via: t.item_id,
-                    at: t.at,
-                    day: t.day,
-                    share: c.share,
-                    rating: t.rating,
-                });
+                if credits {
+                    other.last_credit = Some(Credit {
+                        take_id: t.take_id,
+                        via: t.item_id,
+                        at: t.at,
+                        day: t.day,
+                        share: c.share,
+                        rating: t.rating,
+                    });
+                }
                 other.played_today |= t.day == at.today;
             }
         }
+        // Whether a chain's parts have all graduated by this take.
+        let parts_ready = prerequisites.get(&base).is_some_and(|parts| {
+            parts
+                .iter()
+                .all(|p| items.get(p).is_none_or(|i| i.archived || i.graduated()))
+        });
         let item = items.get_mut(&base).expect("variants point at items");
+        if !t.played {
+            // Nothing was played: nothing is warmed up, started or learnt,
+            // and it is not a take of the item (the planner counts a
+            // segment's first take, cold, as its probe).
+            continue;
+        }
         item.takes += 1;
         item.last_played = Some(t.at);
         item.last_day = Some(t.day);
@@ -702,7 +747,12 @@ pub fn rebuild(input: &Input, at: At) -> Learner {
         item.played_today |= t.day == at.today;
         match item.kind {
             ItemKind::Chain => {
-                if step == Step::TOP && t.cold_review {
+                // Before its parts have graduated, a chain played in Free
+                // play starts its memory only on a pass: a failed take
+                // shows it is not learnt, and must not unlock it.
+                let passed = t.rating.is_some_and(|r| r != Rating::Again);
+                let starts = parts_ready || item.memory.is_some() || passed;
+                if step == Step::TOP && t.cold_review && starts {
                     review(&fsrs, item, t);
                 }
             }
@@ -827,6 +877,10 @@ fn segment_take(
             // A capture failure says nothing.
             return;
         }
+        if t.guidance == Guidance::Wait && !t.reached_end {
+            // Nor does a wait-mode pass left unfinished, as on the ladder.
+            return;
+        }
         item.regime = Regime::Acquisition;
         item.step = Some(ladder.bottom());
     }
@@ -881,8 +935,12 @@ fn segment_take(
         if let Some(w) = m.wait {
             item.wait_suggested = w;
         }
-        if item.regime == Regime::Retention && step == Step::TOP && clean(t.rating) {
-            // The repair is done.
+        if item.regime == Regime::Retention
+            && step == Step::TOP
+            && t.guidance == Guidance::None
+            && clean(t.rating)
+        {
+            // The repair is done: played clean without help.
             item.repair = None;
             item.wait_suggested = false;
             return;

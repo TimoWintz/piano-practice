@@ -9,7 +9,7 @@ use crate::{CaptureFailure, RawTake, TimedMessage};
 use anyhow::{anyhow, bail, Result};
 use midir::{Ignore, MidiInput, MidiOutput, MidiOutputConnection};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const CLIENT: &str = "piano-practice";
@@ -94,7 +94,7 @@ pub fn capture(opts: &CaptureOptions) -> Result<RawTake> {
             "piano-practice-input",
             move |stamp, message, _| {
                 let now = Instant::now();
-                let mut s = cb_shared.lock().unwrap();
+                let mut s = cb_shared.lock().unwrap_or_else(PoisonError::into_inner);
                 let elapsed = now.saturating_duration_since(s.start).as_micros() as i128;
                 let offset = *s.offset_us.get_or_insert(stamp as i128 - elapsed);
                 let t_us = (stamp as i128 - offset).max(0) as u64;
@@ -104,8 +104,10 @@ pub fn capture(opts: &CaptureOptions) -> Result<RawTake> {
                 });
                 s.last_input = Some(now);
                 drop(s);
+                // A panic must not unwind into the MIDI backend; the message
+                // is recorded all the same.
                 if let Some(f) = &on_message {
-                    f(message);
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(message)));
                 }
             },
             (),
@@ -130,7 +132,11 @@ pub fn capture(opts: &CaptureOptions) -> Result<RawTake> {
             }
         }
         if let Some(silence) = opts.stop_after_silence {
-            if let Some(last) = shared.lock().unwrap().last_input {
+            if let Some(last) = shared
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .last_input
+            {
                 if now.duration_since(last).as_secs_f64() >= silence {
                     break;
                 }
@@ -149,7 +155,7 @@ pub fn capture(opts: &CaptureOptions) -> Result<RawTake> {
     }
     let end_us = Instant::now().duration_since(start).as_micros() as u64;
     conn.close();
-    let s = shared.lock().unwrap();
+    let s = shared.lock().unwrap_or_else(PoisonError::into_inner);
     let mut messages = s.messages.clone();
     messages.sort_by_key(|m| m.t_us);
     let last = messages.last().map_or(0, |m| m.t_us);

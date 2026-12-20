@@ -17,7 +17,7 @@
 //! saved. [`rebuild`] makes them again from the whole log: that is the
 //! history a memory model is fitted on.
 
-use crate::pipeline::stored_score;
+use crate::pipeline::{stored_score, stored_score_as};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use eval::Passage;
@@ -29,14 +29,10 @@ use store::{Guidance, SegmentRow, Store, TakeExposure};
 /// Written bars (measure indices), each in one hand.
 pub type Material = BTreeSet<(usize, Hand)>;
 
-/// Every written bar of a score in each hand that has notes there.
+/// Every written bar of a score in each hand that the player has notes in
+/// there; an accompaniment part's notes are not the player's.
 pub fn playable(score: &Score) -> Material {
-    score
-        .notes
-        .iter()
-        .filter(|n| n.pitch.is_some())
-        .map(|n| (n.measure, n.hand))
-        .collect()
+    score.played_notes().map(|n| (n.measure, n.hand)).collect()
 }
 
 /// The material a take reached: the written bars of its passages, in the
@@ -133,13 +129,32 @@ fn decide_day(day: &[&TakeExposure], playable: &Material) -> Result<HashMap<i64,
 }
 
 /// The material of each item on a score that can receive credit: every
-/// item that is not a variant. Worked out once per score.
-pub fn item_materials(score: &Score, items: &[SegmentRow]) -> Vec<(i64, Material)> {
-    items
+/// item that is not a variant. Worked out once per score. Each item's bars
+/// are read as the score reader it was defined under read them.
+pub fn item_materials(
+    st: &Store,
+    score: &Score,
+    items: &[SegmentRow],
+) -> Result<Vec<(i64, Material)>> {
+    let mut earlier: HashMap<u32, Score> = HashMap::new();
+    let mut out = Vec::new();
+    for i in items
         .iter()
         .filter(|i| i.is_base() && i.score_revision == score.revision)
-        .map(|i| (i.id, material(score, i)))
-        .collect()
+    {
+        let read = if i.parser_version == score.parser_version {
+            score
+        } else {
+            match earlier.entry(i.parser_version) {
+                std::collections::hash_map::Entry::Occupied(e) => &*e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    &*e.insert(stored_score_as(st, &score.revision, i.parser_version)?)
+                }
+            }
+        };
+        out.push((i.id, material(read, i)));
+    }
+    Ok(out)
 }
 
 /// Credit for the items of `materials` other than the one played, for each
@@ -172,7 +187,7 @@ pub fn assess(st: &Store, score: &Score, day: &[TakeExposure], which: i64) -> Re
         .find(|t| t.take_id == which)
         .map(|t| t.segment_id)
         .unwrap_or_default();
-    let materials = item_materials(score, &st.segments()?);
+    let materials = item_materials(st, score, &st.segments()?)?;
     Ok(Assessment {
         cold_review,
         cold_note,
@@ -194,6 +209,9 @@ pub struct HistoryEntry {
     /// Whether the take was played to the end of its item: how an
     /// ungraded wait-mode take counts as completed.
     pub reached_end: bool,
+    /// Whether it reached any of the player's material: a take abandoned
+    /// before its first note did not.
+    pub played: bool,
     pub cold_review: bool,
     pub indirect_credit: Vec<IndirectCredit>,
 }
@@ -216,7 +234,8 @@ pub fn rebuild(st: &Store) -> Result<Vec<HistoryEntry>> {
     for ((rev, _), day) in days {
         if !scores.contains_key(rev) {
             let score = stored_score(st, rev)?;
-            scores.insert(rev, (playable(&score), item_materials(&score, &items)));
+            let materials = item_materials(st, &score, &items)?;
+            scores.insert(rev, (playable(&score), materials));
         }
         let (bars, materials) = &scores[rev];
         let decided = decide_day(&day, bars)?;
@@ -232,6 +251,7 @@ pub fn rebuild(st: &Store) -> Result<Vec<HistoryEntry>> {
                     rating: t.rating.clone(),
                     guidance: t.guidance,
                     reached_end: t.reached_end,
+                    played: !mine.is_empty(),
                     cold_review: *cold_review,
                     indirect_credit: credit(materials, t.segment_id, mine),
                 },
@@ -298,6 +318,41 @@ mod tests {
 
     fn cold(day: &[TakeExposure]) -> Vec<(i64, bool)> {
         cold_with(day, &everywhere())
+    }
+
+    #[test]
+    fn an_accompaniment_part_is_not_the_players_material() {
+        // A duet: the primo rests through bar 2 while the secondo plays on.
+        let note = |step: &str, octave: u8, staff: u8| {
+            format!(
+                r#"<note><pitch><step>{step}</step><octave>{octave}</octave></pitch><duration>4</duration><staff>{staff}</staff></note>"#
+            )
+        };
+        let rest = |staff: u8| {
+            format!(r#"<note><rest/><duration>4</duration><staff>{staff}</staff></note>"#)
+        };
+        let back = "<backup><duration>4</duration></backup>";
+        let attrs = "<attributes><divisions>1</divisions><staves>2</staves></attributes>";
+        let primo = format!(
+            r#"<measure number="1">{attrs}{}{back}{}</measure><measure number="2">{}{back}{}</measure>"#,
+            note("C", 5, 1),
+            note("C", 4, 2),
+            rest(1),
+            rest(2)
+        );
+        let secondo = format!(
+            r#"<measure number="1">{attrs}{}{back}{}</measure><measure number="2">{}{back}{}</measure>"#,
+            note("C", 3, 1),
+            note("C", 2, 2),
+            note("D", 3, 1),
+            note("D", 2, 2)
+        );
+        let xml = format!(
+            r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"><part-name>Primo</part-name></score-part><score-part id="P2"><part-name>Secondo</part-name></score-part></part-list><part id="P1">{primo}</part><part id="P2">{secondo}</part></score-partwise>"#
+        );
+        let score = score::parse_musicxml(&xml).unwrap();
+        let got: Vec<_> = playable(&score).into_iter().collect();
+        assert_eq!(got, [(0, Hand::Right), (0, Hand::Left)]);
     }
 
     #[test]

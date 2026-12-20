@@ -323,6 +323,16 @@ export async function startSession() {
  * planner's block as for the learner. */
 let pendingTake: number | null = null;
 
+/** Another profile is open: its session starts afresh, and a take saved
+ * in the last one is not recorded in it. */
+export function forgetSession() {
+  pendingTake = null;
+  state.session = null;
+  state.home = null;
+  state.stepOpts = null;
+  state.playedStep = null;
+}
+
 /** A take was saved: it is recorded in the session once its report is
  * left (Continue), so a corrected grade counts. */
 export function recordInSession(takeId: number) {
@@ -476,13 +486,15 @@ export function sessionTopbar(): HTMLElement[] {
 
 let clockTimer = 0;
 
-/** The session's clock, ticking while its top bar shows. */
+/** The session's clock, ticking while its top bar shows. The bar stays in
+ * the page on other screens, only hidden: the clock stops there, and
+ * starts again when the practice screen draws the bar. */
 export function tickSessionClock() {
   clearInterval(clockTimer);
   clockTimer = window.setInterval(() => {
     const el = document.getElementById("session-clock");
     const v = state.session;
-    if (!el || !v) {
+    if (!el || !v || state.screen !== "practice") {
       clearInterval(clockTimer);
       return;
     }

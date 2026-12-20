@@ -532,6 +532,84 @@ fn a_duet_expects_the_primo_and_keeps_the_secondo_as_accompaniment() {
 }
 
 #[test]
+fn a_duet_reads_repeats_endings_and_time_from_either_part() {
+    // Three bars: the secondo writes no structure at all; the primo, its
+    // second part, starts in 3/4 and repeats bar 1 with a first and second
+    // ending.
+    let bar = |n: u32, attrs: &str, open: &str, close: &str| {
+        format!(
+            r#"<measure number="{n}">{attrs}{open}{}<backup><duration>3</duration></backup>{}{close}</measure>"#,
+            pitched("C", 5, 3, "<staff>1</staff>"),
+            pitched("C", 3, 3, "<staff>2</staff>")
+        )
+    };
+    let secondo_attrs = "<attributes><divisions>1</divisions><staves>2</staves></attributes>";
+    let primo_attrs = "<attributes><divisions>1</divisions><time><beats>3</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>";
+    let secondo = [
+        bar(1, secondo_attrs, "", ""),
+        bar(2, "", "", ""),
+        bar(3, "", "", ""),
+    ]
+    .concat();
+    let primo = [
+        bar(1, primo_attrs, r#"<barline location="left"><repeat direction="forward"/></barline>"#, ""),
+        bar(
+            2,
+            "",
+            r#"<barline location="left"><ending number="1" type="start"/></barline>"#,
+            r#"<barline location="right"><ending number="1" type="stop"/><repeat direction="backward"/></barline>"#,
+        ),
+        bar(
+            3,
+            "",
+            r#"<barline location="left"><ending number="2" type="start"/></barline>"#,
+            r#"<barline location="right"><ending number="2" type="stop"/></barline>"#,
+        ),
+    ]
+    .concat();
+    let xml = format!(
+        r#"<?xml version="1.0"?><score-partwise><part-list><score-part id="P1"><part-name>Secondo</part-name></score-part><score-part id="P2"><part-name>Primo</part-name></score-part></part-list><part id="P1">{secondo}</part><part id="P2">{primo}</part></score-partwise>"#
+    );
+    let score = score::parse_musicxml(&xml).unwrap();
+    assert!(score.unsupported.is_empty(), "{:?}", score.unsupported);
+    let times: Vec<_> = score
+        .measures
+        .iter()
+        .map(|m| (m.time.beats, m.time.beat_type))
+        .collect();
+    assert_eq!(times, [(3, 4); 3]);
+    assert!(score.measures[0].forward_repeat);
+    assert_eq!(score.measures[1].backward_repeat, Some(2));
+    assert_eq!(score.measures[1].endings, [1]);
+    assert_eq!(score.measures[2].endings, [2]);
+    let order: Vec<_> = score.unfolded.iter().map(|u| u.measure).collect();
+    assert_eq!(order, [0, 1, 0, 2]);
+    // Segments defined under version 2 keep the bars they had then.
+    let v2 = score::parse_musicxml_as(&xml, 2).unwrap();
+    let order: Vec<_> = v2.unfolded.iter().map(|u| u.measure).collect();
+    assert_eq!(order, [0, 1, 2]);
+}
+
+#[test]
+fn a_time_signature_changed_within_a_bar_holds_from_the_next_bar() {
+    // Bar 1 is 4/4 and changes to 3/4 after its note: bar 2 writes no
+    // time signature and is in 3/4, under every parser version.
+    let xml = one_part(&[
+        &format!(
+            "<attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>{}<attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes>",
+            pitched("C", 4, 4, "")
+        ),
+        &pitched("D", 4, 3, ""),
+        &pitched("E", 4, 3, ""),
+    ]);
+    for v in 1..=score::PARSER_VERSION {
+        let score = score::parse_musicxml_as(&xml, v).unwrap();
+        let times: Vec<_> = score.measures.iter().map(|m| m.time.beats).collect();
+        assert_eq!(times, [4, 3, 3], "parser version {v}");
+    }
+}
+
+#[test]
 fn two_one_staff_parts_are_still_one_piano() {
     let part = |id: &str, clef: &str, step: &str, octave: u8| {
         format!(

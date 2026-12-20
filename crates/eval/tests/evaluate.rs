@@ -460,3 +460,46 @@ fn a_few_stray_notes_after_the_end_are_not_a_restart() {
     let kinds: Vec<&str> = e.findings.iter().map(|f| f.kind()).collect();
     assert_eq!(kinds, ["extra_note"; 4], "{:?}", e.findings);
 }
+
+#[test]
+fn a_restart_between_rolled_chords_is_not_also_a_pause() {
+    // Triads rolled from the bottom, a bar and a half in, then back to the
+    // start of bar 3 after a pause: the restart explains the gap even though
+    // the chords bounding it are spread out in time.
+    let roots = [
+        48u8, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72, 74,
+    ];
+    let mut notes = Vec::new();
+    for (i, &r) in roots.iter().enumerate() {
+        for (k, d) in [0u8, 4, 7].into_iter().enumerate() {
+            let mut n = quarters(&[r + d])[0].clone();
+            n.occurrence.note = NoteId((i * 3 + k) as u32);
+            n.onset = Q::from_integer(i as i64);
+            n.measure = i / 4;
+            n.position.bar = (i / 4 + 1).to_string();
+            n.position.beat = (i % 4 + 1) as f64;
+            n.position.unfolded_measure = i / 4;
+            notes.push(n);
+        }
+    }
+    for roll in [0.0, 30.0, 55.0] {
+        for (upto, back) in [(10usize, 8usize), (11, 8), (12, 8), (7, 4), (14, 12)] {
+            let mut played = Vec::new();
+            let mut chord = |t: f64, r: u8| {
+                for (k, d) in [0u8, 4, 7].into_iter().enumerate() {
+                    played.push((t + roll * k as f64, r + d));
+                }
+            };
+            for (i, &r) in roots[..upto].iter().enumerate() {
+                chord(500.0 + 600.0 * i as f64, r);
+            }
+            let again = 500.0 + 600.0 * upto as f64 + 1200.0;
+            for (i, &r) in roots.iter().enumerate().skip(back) {
+                chord(again + 600.0 * (i - back) as f64, r);
+            }
+            let e = evaluate(&notes, &take_of(&played), 100.0, &Thresholds::default());
+            let kinds: Vec<&str> = e.findings.iter().map(|f| f.kind()).collect();
+            assert_eq!(kinds, ["restart"], "roll {roll}, {upto} then {back}");
+        }
+    }
+}

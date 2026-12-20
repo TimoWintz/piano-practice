@@ -46,6 +46,7 @@ fn a_log_is_rebuilt_into_learning_state() {
     // A cold take of the segment afterwards is warm.
     let saved = save_take(&mut st, seg, take_file(), &settings(true, Guidance::None)).unwrap();
     assert!(!saved.cold_review);
+    assert_eq!(saved.evaluation.outcome.rating(), Some(eval::Rating::Again));
 
     let pieces = st.pieces().unwrap();
     let id = pieces
@@ -65,9 +66,10 @@ fn a_log_is_rebuilt_into_learning_state() {
     assert!(s.step.is_some());
     assert_eq!(l.health().learning, 1);
     assert!(l.weekly_minutes() > 0.0);
-    // Its takes credit the whole piece, which holds its bars.
+    // Its takes played some of the whole piece, which holds its bars, but
+    // neither passed at full tempo, so neither stands in for a review of it.
     let chain = l.item(whole).unwrap();
-    assert_eq!(chain.last_credit.unwrap().via, seg);
+    assert_eq!(chain.last_credit, None);
     assert!(!chain.cold_review_available());
     assert_eq!(chain.regime, Regime::Unseen);
 

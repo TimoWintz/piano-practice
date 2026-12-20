@@ -7,6 +7,19 @@ use eval::Rating;
 use std::collections::{BTreeMap, HashMap};
 use store::{ItemType, Store, TakeOutcome};
 
+/// The written measures of unfolded measures `start` to `end`, ascending,
+/// each once.
+fn written(score: &score::Score, start: usize, end: usize) -> Vec<usize> {
+    let measures: std::collections::BTreeSet<usize> = score
+        .unfolded
+        .iter()
+        .skip(start)
+        .take((end + 1).saturating_sub(start))
+        .map(|u| u.measure)
+        .collect();
+    measures.into_iter().collect()
+}
+
 /// The learning state of the log at `at`.
 pub fn load(st: &Store, at: At) -> Result<Learner> {
     Ok(rebuild(&gather(st)?, at))
@@ -35,10 +48,19 @@ pub fn gather(st: &Store) -> Result<Input> {
             Some((r.id, kind))
         })
         .collect();
+    // Each score as each reader version read it, for the written bars of
+    // the items defined under that version.
+    let mut scores: HashMap<(String, u32), Option<score::Score>> = HashMap::new();
     let items = rows
         .iter()
         .filter_map(|r| {
             let kind = *kinds.get(&r.parent_id.unwrap_or(r.id))?;
+            let score = scores
+                .entry((r.score_revision.clone(), r.parser_version))
+                .or_insert_with(|| {
+                    practice::pipeline::stored_score_as(st, &r.score_revision, r.parser_version)
+                        .ok()
+                });
             Some(ItemDef {
                 id: r.id,
                 kind,
@@ -48,6 +70,10 @@ pub fn gather(st: &Store) -> Result<Input> {
                 archived: r.archived,
                 prerequisites: chains.get(&r.id).cloned().unwrap_or_default(),
                 bars: Bars::new(r.unfolded_start, r.unfolded_end),
+                written: score
+                    .as_ref()
+                    .map(|s| written(s, r.unfolded_start, r.unfolded_end))
+                    .unwrap_or_default(),
             })
         })
         .collect();
@@ -84,6 +110,7 @@ pub fn gather(st: &Store) -> Result<Input> {
             rating: h.rating.as_deref().and_then(parse_rating),
             guidance: h.guidance,
             reached_end: h.reached_end,
+            played: h.played,
             cold_review: h.cold_review,
             credit: h.indirect_credit,
             right_errors,

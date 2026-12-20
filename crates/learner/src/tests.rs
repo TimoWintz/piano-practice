@@ -33,6 +33,7 @@ fn def(id: i64, kind: ItemKind, parent: Option<i64>, step: Step) -> ItemDef {
         archived: false,
         prerequisites: Vec::new(),
         bars: Bars::default(),
+        written: Vec::new(),
     }
 }
 
@@ -69,6 +70,7 @@ fn take(id: i64, item: i64, d: u32, minute: i64, rating: Option<Rating>) -> T {
         rating,
         guidance: Guidance::None,
         reached_end: true,
+        played: true,
         cold_review: false,
         credit: Vec::new(),
         right_errors: 0,
@@ -98,6 +100,15 @@ impl T {
     }
     fn unfinished(mut self) -> T {
         self.0.reached_end = false;
+        self
+    }
+    /// Abandoned before the first note.
+    fn empty(mut self) -> T {
+        self.0.reached_end = false;
+        self.0.played = false;
+        self.0.rating = None;
+        self.0.accuracy = Some(0.0);
+        self.0.credit.clear();
         self
     }
     fn credit(mut self, item: i64, share: f64) -> T {
@@ -412,10 +423,49 @@ fn the_repair_moves_like_the_ladder_and_ends_with_the_day() {
     assert_eq!(s.repair, None);
     assert_eq!(s.reviews, 2);
 
+    // With a metronome it is not done yet.
+    let mut takes = lapse();
+    takes.push(take(3, v(SEG, LH100), 5, 1, Some(Good)));
+    takes.push(take(4, SEG, 5, 2, Some(Good)).guided(Guidance::Metronome));
+    assert!(state(takes, 5).repair.is_some());
+
     // The next day, it is gone: tomorrow's cold review tests it.
     let s = state(lapse(), 6);
     assert_eq!(s.repair, None);
     assert_eq!(s.lapses, 1);
+}
+
+#[test]
+fn a_take_that_played_nothing_warms_up_and_starts_nothing() {
+    let takes = vec![take(1, SEG, 1, 0, None).empty().cold()];
+    let s = state(takes, 1);
+    assert_eq!((s.regime, s.started_on, s.takes), (Regime::Unseen, None, 0));
+    assert_eq!((s.last_played, s.last_day), (None, None));
+    assert!(!s.played_today);
+    assert!(s.cold_review_available());
+    // Not even in wait mode, nor on a variant.
+    let takes = vec![
+        take(1, v(SEG, RH60), 1, 0, None)
+            .guided(Guidance::Wait)
+            .empty(),
+        take(2, SEG, 1, 1, None).empty(),
+    ];
+    let s = state(takes, 1);
+    assert_eq!((s.regime, s.started_on), (Regime::Unseen, None));
+    assert!(s.cold_review_available());
+}
+
+#[test]
+fn an_unfinished_wait_mode_pass_does_not_start_the_ladder() {
+    let takes = vec![take(1, v(SEG, RH60), 1, 0, None)
+        .guided(Guidance::Wait)
+        .unfinished()];
+    let s = state(takes, 1);
+    assert_eq!((s.regime, s.step), (Regime::Unseen, None));
+    assert!(!s.cold_review_available(), "its bars were played");
+    // Finished, it does.
+    let takes = vec![take(1, v(SEG, RH60), 1, 0, None).guided(Guidance::Wait)];
+    assert_eq!(state(takes, 1).regime, Regime::Acquisition);
 }
 
 #[test]
@@ -462,6 +512,66 @@ fn cold_review_availability_follows_todays_material() {
     let c = s.last_credit.unwrap();
     assert_eq!((c.take_id, c.via, c.share), (2, CHAIN, 0.5));
     assert_eq!(s.takes, 1, "credit is not a take of its own");
+}
+
+#[test]
+fn only_a_full_unguided_pass_is_kept_as_credit() {
+    let credit = |later: T| {
+        let takes = vec![
+            take(1, SEG, 1, 0, Some(Good)).cold(),
+            take(2, CHAIN, 2, 0, Some(Good)).cold().credit(SEG, 0.5),
+            later,
+        ];
+        let s = state(takes, 3);
+        assert!(!s.cold_review_available(), "the material was played");
+        s.last_credit.map(|c| c.take_id)
+    };
+    // A failed, ungraded or guided take, or one at a lower step, of another
+    // item that covers the segment leaves the whole-piece credit as it was.
+    for later in [
+        take(3, CHAIN, 3, 0, Some(Again)).credit(SEG, 0.5),
+        take(3, CHAIN, 3, 0, None).credit(SEG, 0.5),
+        take(3, CHAIN, 3, 0, Some(Good))
+            .guided(Guidance::Metronome)
+            .credit(SEG, 0.5),
+        take(3, v(SEG2, RH60), 3, 0, Some(Good)).credit(SEG, 0.25),
+    ] {
+        assert_eq!(credit(later), Some(2));
+    }
+    // A later pass replaces it.
+    assert_eq!(
+        credit(take(3, CHAIN, 3, 0, Some(Hard)).credit(SEG, 0.5)),
+        Some(3)
+    );
+}
+
+#[test]
+fn a_failed_cold_chain_before_its_parts_graduate_neither_unlocks_nor_graduates_it() {
+    // In Free play, the whole piece cold on the first day, falling apart.
+    let l = rebuild(
+        &input(vec![take(1, CHAIN, 1, 0, Some(Again)).cold()]),
+        at(1),
+    );
+    let chain = l.item(CHAIN).unwrap();
+    assert_eq!(
+        (chain.regime, chain.memory, chain.reviews, chain.unlocked),
+        (Regime::Unseen, None, 0, false)
+    );
+    // A pass shows the piece is already learnt.
+    let l = rebuild(&input(vec![take(1, CHAIN, 1, 0, Some(Hard)).cold()]), at(1));
+    let chain = l.item(CHAIN).unwrap();
+    assert_eq!(
+        (chain.regime, chain.reviews, chain.unlocked),
+        (Regime::Retention, 1, true)
+    );
+    // Once its parts have graduated, a failed first review starts its memory.
+    let takes = vec![
+        take(1, SEG, 1, 0, Some(Good)).cold(),
+        take(2, SEG2, 1, 1, Some(Good)).cold(),
+        take(3, CHAIN, 2, 0, Some(Again)).cold(),
+    ];
+    let chain = rebuild(&input(takes), at(2)).item(CHAIN).unwrap().clone();
+    assert_eq!((chain.regime, chain.reviews), (Regime::Retention, 1));
 }
 
 #[test]

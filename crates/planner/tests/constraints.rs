@@ -511,6 +511,11 @@ fn a_lapse_is_repaired_at_once() {
     assert_eq!(repair.step, Step::new(Hands::Left, 100));
     assert_eq!(repair.reason, "Repair · left-hand slips");
     assert!(repair.metronome && !repair.cold);
+    // Stepping down from it keeps to the failing hand.
+    assert_eq!(
+        s.step_down(&sim.learner()),
+        Some(Step::new(Hands::Left, 80))
+    );
 }
 
 #[test]
@@ -599,6 +604,7 @@ fn a_take_off_the_plan_is_taken_into_account() {
         Played {
             item_id: other,
             rating: Some(Hard),
+            cold_review: false,
         },
     );
     let step = next(&sim, &mut s).unwrap();
@@ -690,6 +696,7 @@ fn a_preview_never_offers_the_same_cold_pass_twice() {
             Played {
                 item_id: step.item_id,
                 rating: Some(Good),
+                cold_review: step.cold,
             },
         );
         sim.now += chrono::Duration::milliseconds((step.take_secs * 1000.0) as i64);
@@ -938,4 +945,142 @@ fn the_new_segment_extra_is_next_in_score_order() {
     // And the next new segment beyond the caps is the one after.
     let new: Vec<_> = extras.iter().filter(|e| e.kind == Kind::Probe).collect();
     assert_eq!(new[0].base_id, segs[3]);
+}
+
+#[test]
+fn a_play_through_too_long_for_the_time_left_does_not_crowd_out_what_fits() {
+    let mut sim = Sim::new();
+    // A whole piece of about three and a half minutes, already learnt (a
+    // clean run in Free play), and nothing else of it to close with.
+    let p = sim.piece("p", PieceStatus::Active, 12, true);
+    let chain = sim.pieces[p].chain.unwrap();
+    sim.take(chain, Some(Good), true, Guidance::None);
+    assert!(sim.learner().item(chain).unwrap().unlocked);
+    sim.piece("q", PieceStatus::Active, 2, false);
+    sim.go_to_day(2);
+    let start = sim.now;
+    let mut s = Session::new(15.0, start);
+    // A take ran long: two minutes are left, too few for the whole piece
+    // but enough for a probe.
+    sim.now = start + chrono::Duration::seconds(13 * 60);
+    let step = next(&sim, &mut s).expect("a probe still fits");
+    assert_eq!(step.kind, Kind::Probe);
+}
+
+#[test]
+fn the_passes_of_a_repeat_are_the_same_bars() {
+    let mut sim = Sim::new();
+    // Two segments, the first and second pass of a repeated four bars:
+    // different unfolded bars, the same written ones.
+    let p = sim.piece("p", PieceStatus::Maintaining, 2, false);
+    let segs = sim.pieces[p].segments.clone();
+    for d in sim.input.items.iter_mut() {
+        d.written = vec![0, 1, 2, 3];
+    }
+    learnt(&mut sim, segs[0], 1);
+    learnt(&mut sim, segs[1], 1);
+    sim.go_to_day(10);
+    let mut s = Session::new(15.0, sim.now);
+    let first = next(&sim, &mut s).unwrap();
+    assert_eq!(first.kind, Kind::ColdReview);
+    sim.play(&mut s, &first, Some(Good));
+    // The other pass is warm now: not offered as a cold review.
+    while let Some(step) = next(&sim, &mut s) {
+        assert!(
+            !(step.cold && step.base_id != first.base_id),
+            "{step:?} after {first:?}"
+        );
+        sim.play(&mut s, &step, Some(Good));
+    }
+}
+
+/// The kinds of what the session counts as done, as it saves them.
+fn done_kinds(s: &Session) -> Vec<serde_json::Value> {
+    serde_json::to_value(s).unwrap()["done"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["kind"].clone())
+        .collect()
+}
+
+#[test]
+fn a_take_off_the_plan_counts_as_what_it_was_not_what_it_led_to() {
+    let kind = |k: Kind| serde_json::to_value(k).unwrap();
+    // A clean probe graduates its segment, but was a probe.
+    let mut sim = Sim::new();
+    let p = sim.piece("a", PieceStatus::Active, 2, false);
+    let other = sim.pieces[p].segments[1];
+    let mut s = Session::new(15.0, sim.now);
+    let offered = next(&sim, &mut s).unwrap();
+    assert_ne!(offered.base_id, other);
+    let t = sim.take(other, Some(Good), true, Guidance::None);
+    assert!(t.cold_review && sim.learner().item(other).unwrap().graduated());
+    s.record(
+        &sim.learner(),
+        Played {
+            item_id: other,
+            rating: Some(Good),
+            cold_review: true,
+        },
+    );
+    assert_eq!(done_kinds(&s), [kind(Kind::Probe)]);
+
+    // A take abandoned before a note was played was no take of it: the
+    // probe after it is still the probe.
+    let mut sim = Sim::new();
+    let p = sim.piece("a", PieceStatus::Active, 2, false);
+    let other = sim.pieces[p].segments[1];
+    let mut s = Session::new(15.0, sim.now);
+    let offered = next(&sim, &mut s).unwrap();
+    assert_ne!(offered.base_id, other);
+    sim.take(other, None, false, Guidance::None);
+    let empty = sim.input.takes.last_mut().unwrap();
+    (empty.played, empty.reached_end, empty.credit) = (false, false, Vec::new());
+    let t = sim.take(other, Some(Good), true, Guidance::None);
+    assert!(t.cold_review);
+    s.record(
+        &sim.learner(),
+        Played {
+            item_id: other,
+            rating: Some(Good),
+            cold_review: true,
+        },
+    );
+    assert_eq!(done_kinds(&s), [kind(Kind::Probe)]);
+
+    // A lapsed cold review starts a repair, but was a cold review.
+    let mut sim = Sim::new();
+    let p = sim.piece("p", PieceStatus::Maintaining, 2, false);
+    let segs = sim.pieces[p].segments.clone();
+    learnt(&mut sim, segs[0], 1);
+    learnt(&mut sim, segs[1], 1);
+    sim.go_to_day(10);
+    let mut s = Session::new(15.0, sim.now);
+    let offered = next(&sim, &mut s).unwrap();
+    let other = *segs.iter().find(|&&b| b != offered.base_id).unwrap();
+    let t = sim.take(other, Some(Again), true, Guidance::None);
+    assert!(t.cold_review && sim.learner().item(other).unwrap().repair.is_some());
+    s.record(
+        &sim.learner(),
+        Played {
+            item_id: other,
+            rating: Some(Again),
+            cold_review: true,
+        },
+    );
+    assert_eq!(done_kinds(&s), [kind(Kind::ColdReview)]);
+}
+
+#[test]
+fn a_session_that_ran_dry_looks_again_after_a_replan() {
+    let mut sim = Sim::new();
+    sim.piece("p", PieceStatus::Paused, 2, false);
+    let mut s = Session::new(15.0, sim.now);
+    assert_eq!(next(&sim, &mut s), None);
+    assert_eq!(s.ended(), Some(planner::End::NothingToOffer));
+    // The piece is made Active from the session.
+    sim.status(0, PieceStatus::Active);
+    s.replan();
+    assert_eq!(next(&sim, &mut s).unwrap().kind, Kind::Probe);
 }

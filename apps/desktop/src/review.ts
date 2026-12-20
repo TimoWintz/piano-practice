@@ -217,6 +217,7 @@ export async function saveReview(p: Extract<Phase, { kind: "report" }>) {
   rv.saving = true;
   renderPanel();
   const run = (async () => {
+    let failed = false;
     try {
       do {
         rv.again = false;
@@ -227,10 +228,18 @@ export async function saveReview(p: Extract<Phase, { kind: "report" }>) {
       const last = reviewState(p.result);
       if (last) Object.assign(rv, { rating: last.rating, disputed: last.disputed, missed: last.missed });
       rv.again = false;
+      failed = true;
       fail(e);
     } finally {
       rv.saving = false;
-      if (state.phase === p) renderPanel();
+      if (state.phase === p) {
+        // Saved as shown: only the status line changes, so the panel is not
+        // drawn again under the player (who may be typing a comment by now).
+        // Put back as it was: drawn again.
+        const status = document.querySelector("#panel .review-status");
+        if (!failed && status) status.replaceWith(reviewStatus(rv));
+        else renderPanel();
+      }
     }
   })();
   pendingReview = run;
