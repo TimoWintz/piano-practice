@@ -213,6 +213,6 @@ pub fn add(st: &Store, ids: &[String], all: bool, filter: &Filter) -> Result<()>
             }
         }
     }
-    println!("\nRecord a segment with `piano record SEGMENT --cold --label`, or open the desktop app to see it on the score.");
+    println!("\nRecord a segment with `piano record SEGMENT --cold`, or open the desktop app to see it on the score.");
     Ok(())
 }

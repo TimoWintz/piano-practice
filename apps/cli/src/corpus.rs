@@ -6,8 +6,8 @@
 //! beat and pass. Every case is also saved to a fresh event log, reloaded
 //! and re-evaluated, which must reproduce the same evaluation.
 //!
-//! Real takes and the player's own judgements live in the event log
-//! instead; `piano validate` checks those.
+//! Real takes live in the event log instead; `piano replay` re-evaluates
+//! those.
 
 use crate::pipeline::{self, differences, to_record};
 use anyhow::{anyhow, bail, Context, Result};
@@ -191,7 +191,7 @@ pub fn run(dir: &Path, quiet: bool) -> Result<Summary> {
             serde_json::from_str(&text).with_context(|| format!("parsing {}", f.display()))?;
         if c.kind != "controlled" {
             bail!(
-                "case {name}: only controlled cases live in the corpus; real takes are checked by `piano validate`"
+                "case {name}: only controlled cases live in the corpus; real takes live in the event log"
             );
         }
         let base = f.parent().unwrap();

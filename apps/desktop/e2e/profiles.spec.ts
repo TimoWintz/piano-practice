@@ -60,8 +60,11 @@ test("each profile has its own pieces and takes", async ({ page }) => {
     await page.waitForSelector(".verdict");
     // One asked for while a correction is being saved waits for it, so the
     // correction stays with its own take.
+    await page.getByRole("button", { name: "Report", exact: true }).click();
+    const other = page.locator('#panel .rating[aria-checked="false"]').first();
+    const grade = (await other.locator("strong").textContent())!;
     await slow(page, "reviewTake", 1200);
-    await page.locator("#panel li:has(.finding-wrong_note) .dispute").click();
+    await other.click();
     await page.getByRole("button", { name: "‹ Pieces" }).click();
     await profileButton.click();
     await sheet.getByRole("button", { name: /Anna/ }).click();
@@ -76,7 +79,7 @@ test("each profile has its own pieces and takes", async ({ page }) => {
     await openSegment(page, "The Reaper", "Bars 5–8");
     await page.locator("#panel .take").first().click();
     await page.waitForSelector(".verdict");
-    await expect(page.locator("#panel li.disputed .finding-wrong_note"), "and it is kept with its take").toHaveCount(1);
+    await expect(page.getByText(`you would give it ${grade}`), "and it is kept with its take").toBeVisible();
     await page.getByRole("button", { name: "‹ Pieces" }).click();
   });
 

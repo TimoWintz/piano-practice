@@ -599,7 +599,7 @@ fn pct(x: f64) -> String {
     format!("{:.1}%", x * 100.0)
 }
 
-/// The summary lines of one profile, as `piano validate` prints them too.
+/// The summary lines of one profile.
 pub fn print_stats(s: &Stats, p: &Profile, g: &Gate, indent: &str) {
     println!(
         "{indent}{:<7} {} takes ({} clean); {}",

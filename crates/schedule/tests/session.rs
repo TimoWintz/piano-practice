@@ -458,7 +458,7 @@ fn a_grade_corrected_in_the_report_drives_the_session() {
         .rating
         .clone();
     assert_eq!(graded.as_deref(), Some("again"));
-    practice::app::review_take(&lib.st, take, Some(eval::Rating::Good), &[], Vec::new()).unwrap();
+    practice::app::review_take(&lib.st, take, Some(eval::Rating::Good)).unwrap();
     let v = s
         .act(&lib.st, at(), Action::Record { take_id: take })
         .unwrap();

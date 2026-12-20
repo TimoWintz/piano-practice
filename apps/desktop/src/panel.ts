@@ -10,7 +10,7 @@ import type { Phase } from "./phase";
 import { currentGroup, selectSegment } from "./practice";
 import { openTake, reportPanel } from "./review";
 import { openSettings } from "./settings";
-import { score, state } from "./state";
+import { state } from "./state";
 import { segmentControls } from "./status";
 import { type Settings, storageSet } from "./storage";
 import { recordingPanel, startTake, stopButton } from "./take";
@@ -53,9 +53,6 @@ export function renderPanel() {
       : null;
   el.innerHTML = "";
   const p = state.phase;
-  // The score takes missed slips (crosshair, notes lit under the mouse)
-  // while the player is adding them.
-  score.picking = p.kind === "report" && p.review?.picking === true;
   switch (p.kind) {
     case "empty":
       el.append(h("p", { class: "muted" }, "Choose a piece."));

@@ -8,8 +8,4 @@ mode: string, guidance: string, target_bpm: number,
 /**
  * The latest evaluation's grade, `ungraded`, or none without one.
  */
-grade: string | null, cold_review: boolean, 
-/**
- * The player labelled or reviewed it.
- */
-labelled: boolean, };
+grade: string | null, cold_review: boolean, };
