@@ -52,6 +52,9 @@ export const state = {
   settingsShown: false,
   /** The players on this computer, and the one whose pieces are shown. */
   profiles: null as Profiles | null,
+  /** At start, with more than one profile: who is practising? The window
+   * waits under it until a profile is picked. */
+  splashShown: false,
   /** The Profiles sheet is open. */
   profilesShown: false,
   /** A name being typed in the Profiles sheet: for a new profile, or the open one's. */

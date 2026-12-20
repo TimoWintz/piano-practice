@@ -135,8 +135,11 @@ its first notes, then:
 the open profile's name, beside the gear on the pieces screen, opens them:
 tap a name to switch, **+ New profile** to make one with nothing added yet,
 or rename the open one. Each profile has the pieces it added, with their
-segments and variants, and its own takes, grades and reviews; the app opens
-the profile used last. A take must end before the profile can change.
+segments and variants, and its own takes, grades and reviews. With more
+than one profile, the app opens by asking who is practising, the profile
+used last in focus (Enter takes it, the arrows move between the names);
+with only one, it opens that one. A take must end before the profile can
+change.
 
 **Settings** holds what is set once: the MIDI input, the click sound and
 where the clicks go, and the computer keyboard. When something there would
