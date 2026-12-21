@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS items (
     created_at TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS items_by_parent ON items(parent_id);
+
 -- Items to be practised before another: a seam's two segments, a chain's
 -- parts. A repertoire piece's whole-piece item is a chain of its phrase
 -- segments; in logs from before version 7 it is a segment, and its parts
@@ -71,6 +73,8 @@ CREATE TABLE IF NOT EXISTS segments (
     parser_version INTEGER NOT NULL DEFAULT 1,    -- score::PARSER_VERSION
     unfolded_bars  TEXT                           -- NULL before version 6
 );
+
+CREATE INDEX IF NOT EXISTS segments_by_score ON segments(score_revision);
 
 -- What the player, or an update of the repertoire, set about an item. The
 -- latest row of each field is the current value.
@@ -150,6 +154,9 @@ CREATE TABLE IF NOT EXISTS evaluations (
 );
 
 CREATE INDEX IF NOT EXISTS takes_by_day ON takes(score_revision, practice_day);
+-- Version 8: a segment's takes, a score's segments, and an item's variants,
+-- without a scan.
+CREATE INDEX IF NOT EXISTS takes_by_segment ON takes(segment_id);
 CREATE INDEX IF NOT EXISTS evaluations_by_take ON evaluations(take_id);
 
 -- The player's own judgement of a take, given before seeing the report
@@ -280,35 +287,57 @@ impl Store {
         Ok(Store { conn })
     }
 
-    fn init(mut conn: Connection) -> Result<Store> {
-        // The CLI and the desktop app may use one log at the same time.
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        // Check the schema version before making any changes, so an older
-        // binary never mutates a database created by a newer schema.
+    /// The log's schema version, if it has one yet.
+    fn schema_version(conn: &Connection) -> Result<Option<String>> {
         let has_meta: bool = conn.query_row(
             "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = 'meta'",
             [],
             |r| r.get(0),
         )?;
-        let version: Option<String> = if has_meta {
-            conn.query_row(
+        if !has_meta {
+            return Ok(None);
+        }
+        Ok(conn
+            .query_row(
                 "SELECT value FROM meta WHERE key = 'schema_version'",
                 [],
                 |r| r.get(0),
             )
-            .optional()?
-        } else {
-            None
-        };
-        if let Some(ref v) = version {
-            if !matches!(v.as_str(), "1" | "2" | "3" | "4" | "5" | "6" | "7") {
-                return Err(anyhow!(
-                    "database schema version {v} is not supported (expected {SCHEMA_VERSION})"
-                ));
-            }
+            .optional()?)
+    }
+
+    fn check_supported(version: Option<&str>) -> Result<()> {
+        match version {
+            None | Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8") => Ok(()),
+            Some(v) => Err(anyhow!(
+                "database schema version {v} is not supported (expected {SCHEMA_VERSION})"
+            )),
         }
+    }
+
+    fn init(mut conn: Connection) -> Result<Store> {
+        // The CLI and the desktop app may use one log at the same time.
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Check the schema version before making any changes, so an older
+        // binary never mutates a database created by a newer schema.
+        let version = Self::schema_version(&conn)?;
+        Self::check_supported(version.as_deref())?;
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
-        let tx = conn.transaction()?;
+        let current = SCHEMA_VERSION.to_string();
+        // A log already at this version has its tables, indexes and
+        // triggers: nothing to make or migrate.
+        if version.as_deref() == Some(current.as_str()) {
+            return Ok(Store { conn });
+        }
+        // Take the write lock before reading the version again, so that two
+        // programs opening one old log do not both migrate it.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let version = Self::schema_version(&tx)?;
+        Self::check_supported(version.as_deref())?;
+        if version.as_deref() == Some(current.as_str()) {
+            drop(tx);
+            return Ok(Store { conn });
+        }
         tx.execute_batch(SCHEMA)?;
         for t in APPEND_ONLY {
             tx.execute_batch(&format!(

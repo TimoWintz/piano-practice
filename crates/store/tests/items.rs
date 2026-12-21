@@ -231,7 +231,50 @@ fn pieces_of_a_version_6_log_are_paused() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(v, "7");
+    assert_eq!(v, SCHEMA_VERSION.to_string());
+}
+
+#[test]
+fn version_7_log_gains_its_indexes_and_reads_through_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v7.sqlite3");
+    {
+        let _s = Store::open(&path).unwrap();
+        // As a log of version 7 was: no indexes on a segment's takes, a
+        // score's segments, or an item's variants.
+        raw(&path)
+            .execute_batch(
+                "DROP INDEX takes_by_segment;
+                 DROP INDEX segments_by_score;
+                 DROP INDEX items_by_parent;
+                 UPDATE meta SET value = '7' WHERE key = 'schema_version';",
+            )
+            .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    let conn = raw(&path);
+    let plan = |sql: &str| -> String {
+        let mut st = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let rows = st.query_map([], |r| r.get::<_, String>(3)).unwrap();
+        rows.map(Result::unwrap).collect::<Vec<_>>().join("; ")
+    };
+    assert!(plan("SELECT id FROM takes WHERE segment_id = 1").contains("takes_by_segment"));
+    assert!(
+        plan("SELECT id FROM segments WHERE score_revision = 'x'").contains("segments_by_score")
+    );
+    assert!(plan("SELECT id FROM items WHERE parent_id = 1").contains("items_by_parent"));
+    // Opened again at this version: nothing is made or migrated.
+    drop(conn);
+    drop(s);
+    let _s = Store::open(&path).unwrap();
+    let v: String = raw(&path)
+        .query_row(
+            "SELECT value FROM meta WHERE key='schema_version'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(v, SCHEMA_VERSION.to_string());
 }
 
 #[test]

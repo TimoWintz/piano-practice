@@ -178,12 +178,53 @@ impl Store {
     }
 
     pub fn takes(&self, segment: Option<i64>) -> Result<Vec<TakeRow>> {
-        let sql = format!(
-            "SELECT {} FROM takes WHERE (?1 IS NULL OR segment_id = ?1) ORDER BY id",
-            Self::TAKE_COLS
-        );
-        let mut st = self.conn.prepare(&sql)?;
-        let rows = st.query_map([segment], Self::take_from_row)?;
+        // One query each way, so that a segment's takes are read through
+        // its index.
+        let filter = if segment.is_some() {
+            "WHERE segment_id = ?1"
+        } else {
+            ""
+        };
+        let sql = format!("SELECT {} FROM takes {filter} ORDER BY id", Self::TAKE_COLS);
+        let mut st = self.conn.prepare_cached(&sql)?;
+        let rows = match segment {
+            Some(id) => st.query_map([id], Self::take_from_row)?,
+            None => st.query_map([], Self::take_from_row)?,
+        };
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The grade and cold-review decision of each of a segment's takes, by
+    /// its latest evaluation, without reading the rest of the evaluation.
+    pub fn take_grades(&self, segment: i64) -> Result<std::collections::HashMap<i64, TakeGrade>> {
+        self.grades_where("t.segment_id = ?1", segment)
+    }
+
+    /// [`Store::take_grades`] for one take, if it has an evaluation.
+    pub fn take_grade(&self, take: i64) -> Result<Option<TakeGrade>> {
+        Ok(self.grades_where("t.id = ?1", take)?.remove(&take))
+    }
+
+    fn grades_where(
+        &self,
+        filter: &str,
+        arg: i64,
+    ) -> Result<std::collections::HashMap<i64, TakeGrade>> {
+        let mut st = self.conn.prepare_cached(&format!(
+            "SELECT t.id, e.rating, e.cold_review
+             FROM takes t
+             JOIN evaluations e ON e.id = (SELECT MAX(id) FROM evaluations WHERE take_id = t.id)
+             WHERE {filter}"
+        ))?;
+        let rows = st.query_map([arg], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                TakeGrade {
+                    rating: r.get(1)?,
+                    cold_review: r.get(2)?,
+                },
+            ))
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -260,18 +301,25 @@ impl Store {
     /// `day`; in the order they were saved, which need not be the order they
     /// were played.
     pub fn take_exposures(&self, day: Option<(&str, &str)>) -> Result<Vec<TakeExposure>> {
-        let (rev, d) = day.unzip();
-        let mut st = self.conn.prepare(
+        // One query each way, so that one day's takes are read through
+        // `takes_by_day`.
+        let filter = if day.is_some() {
+            "WHERE t.score_revision = ?1 AND t.practice_day = ?2"
+        } else {
+            ""
+        };
+        let sql = format!(
             "SELECT t.id, t.segment_id, t.score_revision, t.practice_day, t.recorded_at, t.mode, t.guidance,
                     s.hands, e.passages, e.rating,
                     COALESCE(json_extract(e.metrics, '$.reached_end'), 0)
              FROM takes t
              JOIN segments s ON s.id = t.segment_id
              JOIN evaluations e ON e.id = (SELECT MAX(id) FROM evaluations WHERE take_id = t.id)
-             WHERE (?1 IS NULL OR t.score_revision = ?1) AND (?2 IS NULL OR t.practice_day = ?2)
-             ORDER BY t.id",
-        )?;
-        let rows = st.query_map(params![rev, d], |r| {
+             {filter}
+             ORDER BY t.id"
+        );
+        let mut st = self.conn.prepare_cached(&sql)?;
+        let read = |r: &rusqlite::Row| {
             Ok(TakeExposure {
                 take_id: r.get(0)?,
                 segment_id: r.get(1)?,
@@ -291,7 +339,11 @@ impl Store {
                 rating: r.get(9)?,
                 reached_end: r.get(10)?,
             })
-        })?;
+        };
+        let rows = match day {
+            Some((rev, d)) => st.query_map(params![rev, d], read)?,
+            None => st.query_map([], read)?,
+        };
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -320,6 +372,15 @@ impl Store {
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+}
+
+/// A take's grade and cold-review decision, by its latest evaluation (see
+/// [`Store::take_grades`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TakeGrade {
+    /// again/hard/good/easy, `None` if ungraded.
+    pub rating: Option<String>,
+    pub cold_review: bool,
 }
 
 /// What a take's latest evaluation found, and how long the take lasted

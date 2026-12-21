@@ -451,11 +451,35 @@ impl Store {
     /// Every segment and variant, archived ones included, in the order
     /// they were defined.
     pub fn segments(&self) -> Result<Vec<SegmentRow>> {
+        self.segments_where("", [])
+    }
+
+    /// The segments and variants of one score, archived ones included, in
+    /// the order they were defined. A variant is on its segment's score.
+    pub fn segments_of(&self, score_revision: &str) -> Result<Vec<SegmentRow>> {
+        self.segments_where("WHERE s.score_revision = ?1", [score_revision])
+    }
+
+    /// How many variants a segment has, archived ones included.
+    pub fn variant_count(&self, segment: i64) -> Result<usize> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM items i JOIN segments s ON s.id = i.id WHERE i.parent_id = ?1",
+            [segment],
+            |r| r.get(0),
+        )?;
+        Ok(n as usize)
+    }
+
+    fn segments_where(
+        &self,
+        filter: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<Vec<SegmentRow>> {
         let mut st = self
             .conn
-            .prepare(&format!("{} ORDER BY s.id", Self::SEGMENT_QUERY))?;
+            .prepare_cached(&format!("{} {filter} ORDER BY s.id", Self::SEGMENT_QUERY))?;
         let raws = st
-            .query_map([], Self::raw_segment)?
+            .query_map(params, Self::raw_segment)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut bases: HashMap<i64, SegmentRow> = HashMap::new();
         let mut variants = Vec::new();
