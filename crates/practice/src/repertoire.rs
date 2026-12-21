@@ -450,7 +450,7 @@ fn update_settings_on(st: &Store, p: &Piece, rev: &str, all: &[SegmentRow]) -> R
     if rows.is_empty() {
         return Ok(0);
     }
-    let score = parse_musicxml(&st.score_xml(rev)?)?;
+    let score = crate::pipeline::stored_score(st, rev)?;
     let mut changed = 0;
     for def in &p.segments {
         let Ok(seg) = Segment::resolve(&score, &def.bars) else {

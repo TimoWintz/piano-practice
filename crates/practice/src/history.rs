@@ -128,7 +128,7 @@ pub fn item_materials(
     score: &Score,
     items: &[SegmentRow],
 ) -> Result<Vec<(i64, Material)>> {
-    let mut earlier: HashMap<u32, Score> = HashMap::new();
+    let mut earlier: HashMap<u32, std::sync::Arc<Score>> = HashMap::new();
     let mut out = Vec::new();
     for i in items
         .iter()

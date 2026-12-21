@@ -75,7 +75,7 @@ pub fn define_variants(st: &Store, score: &Score, base: &SegmentRow) -> Result<V
 pub fn ensure_variants(st: &Store) -> Result<usize> {
     let all = st.segments()?;
     let before = all.len();
-    let mut scores: BTreeMap<String, Score> = BTreeMap::new();
+    let mut scores: BTreeMap<String, std::sync::Arc<Score>> = BTreeMap::new();
     for base in all.iter().filter(|s| has_variants(s)) {
         if !scores.contains_key(&base.score_revision) {
             let score = stored_score(st, &base.score_revision)?;

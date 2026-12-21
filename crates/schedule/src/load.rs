@@ -51,7 +51,7 @@ pub fn gather(st: &Store) -> Result<Input> {
         .collect();
     // Each score as each reader version read it, for the written bars of
     // the items defined under that version.
-    let mut scores: HashMap<(String, u32), Option<score::Score>> = HashMap::new();
+    let mut scores: HashMap<(String, u32), Option<std::sync::Arc<score::Score>>> = HashMap::new();
     let items = rows
         .iter()
         .filter_map(|r| {

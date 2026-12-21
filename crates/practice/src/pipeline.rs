@@ -8,6 +8,7 @@ use midi_io::RawTake;
 use score::{load_file, parse_musicxml_as, Score, Segment, PARSER_VERSION};
 use serde::Serialize;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use store::{EvaluationRecord, Guidance, NewTake, Store, TakeExposure, TakeMode};
 
 pub const DEFAULT_BPM: f64 = 80.0;
@@ -54,7 +55,7 @@ pub fn resolve_score(st: &Store, arg: &str) -> Result<Score> {
     let found = st.find_scores(arg)?;
     match found.len() {
         0 => bail!("{arg:?} is neither a file nor a stored score revision"),
-        1 => stored_score(st, &found[0].0),
+        1 => stored_score(st, &found[0].0).map(|s| Score::clone(&s)),
         _ => bail!(
             "revision prefix {arg:?} is ambiguous: {}",
             found
@@ -67,17 +68,52 @@ pub fn resolve_score(st: &Store, arg: &str) -> Result<Score> {
 }
 
 /// Re-read a score from the copy kept in the log.
-pub fn stored_score(st: &Store, revision: &str) -> Result<Score> {
+pub fn stored_score(st: &Store, revision: &str) -> Result<Arc<Score>> {
     stored_score_as(st, revision, PARSER_VERSION)
 }
 
+/// How many scores read from a log are kept, most recently used first.
+const SCORES_KEPT: usize = 64;
+
+/// Scores read from a log, by revision and score reader version. A
+/// revision is the hash of its MusicXML, so a score read once from one log
+/// reads the same from any other.
+static SCORES: Mutex<Vec<KeptScore>> = Mutex::new(Vec::new());
+
+/// A score kept in [`SCORES`], by revision and score reader version.
+type KeptScore = ((String, u32), Arc<Score>);
+
 /// Re-read a score from the log as score reader `parser_version` read it.
-pub fn stored_score_as(st: &Store, revision: &str, parser_version: u32) -> Result<Score> {
+/// Each revision is parsed once and then kept (see [`SCORES_KEPT`]).
+pub fn stored_score_as(st: &Store, revision: &str, parser_version: u32) -> Result<Arc<Score>> {
+    if !st.has_score(revision)? {
+        bail!("score revision {revision} is not in the database");
+    }
+    let kept = |scores: &mut Vec<KeptScore>| {
+        let i = scores
+            .iter()
+            .position(|((r, v), _)| r == revision && *v == parser_version)?;
+        let entry = scores.remove(i);
+        let score = entry.1.clone();
+        scores.insert(0, entry);
+        Some(score)
+    };
+    if let Some(score) = kept(&mut SCORES.lock().unwrap_or_else(|e| e.into_inner())) {
+        return Ok(score);
+    }
     let xml = st.score_xml(revision)?;
     let score = parse_musicxml_as(&xml, parser_version)?;
     if score.revision != revision {
         bail!("stored score {revision} does not hash to its revision");
     }
+    let mut scores = SCORES.lock().unwrap_or_else(|e| e.into_inner());
+    // Another thread may have read it meanwhile.
+    if let Some(score) = kept(&mut scores) {
+        return Ok(score);
+    }
+    let score = Arc::new(score);
+    scores.insert(0, ((revision.to_string(), parser_version), score.clone()));
+    scores.truncate(SCORES_KEPT);
     Ok(score)
 }
 
@@ -136,7 +172,7 @@ pub fn from_record(r: &EvaluationRecord) -> Result<Evaluation> {
 
 /// Everything needed to evaluate takes of a stored segment.
 pub struct Loaded {
-    pub score: Score,
+    pub score: Arc<Score>,
     pub segment: Segment,
     pub row: store::SegmentRow,
 }
@@ -493,6 +529,31 @@ mod tests {
 <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration></note></measure>
 <measure number="2"><note><pitch><step>F</step><octave>4</octave></pitch><duration>2</duration></note></measure>
 </part></score-partwise>"#;
+
+    #[test]
+    fn a_stored_score_is_parsed_once_per_reader_version() {
+        let st = Store::open_in_memory().unwrap();
+        let score = score::parse_musicxml(GRACE).unwrap();
+        st.put_score(&score.revision, &score.title, None, GRACE, "now")
+            .unwrap();
+        let a = stored_score(&st, &score.revision).unwrap();
+        let b = stored_score(&st, &score.revision).unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
+        let v1 = stored_score_as(&st, &score.revision, 1).unwrap();
+        assert!(!Arc::ptr_eq(&a, &v1));
+        assert_eq!(v1.parser_version, 1);
+        // A log without the score still fails, rather than borrowing from another log.
+        let other = Store::open_in_memory().unwrap();
+        assert!(stored_score(&other, &score.revision).is_err());
+        // Once it holds the revision, it shares the parsed score.
+        other
+            .put_score(&score.revision, &score.title, None, GRACE, "now")
+            .unwrap();
+        assert!(Arc::ptr_eq(
+            &a,
+            &stored_score(&other, &score.revision).unwrap()
+        ));
+    }
 
     fn define(st: &Store, score: &Score, version: u32, bars: Option<&str>, bpm: f64) -> i64 {
         let seg = Segment::resolve(score, "1-2").unwrap();
