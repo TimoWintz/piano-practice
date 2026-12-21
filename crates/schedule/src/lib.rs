@@ -21,7 +21,7 @@ pub mod preview;
 pub mod session;
 pub mod skips;
 
-pub use load::{gather, load};
+pub use load::{gather, gather_among, load};
 pub use overview::{home, status, Home, Status};
 pub use preview::{preview, Preview};
 pub use session::{Action, AutoSession, SessionView, StepView};

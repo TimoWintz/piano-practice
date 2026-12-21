@@ -54,7 +54,7 @@ mod rebuild;
 
 pub use ladder::{Ladder, Step};
 pub use model::*;
-pub use rebuild::rebuild;
+pub use rebuild::{rebuild, rebuild_later};
 
 /// The retention FSRS schedules for, and below which an item in retention
 /// needs a refresh.

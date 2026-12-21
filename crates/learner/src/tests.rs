@@ -956,3 +956,30 @@ fn acquired_on_records_only_acquisition_entry_and_piece_order_follows_input() {
     assert_eq!(l.piece_order("m"), 2);
     assert_eq!(l.piece_order("unknown"), usize::MAX);
 }
+
+#[test]
+fn a_learner_moved_on_is_the_learner_rebuilt_then() {
+    let i = input(vec![
+        take(1, SEG, 1, 0, Some(Good)),
+        take(2, SEG, 2, 0, Some(Good)),
+        take(3, SEG2, 2, 30, Some(Hard)),
+    ]);
+    let at_minute = |m: i64| {
+        At::new(
+            day(2).and_hms_opt(10, 0, 0).unwrap().and_utc() + Duration::minutes(m),
+            day(2),
+        )
+    };
+    // No take between: moved.
+    let early = rebuild(&i, at_minute(5));
+    assert_eq!(
+        rebuild_later(early.clone(), &i, at_minute(20)),
+        rebuild(&i, at_minute(20))
+    );
+    // A take between, and another day: rebuilt, with the same result.
+    assert_eq!(
+        rebuild_later(early.clone(), &i, at_minute(40)),
+        rebuild(&i, at_minute(40))
+    );
+    assert_eq!(rebuild_later(early, &i, at(3)), rebuild(&i, at(3)));
+}

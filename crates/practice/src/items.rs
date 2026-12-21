@@ -65,11 +65,7 @@ pub fn change_item(st: &Store, id: i64, setting: Setting) -> Result<ItemChange> 
     let before = st.segment(id)?;
     st.set_item(id, &setting, SettingSource::Player, &now())?;
     let after = st.segment(id)?;
-    let variants = st
-        .segments()?
-        .iter()
-        .filter(|v| v.parent_id == Some(id))
-        .count();
+    let variants = st.variant_count(id)?;
     Ok(ItemChange {
         id,
         field: setting.field().to_string(),

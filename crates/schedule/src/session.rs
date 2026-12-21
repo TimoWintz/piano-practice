@@ -204,6 +204,10 @@ impl AutoSession {
         // before a take is recorded: the take is in the log already, and
         // the block it belongs to must not end before it is counted.
         let mut session = self.session.clone();
+        // Whether the action wrote what the learner reads: a tempo or an
+        // archive. A take is in the log before it is recorded here, and a
+        // skip is the profile's state, not the learner's.
+        let mut changed = false;
         let mut base = || {
             session
                 .next(&l)
@@ -217,17 +221,17 @@ impl AutoSession {
                     // The player's corrected grade, if they gave one in
                     // the report, else the evaluator's.
                     let corrected = st.grade_corrections()?.remove(&take_id);
-                    let latest = st.evaluations(take_id)?.pop();
+                    let latest = st.take_grade(take_id)?;
                     let rating = corrected
                         .as_deref()
-                        .or(latest.as_ref().and_then(|e| e.record.rating.as_deref()))
+                        .or(latest.as_ref().and_then(|e| e.rating.as_deref()))
                         .and_then(|r| r.parse::<Rating>().ok());
                     self.session.record(
                         &l,
                         Played {
                             item_id: row.segment_id,
                             rating,
-                            cold_review: latest.is_some_and(|e| e.record.cold_review),
+                            cold_review: latest.is_some_and(|e| e.cold_review),
                         },
                     );
                     self.takes.push(take_id);
@@ -264,6 +268,7 @@ impl AutoSession {
             Action::Tempo { bpm } => {
                 practice::items::set_target_tempo(st, base()?, bpm)?;
                 self.session.replan();
+                changed = true;
             }
             Action::Archive => {
                 let b = base()?;
@@ -272,6 +277,7 @@ impl AutoSession {
                 }
                 practice::items::archive_segment(st, b)?;
                 self.session.replan();
+                changed = true;
             }
             Action::Extra { base_id, kind } => {
                 let extra = self
@@ -285,8 +291,8 @@ impl AutoSession {
                     .ok_or_else(|| anyhow!("that extra is no longer on offer"))?;
             }
         }
-        // The log changed (a take, a tempo, an archive): look again.
-        let l = crate::load(st, at)?;
+        // The log changed: look again.
+        let l = if changed { crate::load(st, at)? } else { l };
         self.view_with(st, &l)
     }
 
