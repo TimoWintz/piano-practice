@@ -3,13 +3,13 @@
 #![allow(dead_code)]
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
+use domain::IndirectCredit;
+use domain::{Guidance, PieceStatus};
 use eval::Rating;
 use learner::{rebuild, At, Bars, Input, ItemDef, ItemKind, Learner, Step, TakeRecord};
 use planner::{Kind, PlanStep, Played, Session};
-use practice::history::IndirectCredit;
 use score::Hands;
 use std::collections::BTreeMap;
-use store::{Guidance, PieceStatus};
 
 /// Every variant step, below the top.
 pub const VARIANTS: [Step; 8] = [
@@ -132,7 +132,7 @@ impl Sim {
     }
 
     pub fn at(&self) -> At {
-        At::new(self.now, (self.now - Duration::hours(4)).date_naive())
+        At::new(self.now, domain::practice_day(self.now))
     }
 
     pub fn learner(&self) -> Learner {

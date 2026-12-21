@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/domain",
     "crates/score",
     "crates/midi_io",
     "crates/eval",
@@ -10,11 +11,13 @@ members = [
     "crates/planner",
     "crates/schedule",
     "apps/cli",
+    "apps/desktop/bindings",
     "apps/desktop/src-tauri",
 ]
 # The desktop app needs WebKitGTK headers on Linux; build it with
 # `cargo build -p piano-desktop` or `npm run tauri build` in apps/desktop.
 default-members = [
+    "crates/domain",
     "crates/score",
     "crates/midi_io",
     "crates/eval",
@@ -24,6 +27,7 @@ default-members = [
     "crates/planner",
     "crates/schedule",
     "apps/cli",
+    "apps/desktop/bindings",
 ]
 
 [workspace.package]
@@ -32,6 +36,7 @@ edition = "2021"
 publish = false
 
 [workspace.dependencies]
+domain = { path = "crates/domain" }
 score = { path = "crates/score" }
 midi_io = { path = "crates/midi_io", default-features = false }
 eval = { path = "crates/eval" }

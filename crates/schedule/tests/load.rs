@@ -25,7 +25,7 @@ fn a_log_is_rebuilt_into_learning_state() {
     let piece = st.segment(seg).unwrap().score_revision;
 
     let at = At::local(chrono::Local::now() + chrono::Duration::minutes(1));
-    let l = learner::load(&st, at).unwrap();
+    let l = schedule::load(&st, at).unwrap();
     assert_eq!(l.item(seg).unwrap().regime, Regime::Unseen);
     assert_eq!(l.item(whole).unwrap().kind, ItemKind::Chain);
     assert!(!l.item(whole).unwrap().unlocked);
@@ -58,7 +58,7 @@ fn a_log_is_rebuilt_into_learning_state() {
         .unwrap();
 
     let at = At::local(chrono::Local::now() + chrono::Duration::minutes(1));
-    let l = learner::load(&st, at).unwrap();
+    let l = schedule::load(&st, at).unwrap();
     let s = l.item(seg).unwrap();
     assert_eq!(s.regime, Regime::Acquisition);
     assert_eq!(s.takes, 2);
@@ -74,5 +74,5 @@ fn a_log_is_rebuilt_into_learning_state() {
     assert_eq!(chain.regime, Regime::Unseen);
 
     // Rebuilt twice, the same.
-    assert_eq!(l, learner::load(&st, at).unwrap());
+    assert_eq!(l, schedule::load(&st, at).unwrap());
 }

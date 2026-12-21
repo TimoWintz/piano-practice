@@ -4,7 +4,7 @@
 //! overdue counts (docs/DESIGN.md, No streaks).
 
 use anyhow::Result;
-use learner::{At, ItemKind, Learner, Regime};
+use learner::{At, HealthSummary, ItemKind, Learner, Regime};
 use serde::Serialize;
 use std::collections::HashMap;
 use store::{PieceStatus, Store};
@@ -16,35 +16,14 @@ pub const BUDGETS: [u32; 4] = [10, 15, 20, 30];
 /// The budget picked unless the player picks another.
 pub const DEFAULT_BUDGET: u32 = 15;
 
-/// How many items stand where.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, TS)]
-pub struct Health {
-    pub not_started: usize,
-    pub learning: usize,
-    pub solid: usize,
-    pub needs_refresh: usize,
-}
-
-impl From<learner::HealthSummary> for Health {
-    fn from(h: learner::HealthSummary) -> Health {
-        Health {
-            not_started: h.not_started,
-            learning: h.learning,
-            solid: h.solid,
-            needs_refresh: h.needs_refresh,
-        }
-    }
-}
-
 /// A piece of the library, as Auto schedule sees it.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 pub struct PieceLine {
     pub piece_id: i64,
     pub title: String,
-    #[ts(type = "\"active\" | \"maintaining\" | \"paused\"")]
     pub status: PieceStatus,
     /// Its items that are not archived.
-    pub health: Health,
+    pub health: HealthSummary,
 }
 
 /// Why there is nothing for Auto schedule to practise.
@@ -61,7 +40,7 @@ pub enum Empty {
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 pub struct Home {
     /// The items of the pieces that are not paused.
-    pub health: Health,
+    pub health: HealthSummary,
     /// Minutes played in the seven practice days ending today.
     pub weekly_minutes: f64,
     pub today_minutes: f64,
@@ -106,7 +85,7 @@ pub fn home(st: &Store, l: &Learner) -> Result<Home> {
             piece_id: p.id,
             title: titles.get(&p.score_revision).cloned().unwrap_or_default(),
             status: p.status,
-            health: l.piece_health(&p.score_revision).into(),
+            health: l.piece_health(&p.score_revision),
         })
         .collect();
     pieces.sort_by_key(|p| order(p.status));
@@ -119,7 +98,7 @@ pub fn home(st: &Store, l: &Learner) -> Result<Home> {
     };
     let today = l.at().today;
     Ok(Home {
-        health: l.health().into(),
+        health: l.health(),
         weekly_minutes: round1(l.weekly_minutes()),
         today_minutes: round1(l.minutes_by_day().get(&today).copied().unwrap_or(0.0)),
         pieces,
@@ -186,7 +165,7 @@ pub struct Status {
 
 /// The repertoire's state for `piano status`, at `at`.
 pub fn status(st: &Store, at: At, all: bool) -> Result<Status> {
-    let l = learner::load(st, at)?;
+    let l = crate::load(st, at)?;
     let home = home(st, &l)?;
     let titles = titles(st)?;
     let rows: HashMap<i64, store::SegmentRow> =

@@ -375,6 +375,7 @@ piano export 7 take7.json
 ## Layout
 
 ```
+crates/domain   value types the log, learner and planner share: item types, piece status
 crates/score    MusicXML import, note and occurrence IDs, hands, repeats, segments
 crates/midi_io  timestamped takes, take files, live capture (midir)
 crates/eval     alignment, metrics, rating
@@ -390,7 +391,7 @@ repertoire/     starter pieces: Mutopia sources, MusicXML, segments, build.py
 ```
 
 The window's TypeScript types are generated from the Rust ones; rewrite
-them with `UPDATE_BINDINGS=1 cargo test -p schedule --test bindings`.
+them with `UPDATE_BINDINGS=1 cargo test -p desktop-bindings`.
 
 MusicXML is read with `roxmltree` instead of the `musicxml` crate named in the
 design. A small reader of our own makes it easier to report exactly which

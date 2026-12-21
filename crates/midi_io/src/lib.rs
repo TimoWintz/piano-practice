@@ -7,6 +7,9 @@
 
 #[cfg(feature = "live")]
 pub mod live;
+pub mod pitch;
+
+pub use pitch::{parse_pitch, pitch_name};
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -147,7 +150,7 @@ impl RawTake {
             .collect();
         for n in f.notes {
             let pitch =
-                score::parse_pitch(&n.pitch).with_context(|| format!("bad pitch {:?}", n.pitch))?;
+                parse_pitch(&n.pitch).with_context(|| format!("bad pitch {:?}", n.pitch))?;
             let on = (n.t_ms * 1000.0).round().max(0.0) as u64;
             let off = on + (n.dur_ms * 1000.0).round().max(1.0) as u64;
             messages.push(TimedMessage {

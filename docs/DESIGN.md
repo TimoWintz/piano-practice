@@ -207,6 +207,7 @@ The player plays one part: the part named *primo* in a duet, or else the first. 
 ```
 piano/
   crates/
+    domain/   # value types the log, learner and planner share
     score/    # MusicXML import, note IDs, hands, segments, unfolded repeats
     midi_io/  # timestamped MIDI input/output (midir)
     eval/     # alignment, metrics, rating mapping

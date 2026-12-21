@@ -1,0 +1,19 @@
+[package]
+name = "desktop-bindings"
+description = "The desktop window's TypeScript types (apps/desktop/src/bindings), generated from the Rust types it gets and sends"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ts-rs.workspace = true
+domain = { workspace = true, features = ["ts"] }
+score.workspace = true
+eval.workspace = true
+learner = { workspace = true, features = ["ts"] }
+planner = { workspace = true, features = ["ts"] }
+practice.workspace = true
+schedule.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

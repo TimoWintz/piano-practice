@@ -20,7 +20,7 @@ use crate::wait::{Step, WaitFollower};
 use midi_io::{RawTake, TimedMessage};
 use score::NoteId;
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use ts_rs::TS;
@@ -604,21 +604,82 @@ impl Waiter {
     }
 }
 
+/// What both captures do with the player's messages: follow the score (in
+/// wait mode the waiter alone follows the player), count the notes, and
+/// tell the window.
+#[derive(Clone)]
+struct Listener {
+    follower: Arc<Mutex<Follower>>,
+    waiter: Option<Arc<Mutex<Waiter>>>,
+    played: Arc<AtomicU32>,
+    sink: Sink,
+}
+
+impl Listener {
+    fn new(cue: &Cue, args: &CaptureSettings, sink: Sink) -> Listener {
+        Listener {
+            follower: Arc::new(Mutex::new(Follower::new(cue))),
+            waiter: Waiter::of(cue, args),
+            played: Arc::new(AtomicU32::new(0)),
+            sink,
+        }
+    }
+
+    /// A message the player sent at `at`. Runs in the MIDI input's
+    /// callback: no panics.
+    fn hear(&self, at: Instant, bytes: &[u8]) {
+        if is_note_on(bytes) {
+            if self.waiter.is_none() {
+                lock(&self.follower).note_on(at, bytes[1]);
+            }
+            let count = self.played.fetch_add(1, Ordering::SeqCst) + 1;
+            (self.sink)(CaptureEvent::Note { count });
+            if let Some(w) = &self.waiter {
+                lock(w).key(bytes[1], &self.sink);
+            }
+        } else if is_note_off(bytes) {
+            if let Some(w) = &self.waiter {
+                lock(w).key_up(bytes[1]);
+            }
+        }
+    }
+
+    /// Guide the take from `start` until it is over ([`guide`]); the clicks
+    /// sent, for [`remove_echoes`].
+    fn guide(
+        &self,
+        cue: &Cue,
+        args: &CaptureSettings,
+        start: Instant,
+        out: &Mutex<Option<Out>>,
+        stop: &AtomicBool,
+        done: &AtomicBool,
+    ) -> Vec<(u64, u8, u8)> {
+        guide(
+            cue,
+            args,
+            start,
+            out,
+            &self.follower,
+            stop,
+            done,
+            &self.sink,
+            self.waiter.as_deref(),
+        )
+    }
+}
+
 #[cfg(feature = "live")]
 pub use live::record;
 
 #[cfg(feature = "live")]
 mod live {
-    use super::{
-        guide, is_note_off, is_note_on, lock, open_told, CaptureEvent, CaptureSettings, Sink,
-        Waiter,
-    };
+    use super::{open_told, CaptureEvent, CaptureSettings, Listener, Sink};
     use crate::cue::Cue;
-    use crate::follower::Follower;
     use anyhow::Result;
     use midi_io::live::CaptureOptions;
     use midi_io::RawTake;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::Instant;
 
@@ -632,14 +693,13 @@ mod live {
         sink: Sink,
     ) -> Result<RawTake> {
         let done = Arc::new(AtomicBool::new(false));
-        let follower = Arc::new(Mutex::new(Follower::new(cue)));
-        let waiter = Waiter::of(cue, args);
+        let listener = Listener::new(cue, args, sink.clone());
         // The count-in starts once the input is open, so an early start is
         // still recorded. Clicks are logged on the take's clock.
         let (tx, rx) = mpsc::channel::<(Instant, String)>();
         let clicker = {
             let (stop, done, sink) = (stop.clone(), done.clone(), sink.clone());
-            let (follower, waiter) = (follower.clone(), waiter.clone());
+            let listener = listener.clone();
             let (cue, args) = (cue.clone(), args.clone());
             std::thread::spawn(move || -> Vec<(u64, u8, u8)> {
                 let Ok((start, input_name)) = rx.recv() else {
@@ -661,42 +721,12 @@ mod live {
                         )
                     })
                     .flatten();
-                guide(
-                    &cue,
-                    &args,
-                    start,
-                    &Mutex::new(out),
-                    &follower,
-                    &stop,
-                    &done,
-                    &sink,
-                    waiter.as_deref(),
-                )
+                listener.guide(&cue, &args, start, &Mutex::new(out), &stop, &done)
             })
         };
 
-        let played = Arc::new(AtomicU32::new(0));
-        let on_message: midi_io::live::OnMessage = {
-            let (sink, played) = (sink.clone(), played.clone());
-            // Runs in the MIDI input's callback: no panics, and in wait
-            // mode the waiter alone follows the player.
-            Arc::new(move |bytes: &[u8]| {
-                if is_note_on(bytes) {
-                    if waiter.is_none() {
-                        lock(&follower).note_on(Instant::now(), bytes[1]);
-                    }
-                    let count = played.fetch_add(1, Ordering::SeqCst) + 1;
-                    sink(CaptureEvent::Note { count });
-                    if let Some(w) = &waiter {
-                        lock(w).key(bytes[1], &sink);
-                    }
-                } else if is_note_off(bytes) {
-                    if let Some(w) = &waiter {
-                        lock(w).key_up(bytes[1]);
-                    }
-                }
-            })
-        };
+        let on_message: midi_io::live::OnMessage =
+            Arc::new(move |bytes: &[u8]| listener.hear(Instant::now(), bytes));
         let raw = midi_io::live::capture(&CaptureOptions {
             port: args.port.clone(),
             max_seconds: args.seconds,
@@ -757,30 +787,16 @@ pub fn record_virtual(
     };
     let out = Arc::new(Mutex::new(out));
     let done = Arc::new(AtomicBool::new(false));
-    let follower = Arc::new(Mutex::new(Follower::new(cue)));
-    let waiter = Waiter::of(cue, args);
+    let listener = Listener::new(cue, args, sink);
     let clicker = {
         let (cue, args) = (cue.clone(), args.clone());
-        let (out, stop, done, sink) = (out.clone(), stop.clone(), done.clone(), sink.clone());
-        let (follower, waiter) = (follower.clone(), waiter.clone());
-        std::thread::spawn(move || {
-            guide(
-                &cue,
-                &args,
-                start,
-                &out,
-                &follower,
-                &stop,
-                &done,
-                &sink,
-                waiter.as_deref(),
-            )
-        })
+        let (out, stop, done) = (out.clone(), stop.clone(), done.clone());
+        let listener = listener.clone();
+        std::thread::spawn(move || listener.guide(&cue, &args, start, &out, &stop, &done))
     };
 
     let mut messages = Vec::new();
     let mut last_input: Option<Instant> = None;
-    let mut played = 0;
     loop {
         let now = Instant::now();
         if stop.load(Ordering::SeqCst)
@@ -798,21 +814,7 @@ pub fn record_virtual(
                 if let Some(o) = lock(&out).as_mut() {
                     o(&bytes);
                 }
-                if is_note_on(&bytes) {
-                    // In wait mode the waiter alone follows the player.
-                    if waiter.is_none() {
-                        lock(&follower).note_on(at, bytes[1]);
-                    }
-                    played += 1;
-                    sink(CaptureEvent::Note { count: played });
-                    if let Some(w) = &waiter {
-                        lock(w).key(bytes[1], &sink);
-                    }
-                } else if is_note_off(&bytes) {
-                    if let Some(w) = &waiter {
-                        lock(w).key_up(bytes[1]);
-                    }
-                }
+                listener.hear(at, &bytes);
                 last_input = Some(Instant::now());
                 messages.push(TimedMessage {
                     t_us: at.saturating_duration_since(start).as_micros() as u64,

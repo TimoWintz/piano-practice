@@ -22,9 +22,8 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use eval::Passage;
 use score::{Hand, Hands, Score, Segment};
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use store::{Guidance, SegmentRow, Store, TakeExposure};
+use store::{Guidance, SegmentRow, Store, TakeExposure, TakeMode};
 
 /// Written bars (measure indices), each in one hand.
 pub type Material = BTreeSet<(usize, Hand)>;
@@ -66,14 +65,7 @@ pub fn material(score: &Score, item: &SegmentRow) -> Material {
     .collect()
 }
 
-/// Part of another item's material that a take played: implicit practice,
-/// kept apart from the take's direct review of its own item.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct IndirectCredit {
-    pub item_id: i64,
-    /// The share of the item's material the take played, from 0 to 1.
-    pub share: f64,
-}
+pub use domain::IndirectCredit;
 
 /// Whether a take counts as a cold review, and the credit it gives.
 #[derive(Clone, Debug, PartialEq)]
@@ -111,7 +103,7 @@ fn decide_day(day: &[&TakeExposure], playable: &Material) -> Result<HashMap<i64,
         let passages: Vec<Passage> = serde_json::from_str(&t.passages)?;
         let mine = exposure(&passages, t.hands, playable);
         let first_contact = mine.is_disjoint(&seen);
-        let cold = t.mode == "cold";
+        let cold = t.mode == TakeMode::Cold;
         let graded = t.rating.is_some();
         // A cold review is unguided, graded, and the first contact of the day.
         let cold_review = cold && t.guidance == Guidance::None && graded && first_contact;
@@ -285,14 +277,14 @@ mod tests {
         .unwrap()
     }
 
-    fn take(id: i64, at: &str, mode: &str, hands: Hands, measures: &[usize]) -> TakeExposure {
+    fn take(id: i64, at: &str, mode: TakeMode, hands: Hands, measures: &[usize]) -> TakeExposure {
         TakeExposure {
             take_id: id,
             segment_id: 1,
             score_revision: "abc".into(),
             practice_day: "2026-12-07".into(),
             recorded_at: at.into(),
-            mode: mode.into(),
+            mode,
             guidance: Guidance::None,
             hands,
             passages: passage(measures),
@@ -361,8 +353,20 @@ mod tests {
         let mut bars = everywhere();
         bars.remove(&(5, Hand::Left));
         let day = [
-            take(1, "2026-12-07T10:00:00Z", "practice", Hands::Both, &[4, 5]),
-            take(2, "2026-12-07T10:05:00Z", "cold", Hands::Left, &[5, 6]),
+            take(
+                1,
+                "2026-12-07T10:00:00Z",
+                TakeMode::Practice,
+                Hands::Both,
+                &[4, 5],
+            ),
+            take(
+                2,
+                "2026-12-07T10:05:00Z",
+                TakeMode::Cold,
+                Hands::Left,
+                &[5, 6],
+            ),
         ];
         assert_eq!(cold_with(&day, &bars), [(1, false), (2, true)]);
         // Had it notes there, bar 5 would be warm.
@@ -375,12 +379,24 @@ mod tests {
             take(
                 1,
                 "2026-12-07T10:00:00+01:00",
-                "practice",
+                TakeMode::Practice,
                 Hands::Right,
                 &[4, 5],
             ),
-            take(2, "2026-12-07T10:05:00+01:00", "cold", Hands::Left, &[4, 5]),
-            take(3, "2026-12-07T10:10:00+01:00", "cold", Hands::Both, &[5, 6]),
+            take(
+                2,
+                "2026-12-07T10:05:00+01:00",
+                TakeMode::Cold,
+                Hands::Left,
+                &[4, 5],
+            ),
+            take(
+                3,
+                "2026-12-07T10:10:00+01:00",
+                TakeMode::Cold,
+                Hands::Both,
+                &[5, 6],
+            ),
         ];
         // The left hand had not played bars 5-6; both hands of bar 6 had,
         // but not bar 5's right hand.
@@ -392,29 +408,59 @@ mod tests {
         // Take 2 was played first and reached the log later (an import
         // from another device): it is the cold review, and take 1 is not.
         let day = [
-            take(1, "2026-12-07T11:00:00+01:00", "cold", Hands::Both, &[0, 1]),
-            take(2, "2026-12-07T10:00:00+01:00", "cold", Hands::Both, &[1, 2]),
+            take(
+                1,
+                "2026-12-07T11:00:00+01:00",
+                TakeMode::Cold,
+                Hands::Both,
+                &[0, 1],
+            ),
+            take(
+                2,
+                "2026-12-07T10:00:00+01:00",
+                TakeMode::Cold,
+                Hands::Both,
+                &[1, 2],
+            ),
         ];
         assert_eq!(cold(&day), [(1, false), (2, true)]);
         // Times are compared as instants, whatever their offset.
         let day = [
-            take(1, "2026-12-07T10:30:00+01:00", "cold", Hands::Both, &[0]),
-            take(2, "2026-12-07T10:00:00+00:00", "cold", Hands::Both, &[0]),
+            take(
+                1,
+                "2026-12-07T10:30:00+01:00",
+                TakeMode::Cold,
+                Hands::Both,
+                &[0],
+            ),
+            take(
+                2,
+                "2026-12-07T10:00:00+00:00",
+                TakeMode::Cold,
+                Hands::Both,
+                &[0],
+            ),
         ];
         assert_eq!(cold(&day), [(1, true), (2, false)]);
     }
 
     #[test]
     fn guided_and_ungraded_takes_still_warm_bars_up() {
-        let mut metronome = take(1, "2026-12-07T10:00:00Z", "cold", Hands::Both, &[0]);
+        let mut metronome = take(1, "2026-12-07T10:00:00Z", TakeMode::Cold, Hands::Both, &[0]);
         metronome.guidance = Guidance::Metronome;
-        let mut failed = take(2, "2026-12-07T10:01:00Z", "cold", Hands::Both, &[1]);
+        let mut failed = take(2, "2026-12-07T10:01:00Z", TakeMode::Cold, Hands::Both, &[1]);
         failed.rating = None;
         let day = [
             metronome,
             failed,
-            take(3, "2026-12-07T10:02:00Z", "cold", Hands::Both, &[0, 1]),
-            take(4, "2026-12-07T10:03:00Z", "cold", Hands::Both, &[2]),
+            take(
+                3,
+                "2026-12-07T10:02:00Z",
+                TakeMode::Cold,
+                Hands::Both,
+                &[0, 1],
+            ),
+            take(4, "2026-12-07T10:03:00Z", TakeMode::Cold, Hands::Both, &[2]),
         ];
         assert_eq!(cold(&day), [(1, false), (2, false), (3, false), (4, true)]);
         let refs: Vec<_> = day.iter().collect();
@@ -427,16 +473,28 @@ mod tests {
     #[test]
     fn a_wait_mode_take_is_never_a_cold_review_but_plays_its_bars() {
         // Ungraded, as wait mode is, or graded by mistake: never cold.
-        let mut ungraded = take(1, "2026-12-07T10:00:00Z", "cold", Hands::Both, &[0, 1]);
+        let mut ungraded = take(
+            1,
+            "2026-12-07T10:00:00Z",
+            TakeMode::Cold,
+            Hands::Both,
+            &[0, 1],
+        );
         ungraded.guidance = Guidance::Wait;
         ungraded.rating = None;
-        let mut graded = take(2, "2026-12-07T10:01:00Z", "cold", Hands::Right, &[2]);
+        let mut graded = take(
+            2,
+            "2026-12-07T10:01:00Z",
+            TakeMode::Cold,
+            Hands::Right,
+            &[2],
+        );
         graded.guidance = Guidance::Wait;
         let day = [
             ungraded,
             graded,
-            take(3, "2026-12-07T10:02:00Z", "cold", Hands::Both, &[1]),
-            take(4, "2026-12-07T10:03:00Z", "cold", Hands::Left, &[2]),
+            take(3, "2026-12-07T10:02:00Z", TakeMode::Cold, Hands::Both, &[1]),
+            take(4, "2026-12-07T10:03:00Z", TakeMode::Cold, Hands::Left, &[2]),
         ];
         // Bar 1 was warmed up by the wait-mode take; bar 2's left hand was
         // not, since only the right hand played it.

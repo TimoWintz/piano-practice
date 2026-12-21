@@ -5,7 +5,7 @@ import type { TagCount } from "./TagCount";
 export type Library = { 
 /**
  * Which library this is, of those the window was sent: an
- * [`Arrangement`] says which one its indices are into.
+ * `Arrangement` says which one its indices are into.
  */
 version: number, db_path: string, 
 /**

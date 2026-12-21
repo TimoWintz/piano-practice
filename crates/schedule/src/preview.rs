@@ -9,7 +9,7 @@
 //! cold again, so the preview ends. It is a preview, not a commitment: a
 //! real session re-plans after every take.
 
-use crate::session::{Names, SessionEnd, StepView};
+use crate::session::{End, Names, StepView};
 use anyhow::Result;
 use eval::Rating;
 use learner::{At, TakeRecord};
@@ -36,7 +36,7 @@ pub struct PreviewStep {
 pub struct Preview {
     pub minutes: f64,
     pub steps: Vec<PreviewStep>,
-    pub end: Option<SessionEnd>,
+    pub end: Option<End>,
     /// The estimated seconds the steps take.
     pub planned_secs: f64,
     /// Once it ran dry: the extras the player could pick.
@@ -47,7 +47,7 @@ pub struct Preview {
 
 /// Preview a session of `minutes` starting at `at`, with today's skips.
 pub fn preview(st: &Store, at: At, minutes: f64) -> Result<Preview> {
-    let mut input = learner::gather(st)?;
+    let mut input = crate::gather(st)?;
     // Ids of the takes imagined, after any in the log.
     let first_id = input.takes.iter().map(|t| t.take_id).max().unwrap_or(0) + 1;
     let names = Names::read(st)?;
@@ -68,7 +68,7 @@ pub fn preview(st: &Store, at: At, minutes: f64) -> Result<Preview> {
             return Ok(Preview {
                 minutes,
                 steps,
-                end: s.ended().map(Into::into),
+                end: s.ended(),
                 planned_secs,
                 extras,
                 skipped: skipped.len(),

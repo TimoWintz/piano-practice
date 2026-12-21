@@ -133,9 +133,7 @@ pub fn find_piece(st: &Store, name: &str) -> Result<PieceRow> {
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 pub struct PieceStatusChange {
     pub piece_id: i64,
-    #[ts(type = "\"active\" | \"maintaining\" | \"paused\"")]
     pub before: PieceStatus,
-    #[ts(type = "\"active\" | \"maintaining\" | \"paused\"")]
     pub status: PieceStatus,
 }
 

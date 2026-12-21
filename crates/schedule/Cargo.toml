@@ -15,9 +15,9 @@ score.workspace = true
 eval.workspace = true
 store.workspace = true
 practice.workspace = true
-learner.workspace = true
-planner.workspace = true
+learner = { workspace = true, features = ["ts"] }
+planner = { workspace = true, features = ["ts"] }
+domain = { workspace = true, features = ["ts"] }
 
 [dev-dependencies]
 midi_io = { workspace = true, default-features = false }
-tempfile.workspace = true

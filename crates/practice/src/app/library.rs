@@ -1,21 +1,12 @@
-//! What the desktop window asks for and gets back: the library of pieces,
-//! a take's summary and result, the player's review of it, and the
-//! profiles. The Tauri commands are a thin layer over these, so they can be
-//! tested without a window, and their TypeScript types are generated from
-//! these (see `crates/schedule/tests/bindings.rs`).
+//! The library as the window lists it: each piece with its segments,
+//! grouped by section, and how far along each is.
 
-use crate::capture::CaptureSettings;
 use crate::catalogue::{levels, tag_counts, Entry, Listed, TagCount};
-use crate::labels::Annotated;
-use crate::pipeline::{self, load_segment, SavedTake};
-use crate::profiles::Profile;
 use crate::repertoire;
-use crate::report::{self, ReportContext, ReportView};
-use anyhow::{anyhow, bail, Result};
-use eval::{Evaluation, Rating};
-use serde::{Deserialize, Serialize};
+use anyhow::Result;
+use serde::Serialize;
 use std::collections::HashMap;
-use store::{ReviewRow, Store};
+use store::Store;
 use ts_rs::TS;
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -23,7 +14,6 @@ pub struct SegmentSummary {
     pub id: i64,
     /// `segment`, or another kind of item, as it is scheduled: a whole
     /// piece added before chains existed is a `chain` too.
-    #[ts(type = "string")]
     pub item_type: store::ItemType,
     /// For a hand or tempo variant, the segment it was made from.
     pub parent_id: Option<i64>,
@@ -53,7 +43,6 @@ pub struct LibraryPiece {
     pub piece_id: Option<i64>,
     /// Whether Auto schedule practises it: `paused` until the player says
     /// otherwise, and for a piece not added.
-    #[ts(type = "\"active\" | \"maintaining\" | \"paused\"")]
     pub status: store::PieceStatus,
     pub title: String,
     pub composer: Option<String>,
@@ -167,30 +156,39 @@ impl Listed for LibraryPiece {
     fn id(&self) -> Option<&str> {
         self.id.as_deref()
     }
+
     fn title(&self) -> &str {
         &self.title
     }
+
     fn composer(&self) -> Option<&str> {
         self.composer.as_deref()
     }
+
     fn collection(&self) -> Option<&str> {
         self.collection.as_deref()
     }
+
     fn level(&self) -> Option<u8> {
         self.level
     }
+
     fn tags(&self) -> &[String] {
         &self.tags
     }
+
     fn tempo(&self) -> Option<f64> {
         self.tempo
     }
+
     fn bars(&self) -> Option<usize> {
         self.bars
     }
+
     fn added(&self) -> bool {
         self.added
     }
+
     fn last_take(&self) -> Option<i64> {
         self.segments().filter_map(|s| s.last_take).max()
     }
@@ -199,7 +197,7 @@ impl Listed for LibraryPiece {
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct Library {
     /// Which library this is, of those the window was sent: an
-    /// [`Arrangement`] says which one its indices are into.
+    /// `Arrangement` says which one its indices are into.
     pub version: u64,
     pub db_path: String,
     /// The name of the profile whose pieces these are.
@@ -343,230 +341,6 @@ pub fn library(
         levels: levels(&pieces),
         pieces,
     })
-}
-
-/// The pieces of a library a query finds, in order: indices into the
-/// pieces of the library with this version.
-#[derive(Clone, Debug, Serialize, TS)]
-pub struct Arrangement {
-    pub version: u64,
-    pub order: Vec<usize>,
-}
-
-impl Arrangement {
-    pub fn of(library: &Library, query: &crate::catalogue::Query) -> Arrangement {
-        Arrangement {
-            version: library.version,
-            order: query.arrange(&library.pieces),
-        }
-    }
-}
-
-/// The MIDI ports the window offers.
-#[derive(Clone, Debug, Serialize, TS)]
-pub struct Ports {
-    pub inputs: Vec<String>,
-    pub outputs: Vec<String>,
-}
-
-/// A take the window asks for.
-#[derive(Clone, Debug, Deserialize, TS)]
-pub struct TakeRequest {
-    pub segment: i64,
-    /// Play on the computer keyboard (the window's virtual piano) instead of
-    /// the MIDI piano, to try things out.
-    #[serde(default)]
-    pub keyboard: bool,
-    #[serde(default)]
-    pub cold: bool,
-    /// Another tempo than the segment's target, for this take.
-    pub tempo: Option<f64>,
-    #[serde(default = "one")]
-    pub count_in: u32,
-    #[serde(flatten)]
-    pub capture: CaptureSettings,
-}
-
-fn one() -> u32 {
-    1
-}
-
-/// A take saved: the window opens its result next.
-#[derive(Clone, Debug, Serialize, TS)]
-pub struct Saved {
-    pub take_id: i64,
-    pub graded: bool,
-    pub cold_review: bool,
-    /// Why a take meant as cold does not count as the day's cold review.
-    pub cold_note: Option<String>,
-}
-
-impl From<&SavedTake> for Saved {
-    fn from(s: &SavedTake) -> Saved {
-        Saved {
-            take_id: s.take_id,
-            graded: s.evaluation.outcome.rating().is_some(),
-            cold_review: s.cold_review,
-            cold_note: s.cold_note.map(String::from),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-pub struct TakeSummary {
-    pub id: i64,
-    pub segment_id: i64,
-    pub recorded_at: String,
-    pub practice_day: String,
-    /// `cold` or `practice`.
-    pub mode: String,
-    pub guidance: String,
-    pub target_bpm: f64,
-    /// The latest evaluation's grade, `ungraded`, or none without one.
-    pub grade: Option<String>,
-    pub cold_review: bool,
-}
-
-pub fn take_summary(st: &Store, t: &store::TakeRow) -> Result<TakeSummary> {
-    let evals = st.evaluations(t.id)?;
-    let latest = evals.last();
-    Ok(TakeSummary {
-        id: t.id,
-        segment_id: t.segment_id,
-        recorded_at: t.recorded_at.clone(),
-        practice_day: t.practice_day.clone(),
-        mode: t.mode.clone(),
-        guidance: t.guidance.to_string(),
-        target_bpm: t.target_bpm,
-        grade: latest.map(|e| e.record.rating.clone().unwrap_or_else(|| "ungraded".into())),
-        cold_review: latest.is_some_and(|e| e.record.cold_review),
-    })
-}
-
-/// The latest takes of a segment, newest first.
-pub fn takes(st: &Store, segment: i64) -> Result<Vec<TakeSummary>> {
-    let mut rows = st.takes(Some(segment))?;
-    rows.sort_by_key(|t| std::cmp::Reverse(t.id));
-    rows.truncate(20);
-    rows.iter().map(|t| take_summary(st, t)).collect()
-}
-
-/// The player's review of a take's report: the grade they would give it.
-/// Leaving the report alone saves none.
-#[derive(Clone, Debug, Serialize, TS)]
-pub struct Review {
-    /// The player's grade: the evaluator's unless corrected.
-    pub rating: Rating,
-    /// Whether it differs from the grade the player was shown.
-    pub corrected: bool,
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-pub struct TakeResult {
-    pub take: TakeSummary,
-    pub headline: String,
-    pub evaluation: Evaluation,
-    /// The plain-text report, as `piano show` prints it.
-    pub report: String,
-    /// The report as the window shows it, on the score and beside it.
-    pub view: ReportView,
-    pub review: Option<Review>,
-}
-
-fn rating(s: &str) -> Result<Rating> {
-    s.parse().map_err(|e: String| anyhow!(e))
-}
-
-pub fn take_result(st: &Store, take_id: i64) -> Result<TakeResult> {
-    let row = st.take_row(take_id)?;
-    let evals = st.evaluations(take_id)?;
-    let latest = evals
-        .last()
-        .ok_or_else(|| anyhow!("take {take_id} has no evaluation"))?;
-    let e = pipeline::from_record(&latest.record)?;
-    let l = load_segment(st, row.segment_id)?;
-    let headline = format!(
-        "Take {take_id} · {} · {}{}",
-        row.practice_day,
-        if row.mode == "cold" {
-            "cold attempt"
-        } else {
-            "practice"
-        },
-        if latest.record.cold_review {
-            " (counts as the day's cold review)"
-        } else {
-            ""
-        }
-    );
-    let report = report::render(
-        &ReportContext {
-            title: l.score.title.clone(),
-            segment: l.label(),
-            take: Some(headline.clone()),
-        },
-        &e,
-    );
-    let view = report::report_view(&l.score, &l.segment, &e);
-    let review = match st.review(take_id)? {
-        Some(row) => {
-            let shown = evals
-                .iter()
-                .find(|ev| ev.id == row.evaluation_id)
-                .and_then(|ev| ev.record.rating.as_deref())
-                .or(latest.record.rating.as_deref());
-            Some(review_of(&row.rating, shown)?)
-        }
-        None => None,
-    };
-    Ok(TakeResult {
-        take: take_summary(st, &row)?,
-        headline,
-        evaluation: e,
-        report,
-        view,
-        review,
-    })
-}
-
-fn review_of(rating_given: &str, shown: Option<&str>) -> Result<Review> {
-    Ok(Review {
-        corrected: shown != Some(rating_given),
-        rating: rating(rating_given)?,
-    })
-}
-
-/// Save the player's grade of a take's report, as a new snapshot. The
-/// window calls it only when the player corrects the grade (or undoes a
-/// correction); a report left alone saves nothing. A `None` rating agrees
-/// with the evaluator's.
-pub fn review_take(st: &Store, take_id: i64, rating: Option<Rating>) -> Result<Review> {
-    let evals = st.evaluations(take_id)?;
-    let latest = evals
-        .last()
-        .ok_or_else(|| anyhow!("take {take_id} has no evaluation"))?;
-    let Some(shown) = latest.record.rating.clone() else {
-        bail!("take {take_id} is ungraded, so there is nothing to review");
-    };
-    let e = pipeline::from_record(&latest.record)?;
-    let events: Vec<Annotated> = e.findings.iter().map(Annotated::from_finding).collect();
-    let row = ReviewRow {
-        take_id,
-        evaluation_id: latest.id,
-        created_at: pipeline::now(),
-        rating: rating.map_or_else(|| shown.clone(), |r| r.to_string().to_lowercase()),
-        events: serde_json::to_string(&events)?,
-    };
-    st.insert_review(&row)?;
-    review_of(&row.rating, Some(&shown))
-}
-
-#[derive(Clone, Debug, Serialize, TS)]
-pub struct Profiles {
-    /// The open profile's id, or `None` when `$PIANO_DB` names the log.
-    pub current: Option<String>,
-    /// Every profile; only the open log with `$PIANO_DB`.
-    pub profiles: Vec<Profile>,
 }
 
 #[cfg(test)]

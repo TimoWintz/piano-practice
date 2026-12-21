@@ -3,12 +3,12 @@
 mod common;
 
 use common::*;
+use domain::{Guidance, PieceStatus};
 use eval::Rating::{Again, Good, Hard};
 use learner::{Regime, Step};
 use planner::{tuning, Kind, Phase, PlanStep, Played, Session};
 use score::Hands;
 use std::collections::BTreeSet;
-use store::{Guidance, PieceStatus};
 
 const B60: Step = Step::new(Hands::Both, 60);
 const B80: Step = Step::new(Hands::Both, 80);

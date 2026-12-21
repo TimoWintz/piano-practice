@@ -186,10 +186,10 @@ fn grade_of(o: &Outcome) -> String {
 fn describe_message(bytes: &[u8]) -> String {
     match (bytes.first().map(|b| b & 0xF0), bytes.get(1), bytes.get(2)) {
         (Some(0x90), Some(&p), Some(&v)) if v > 0 => {
-            format!("note on   {:<4} vel {v}", score::pitch_name(p))
+            format!("note on   {:<4} vel {v}", midi_io::pitch_name(p))
         }
         (Some(0x90), Some(&p), Some(_)) | (Some(0x80), Some(&p), _) => {
-            format!("note off  {}", score::pitch_name(p))
+            format!("note off  {}", midi_io::pitch_name(p))
         }
         (Some(0xB0), Some(64), Some(&v)) => format!("pedal     {v}"),
         _ => bytes
@@ -230,7 +230,7 @@ pub fn render(f: &ReportFacts, file: &str) -> String {
     let _ = writeln!(
         out,
         "Mode:        {}{}",
-        if t.mode == "cold" {
+        if t.mode == store::TakeMode::Cold {
             "cold attempt"
         } else {
             "practice"
@@ -329,7 +329,7 @@ pub fn render(f: &ReportFacts, file: &str) -> String {
         f.hands
     );
     // What `piano check` does not know of the take.
-    if t.guidance == store::Guidance::Wait.as_str() {
+    if t.guidance == store::Guidance::Wait {
         let _ = writeln!(
             out,
             "  This take was recorded in wait mode, which piano check does not know: it grades the take, which was saved ungraded. Use piano replay below."

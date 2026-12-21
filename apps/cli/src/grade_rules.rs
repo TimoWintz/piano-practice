@@ -63,7 +63,7 @@ pub fn rule_grade(e: &Evaluation, take: &RawTake, th: &Thresholds) -> &'static s
 /// Why a grade breaks the rules, if it does.
 pub fn check(e: &Evaluation, take: &RawTake, th: &Thresholds) -> Option<String> {
     let want = rule_grade(e, take, th);
-    let got = crate::corpus::outcome_name(&e.outcome);
+    let got = e.outcome.name();
     let m = &e.metrics;
     let mut why = Vec::new();
     if got != want {

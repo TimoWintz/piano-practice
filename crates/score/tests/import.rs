@@ -1,4 +1,5 @@
-use score::{load_file, pitch_name, Hand, Hands, Segment};
+use midi_io::pitch_name;
+use score::{load_file, Hand, Hands, Segment};
 use std::path::PathBuf;
 
 fn corpus(name: &str) -> PathBuf {

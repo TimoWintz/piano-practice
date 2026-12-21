@@ -6,8 +6,9 @@
 //! on the second pass) or `2:1/L` (the left hand only).
 
 use anyhow::{anyhow, bail, Context, Result};
+use midi_io::parse_pitch;
 use midi_io::{CaptureFailure, RawTake, TimedMessage};
-use score::{load_file, parse_pitch, ExpectedNote, Hand, Hands, Segment};
+use score::{load_file, ExpectedNote, Hand, Hands, Segment};
 use std::f64::consts::TAU;
 use std::path::PathBuf;
 

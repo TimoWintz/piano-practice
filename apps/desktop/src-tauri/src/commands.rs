@@ -730,7 +730,7 @@ pub async fn auto_home(app: AppHandle) -> Res<Home> {
     blocking(app, |state| {
         let log = state.log()?;
         let st = log.read()?;
-        let l = learner::load(&st, at_now()).map_err(anyhow_err)?;
+        let l = schedule::load(&st, at_now()).map_err(anyhow_err)?;
         schedule::home(&st, &l).map_err(anyhow_err)
     })
     .await

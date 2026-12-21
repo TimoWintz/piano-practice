@@ -6,7 +6,7 @@
 use anyhow::Result;
 use learner::{At, Health, ItemKind};
 use schedule::overview::{Empty, PieceLine, Status};
-use schedule::session::{SessionEnd, StepKind, StepView};
+use schedule::session::{End, Kind, StepView};
 use store::{PieceStatus, Store};
 
 /// Now, and its practice day: the one place the CLI reads the clock for
@@ -19,7 +19,7 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-fn health_line(h: &schedule::overview::Health) -> String {
+fn health_line(h: &learner::HealthSummary) -> String {
     format!(
         "{} learning · {} solid · {} needs refresh · {} not started",
         h.learning, h.solid, h.needs_refresh, h.not_started
@@ -234,9 +234,9 @@ pub fn plan(st: &Store, minutes: f64, json: bool) -> Result<()> {
     }
     let left = minutes * 60.0 - p.planned_secs;
     match p.end {
-        Some(SessionEnd::Closed) => println!("It ends with the play-through."),
-        Some(SessionEnd::BudgetSpent) => println!("Then the time is up."),
-        Some(SessionEnd::NothingToOffer) => {
+        Some(End::Closed) => println!("It ends with the play-through."),
+        Some(End::BudgetSpent) => println!("Then the time is up."),
+        Some(End::NothingToOffer) => {
             if st.pieces()?.iter().any(|p| p.status != PieceStatus::Paused) {
                 println!(
                     "Then it is all caught up for today, with {} left.",
@@ -255,8 +255,8 @@ pub fn plan(st: &Store, minutes: f64, json: bool) -> Result<()> {
         println!("Extras the player could pick then:");
         for e in &p.extras {
             let what = match e.kind {
-                StepKind::PlayThrough => "a play-through",
-                StepKind::Probe => "one more new segment",
+                Kind::PlayThrough => "a play-through",
+                Kind::Probe => "one more new segment",
                 _ => "more practice",
             };
             println!("  {what}: {}", step_line(e));

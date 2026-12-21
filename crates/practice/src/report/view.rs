@@ -1,284 +1,18 @@
-//! Plain-text report of an evaluation. It opens with what went well and
-//! describes the sound, not the fingers.
+//! The report as the desktop window shows it: as a panel, and on the
+//! score.
 
-use eval::{Evaluation, Finding, Metrics, Outcome};
-use score::{pitch_name, Hand, Position};
+use eval::{Evaluation, Finding};
+use midi_io::pitch_name;
+use score::Position;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fmt::Write;
 use ts_rs::TS;
 
-pub struct ReportContext {
-    pub title: String,
-    pub segment: String,
-    pub take: Option<String>,
-}
-
-/// `0.082` as `8.2%`, `0.06` as `6%`, `0.973` as `97%`.
-fn pct(x: f64) -> String {
-    let p = x * 100.0;
-    if p.abs() < 9.95 {
-        let s = format!("{p:.1}");
-        format!("{}%", s.strip_suffix(".0").unwrap_or(&s))
-    } else {
-        format!("{p:.0}%")
-    }
-}
-
-/// `1.0 quarter note`, `0.6 quarter notes`. The evaluator measures time in
-/// quarters whatever the meter, so a "beat" would be wrong in 6/8 or 2/2.
-fn quarters(x: f64) -> String {
-    let s = format!("{x:.1}");
-    let plural = if s == "1.0" { "" } else { "s" };
-    format!("{s} quarter note{plural}")
-}
-
-fn hand(h: Hand) -> &'static str {
-    h.short()
-}
-
-pub fn render(ctx: &ReportContext, e: &Evaluation) -> String {
-    let m = &e.metrics;
-    let mut s = String::new();
-    let _ = writeln!(s, "{} — {}", ctx.title, ctx.segment);
-    if let Some(t) = &ctx.take {
-        let _ = writeln!(s, "{t}");
-    }
-    let _ = writeln!(s);
-
-    match &e.outcome {
-        Outcome::Graded { rating, reasons } => {
-            let _ = writeln!(s, "Grade: {rating} — {}", reasons.join("; "));
-        }
-        Outcome::Ungraded { reason } => {
-            let _ = writeln!(s, "Ungraded: {reason}");
-        }
-    }
-    let _ = writeln!(s, "  {}", summary(m));
-    if let Some(p) = e.passages.first() {
-        let _ = writeln!(s, "  Reached {} to {}.", p.from, p.to);
-    } else {
-        let _ = writeln!(s, "  No passage of the segment was reached.");
-    }
-
-    let pitch: Vec<&Finding> = e
-        .findings
-        .iter()
-        .filter(|f| {
-            matches!(
-                f,
-                Finding::WrongNote { .. } | Finding::MissedNote { .. } | Finding::ExtraNote { .. }
-            )
-        })
-        .collect();
-    let flow: Vec<&Finding> = e
-        .findings
-        .iter()
-        .filter(|f| {
-            matches!(
-                f,
-                Finding::Hesitation { .. } | Finding::Stop { .. } | Finding::Restart { .. }
-            )
-        })
-        .collect();
-
-    for (title, list) in [("Notes", pitch), ("Flow", flow)] {
-        if list.is_empty() {
-            continue;
-        }
-        let _ = writeln!(s, "\n{title}");
-        for f in list {
-            let _ = writeln!(
-                s,
-                "  {:<26} {:<3} {}",
-                finding_place(f),
-                finding_hand(f).map(hand).unwrap_or(""),
-                finding_text(f)
-            );
-        }
-    }
-
-    let _ = writeln!(s, "\nTiming");
-    match (m.playing_bpm, m.effective_bpm) {
-        (Some(p), Some(eff)) => {
-            let _ = write!(
-                s,
-                "  {:.0} bpm while playing ({} of the {:.0} bpm target)",
-                p,
-                pct(p / m.target_bpm),
-                m.target_bpm
-            );
-            if (p - eff).abs() >= 0.5 {
-                let _ = write!(s, ", {:.0} bpm with pauses", eff);
-            }
-            let _ = writeln!(s);
-        }
-        _ => {
-            let _ = writeln!(s, "  too few notes to measure tempo");
-        }
-    }
-    if let (Some(rms), Some(max), Some(at)) = (
-        m.timing_rms_quarters,
-        m.timing_max_quarters,
-        &m.timing_max_at,
-    ) {
-        let _ = writeln!(
-            s,
-            "  onsets within {} of a quarter note of a steady pulse on average (Easy needs {} or less); largest {} at {}",
-            pct(rms),
-            pct(e.thresholds.easy_max_timing_rms_quarters),
-            pct(max.abs()),
-            at
-        );
-    }
-    if let (Some(avg), Some(max), Some(at)) = (
-        m.hand_sync_mean_abs_ms,
-        m.hand_sync_max_abs_ms,
-        &m.hand_sync_max_at,
-    ) {
-        let _ = writeln!(
-            s,
-            "  hands together within {:.0} ms on average; widest {:.0} ms at {}",
-            avg, max, at
-        );
-    }
-    if let Some(sp) = m.chord_spread_max_ms {
-        let _ = writeln!(s, "  chords spread by at most {:.0} ms", sp);
-    }
-
-    let mut touch = Vec::new();
-    for (name, h) in [("RH", &m.right), ("LH", &m.left)] {
-        if let Some(r) = h.duration_ratio_median {
-            touch.push(format!(
-                "{name} notes held {} of their written length",
-                pct(r)
-            ));
-        }
-    }
-    for (name, h) in [("RH", &m.right), ("LH", &m.left)] {
-        if let (Some(v), Some(sd)) = (h.velocity_mean, h.velocity_sd) {
-            touch.push(format!("{name} velocity {:.0} ± {:.0}", v, sd));
-        }
-    }
-    if let Some(d) = m.voicing_velocity_diff {
-        if d.abs() >= 1.0 {
-            touch.push(format!(
-                "right hand {:.0} {} than the left",
-                d.abs(),
-                if d > 0.0 { "louder" } else { "softer" }
-            ));
-        }
-    }
-    for p in &m.staccato_held {
-        touch.push(format!("staccato at {p} sounded held"));
-    }
-    if m.pedal_presses > 0 {
-        touch.push(format!(
-            "pedal pressed {} times, down {} of the take",
-            m.pedal_presses,
-            pct(m.pedal_down_fraction)
-        ));
-    }
-    if !touch.is_empty() {
-        let _ = writeln!(s, "\nTouch");
-        for t in touch {
-            let _ = writeln!(s, "  {t}");
-        }
-    }
-    s
-}
-
-/// `24 of 26 notes right; 1 wrong, 1 missed, 1 extra.`
-pub fn summary(m: &Metrics) -> String {
-    let mut parts = vec![format!(
-        "{} of {} notes right",
-        m.notes_correct, m.notes_expected
-    )];
-    if m.hesitations == 0 && m.stops == 0 && m.restarts == 0 && m.reached_end {
-        parts.push("no hesitations".into());
-    }
-    let errors = m.wrong + m.missed + m.extra;
-    if errors > 0 {
-        let mut e = Vec::new();
-        if m.wrong > 0 {
-            e.push(format!("{} wrong", m.wrong));
-        }
-        if m.missed > 0 {
-            e.push(format!("{} missed", m.missed));
-        }
-        if m.extra > 0 {
-            e.push(format!("{} extra", m.extra));
-        }
-        parts.push(e.join(", "));
-    }
-    if m.unplayed > 0 {
-        parts.push(format!("{} not reached", m.unplayed));
-    }
-    format!("{}.", parts.join("; "))
-}
-
-// ------------------------------------------------------------------ window
-//
-// The desktop window shows the same report as a panel and on the score:
-// the words come from here, so the CLI's report and the window's agree.
-
-/// One finding in words, without its position.
-pub fn finding_text(f: &Finding) -> String {
-    match f {
-        Finding::WrongNote {
-            written, played, ..
-        } => format!(
-            "played {} instead of {}",
-            pitch_name(*played),
-            pitch_name(*written)
-        ),
-        Finding::MissedNote { written, .. } => format!("{} not played", pitch_name(*written)),
-        Finding::ExtraNote { played, .. } => format!("extra {}", pitch_name(*played)),
-        Finding::Hesitation {
-            excess_ms,
-            excess_quarters,
-            ..
-        } => format!(
-            "hesitation: {:.0} ms ({}) longer than written",
-            excess_ms,
-            quarters(*excess_quarters)
-        ),
-        Finding::Stop {
-            gap_ms: Some(g), ..
-        } => format!("stopped for {:.1} s, then went on", g / 1000.0),
-        Finding::Stop { gap_ms: None, .. } => "stopped here; the rest was not played".into(),
-        Finding::Restart { t_ms, notes, .. } => format!(
-            "went back here at {:.1} s and started again ({notes} notes played twice)",
-            t_ms / 1000.0
-        ),
-    }
-}
-
-/// Where a finding is: `bar 6 beat 2`, or `near bar 6 beat 2` for an extra
-/// note, which has no written note of its own.
-pub fn finding_place(f: &Finding) -> String {
-    match f {
-        Finding::ExtraNote { position, .. } => format!("near {position}"),
-        f => f.position().to_string(),
-    }
-}
-
-fn finding_hand(f: &Finding) -> Option<Hand> {
-    match f {
-        Finding::WrongNote { hand, .. } | Finding::MissedNote { hand, .. } => Some(*hand),
-        _ => None,
-    }
-}
-
-/// Which list of the report a finding goes in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "lowercase")]
-pub enum Section {
-    /// Wrong, missed and extra notes.
-    Notes,
-    /// Hesitations, stops and restarts.
-    Flow,
-}
+use super::{
+    finding_hand, finding_place, finding_text, hands_together, not_played, of_target, pct,
+    played_instead, summary, upper_first, while_playing, with_pauses, Section,
+};
 
 /// A finding as the report lists it.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
@@ -411,12 +145,7 @@ pub fn report_view(score: &score::Score, segment: &score::Segment, e: &Evaluatio
             .map(|(index, f)| FindingLine {
                 index,
                 kind: f.kind().into(),
-                section: match f {
-                    Finding::WrongNote { .. }
-                    | Finding::MissedNote { .. }
-                    | Finding::ExtraNote { .. } => Section::Notes,
-                    _ => Section::Flow,
-                },
+                section: Section::of(f),
                 place: finding_place(f),
                 hand: finding_hand(f).map(|h| h.short().into()),
                 text: finding_text(f),
@@ -469,11 +198,10 @@ fn marks(score: &score::Score, segment: &score::Segment, e: &Evaluation) -> Vec<
         };
         let line = match status {
             MarkStatus::Wrong => format!(
-                "{pass}played {} instead of {}",
-                pitch_name(a.played_pitch.unwrap_or(0)),
-                pitch_name(a.written)
+                "{pass}{}",
+                played_instead(a.played_pitch.unwrap_or(0), a.written)
             ),
-            MarkStatus::Missed => format!("{pass}{} not played", pitch_name(a.written)),
+            MarkStatus::Missed => format!("{pass}{}", not_played(a.written)),
             MarkStatus::Unplayed => format!("{pass}not reached"),
         };
         let entry = by_note.entry(note).or_insert_with(|| {
@@ -530,13 +258,9 @@ pub fn tempo_lines(e: &Evaluation) -> Vec<String> {
     let mut out = Vec::new();
     match (m.playing_bpm, m.effective_bpm) {
         (Some(p), Some(eff)) => {
-            let mut s = format!(
-                "{p:.0} bpm while playing, {} of the {:.0} bpm target",
-                pct(p / m.target_bpm),
-                m.target_bpm
-            );
-            if (p - eff).abs() >= 0.5 {
-                let _ = write!(s, "; {eff:.0} bpm with pauses");
+            let mut s = format!("{}, {}", while_playing(p), of_target(p, m.target_bpm));
+            if let Some(w) = with_pauses(p, eff) {
+                let _ = write!(s, "; {w}");
             }
             out.push(s);
         }
@@ -561,7 +285,7 @@ pub fn tempo_lines(e: &Evaluation) -> Vec<String> {
 pub fn detail_lines(e: &Evaluation) -> Vec<String> {
     e.metrics
         .hand_sync_mean_abs_ms
-        .map(|ms| format!("Hands together within {ms:.0} ms on average"))
+        .map(|ms| upper_first(&hands_together(ms)))
         .into_iter()
         .collect()
 }

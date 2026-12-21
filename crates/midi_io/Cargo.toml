@@ -15,5 +15,4 @@ live = ["dep:midir"]
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-score.workspace = true
 midir = { workspace = true, optional = true }

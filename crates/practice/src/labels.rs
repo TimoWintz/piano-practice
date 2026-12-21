@@ -2,7 +2,8 @@
 //! are matched one to one against the evaluator's findings.
 
 use eval::Finding;
-use score::{parse_pitch, pitch_name};
+use midi_io::{parse_pitch, pitch_name};
+use score::Hand;
 use serde::{Deserialize, Serialize};
 
 /// An event someone expects at a score position.
@@ -28,6 +29,21 @@ pub struct Annotated {
     pub played: Option<String>,
 }
 
+/// A finding's hand, written pitch and played pitch, where it has them.
+fn note_parts(f: &Finding) -> (Option<Hand>, Option<u8>, Option<u8>) {
+    match f {
+        Finding::WrongNote {
+            hand,
+            written,
+            played,
+            ..
+        } => (Some(*hand), Some(*written), Some(*played)),
+        Finding::MissedNote { hand, written, .. } => (Some(*hand), Some(*written), None),
+        Finding::ExtraNote { played, .. } => (None, None, Some(*played)),
+        _ => (None, None, None),
+    }
+}
+
 fn kind_matches(want: &str, got: &str) -> bool {
     want == got || (want == "pitch" && matches!(got, "wrong_note" | "missed_note" | "extra_note"))
 }
@@ -37,17 +53,7 @@ impl Annotated {
     /// kind, position, hand and pitches.
     pub fn from_finding(f: &Finding) -> Annotated {
         let p = f.position();
-        let (hand, written, played) = match f {
-            Finding::WrongNote {
-                hand,
-                written,
-                played,
-                ..
-            } => (Some(*hand), Some(*written), Some(*played)),
-            Finding::MissedNote { hand, written, .. } => (Some(*hand), Some(*written), None),
-            Finding::ExtraNote { played, .. } => (None, None, Some(*played)),
-            _ => (None, None, None),
-        };
+        let (hand, written, played) = note_parts(f);
         Annotated {
             kind: f.kind().to_string(),
             bar: p.bar.clone(),
@@ -59,6 +65,7 @@ impl Annotated {
         }
     }
 
+    /// `wrong note at bar 3 beat 2 (pass 2)`: its kind and position.
     pub fn describe(&self) -> String {
         let mut s = format!("{} at bar {}", self.kind.replace('_', " "), self.bar);
         if let Some(b) = self.beat {
@@ -66,6 +73,22 @@ impl Annotated {
         }
         if let Some(p) = self.pass {
             s += &format!(" (pass {p})");
+        }
+        s
+    }
+
+    /// [`Annotated::describe`] with the hand and pitches it names:
+    /// `wrong note at bar 3 beat 2 right hand (E4 played as F4)`.
+    pub fn describe_in_full(&self) -> String {
+        let mut s = self.describe();
+        if let Some(h) = &self.hand {
+            s += &format!(" {h} hand");
+        }
+        match (&self.written, &self.played) {
+            (Some(w), Some(p)) => s += &format!(" ({w} played as {p})"),
+            (Some(w), None) => s += &format!(" ({w})"),
+            (None, Some(p)) => s += &format!(" ({p})"),
+            _ => {}
         }
         s
     }
@@ -87,17 +110,7 @@ impl Annotated {
             (Some(w), Some(g)) => parse_pitch(w) == Some(g),
             (Some(_), None) => false,
         };
-        let (hand, written, played) = match f {
-            Finding::WrongNote {
-                hand,
-                written,
-                played,
-                ..
-            } => (Some(*hand), Some(*written), Some(*played)),
-            Finding::MissedNote { hand, written, .. } => (Some(*hand), Some(*written), None),
-            Finding::ExtraNote { played, .. } => (None, None, Some(*played)),
-            _ => (None, None, None),
-        };
+        let (hand, written, played) = note_parts(f);
         let hand_ok = match (&self.hand, hand) {
             (None, _) => true,
             (Some(w), Some(h)) => {
@@ -109,18 +122,10 @@ impl Annotated {
     }
 }
 
+/// `wrong note at bar 3 beat 2 (pass 2)`: where a finding is, as
+/// [`Annotated::describe`] puts it.
 pub fn describe_finding(f: &Finding) -> String {
-    let p = f.position();
-    let mut s = format!(
-        "{} at bar {} beat {}",
-        f.kind().replace('_', " "),
-        p.bar,
-        score::fmt_beat(p.beat)
-    );
-    if p.repeated {
-        s += &format!(" (pass {})", p.pass);
-    }
-    s
+    Annotated::from_finding(f).describe()
 }
 
 /// Match annotations to findings one to one, most specific annotations
