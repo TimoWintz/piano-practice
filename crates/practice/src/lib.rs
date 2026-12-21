@@ -29,8 +29,11 @@ use std::path::Path;
 /// library.
 pub fn open_log(path: &Path) -> Result<store::Store> {
     let st = store::Store::open(path)?;
-    variants::ensure_variants(&st)?;
-    repertoire::ensure_chains(&st)?;
+    // Variants add no base segments, so the chains can be read from the
+    // same rows.
+    let all = st.segments()?;
+    variants::ensure_variants_among(&st, &all)?;
+    repertoire::ensure_chains_among(&st, &all)?;
     repertoire::update_all_settings(&st)?;
     Ok(st)
 }
