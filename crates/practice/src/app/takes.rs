@@ -69,9 +69,12 @@ pub struct TakeSummary {
 }
 
 pub fn take_summary(st: &Store, t: &store::TakeRow) -> Result<TakeSummary> {
-    let evals = st.evaluations(t.id)?;
-    let latest = evals.last();
-    Ok(TakeSummary {
+    Ok(summary_of(t, st.take_grade(t.id)?.as_ref()))
+}
+
+/// A take's summary, given its latest evaluation's grade.
+fn summary_of(t: &store::TakeRow, latest: Option<&store::TakeGrade>) -> TakeSummary {
+    TakeSummary {
         id: t.id,
         segment_id: t.segment_id,
         recorded_at: t.recorded_at.clone(),
@@ -79,9 +82,9 @@ pub fn take_summary(st: &Store, t: &store::TakeRow) -> Result<TakeSummary> {
         mode: t.mode,
         guidance: t.guidance,
         target_bpm: t.target_bpm,
-        grade: latest.map(|e| e.record.rating.clone().unwrap_or_else(|| "ungraded".into())),
-        cold_review: latest.is_some_and(|e| e.record.cold_review),
-    })
+        grade: latest.map(|e| e.rating.clone().unwrap_or_else(|| "ungraded".into())),
+        cold_review: latest.is_some_and(|e| e.cold_review),
+    }
 }
 
 /// The latest takes of a segment, newest first.
@@ -89,7 +92,11 @@ pub fn takes(st: &Store, segment: i64) -> Result<Vec<TakeSummary>> {
     let mut rows = st.takes(Some(segment))?;
     rows.sort_by_key(|t| std::cmp::Reverse(t.id));
     rows.truncate(20);
-    rows.iter().map(|t| take_summary(st, t)).collect()
+    let grades = st.take_grades(segment)?;
+    Ok(rows
+        .iter()
+        .map(|t| summary_of(t, grades.get(&t.id)))
+        .collect())
 }
 
 /// The player's review of a take's report: the grade they would give it.

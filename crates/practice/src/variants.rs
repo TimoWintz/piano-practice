@@ -11,11 +11,16 @@
 use crate::pipeline::{now, stored_score};
 use anyhow::Result;
 use score::{Hands, Score, Segment};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 use store::{ItemType, NewSegment, SegmentRow, Store};
 
 /// Tempo steps as a share of the base segment's target, fastest first.
 pub const TEMPO_STEPS: [u32; 3] = [100, 80, 60];
+
+/// How many variants a segment with notes in both hands has: every hand
+/// at every tempo step, but for the segment itself.
+const ALL_VARIANTS: usize = Hands::ALL.len() * TEMPO_STEPS.len() - 1;
 
 pub use store::{scaled_bpm, variant_label as label};
 
@@ -73,10 +78,29 @@ pub fn define_variants(st: &Store, score: &Score, base: &SegmentRow) -> Result<V
 /// Give every base segment in the log its variants, for logs made before
 /// variants existed. Returns how many rows were added.
 pub fn ensure_variants(st: &Store) -> Result<usize> {
-    let all = st.segments()?;
+    ensure_variants_among(st, &st.segments()?)
+}
+
+/// [`ensure_variants`], with every segment in the log already read.
+pub fn ensure_variants_among(st: &Store, all: &[SegmentRow]) -> Result<usize> {
     let before = all.len();
-    let mut scores: BTreeMap<String, Score> = BTreeMap::new();
-    for base in all.iter().filter(|s| has_variants(s)) {
+    // A base with every variant has nothing to add: only the others need
+    // their score read to see which hands have notes.
+    let mut defined: HashMap<i64, HashSet<(Hands, u32)>> = HashMap::new();
+    for v in all {
+        if let Some(base) = v.parent_id {
+            defined
+                .entry(base)
+                .or_default()
+                .insert((v.hands, v.tempo_percent));
+        }
+    }
+    let complete =
+        |base: &SegmentRow| defined.get(&base.id).map_or(0, HashSet::len) >= ALL_VARIANTS;
+    let mut scores: BTreeMap<String, Arc<Score>> = BTreeMap::new();
+    let mut looked = false;
+    for base in all.iter().filter(|s| has_variants(s) && !complete(s)) {
+        looked = true;
         if !scores.contains_key(&base.score_revision) {
             let score = stored_score(st, &base.score_revision)?;
             scores.insert(base.score_revision.clone(), score);
@@ -86,6 +110,9 @@ pub fn ensure_variants(st: &Store) -> Result<usize> {
             continue;
         }
         define_variants(st, score, base)?;
+    }
+    if !looked {
+        return Ok(0);
     }
     Ok(st.segments()?.len() - before)
 }

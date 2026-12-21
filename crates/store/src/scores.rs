@@ -32,6 +32,14 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// Whether a score revision is stored in this log.
+    pub fn has_score(&self, revision: &str) -> Result<bool> {
+        let mut st = self
+            .conn
+            .prepare_cached("SELECT 1 FROM scores WHERE revision = ?1")?;
+        Ok(st.query_row([revision], |_| Ok(())).optional()?.is_some())
+    }
+
     /// The stored MusicXML of a revision.
     pub fn score_xml(&self, revision: &str) -> Result<String> {
         self.conn

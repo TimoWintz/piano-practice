@@ -128,7 +128,7 @@ pub fn item_materials(
     score: &Score,
     items: &[SegmentRow],
 ) -> Result<Vec<(i64, Material)>> {
-    let mut earlier: HashMap<u32, Score> = HashMap::new();
+    let mut earlier: HashMap<u32, std::sync::Arc<Score>> = HashMap::new();
     let mut out = Vec::new();
     for i in items
         .iter()
@@ -179,7 +179,7 @@ pub fn assess(st: &Store, score: &Score, day: &[TakeExposure], which: i64) -> Re
         .find(|t| t.take_id == which)
         .map(|t| t.segment_id)
         .unwrap_or_default();
-    let materials = item_materials(st, score, &st.segments()?)?;
+    let materials = item_materials(st, score, &st.segments_of(&score.revision)?)?;
     Ok(Assessment {
         cold_review,
         cold_note,
@@ -211,8 +211,12 @@ pub struct HistoryEntry {
 /// Every take in the order it was played, with its cold-review decision
 /// and its credit made again from the whole log.
 pub fn rebuild(st: &Store) -> Result<Vec<HistoryEntry>> {
+    rebuild_among(st, &st.segments()?)
+}
+
+/// [`rebuild`], with every segment in the log already read.
+pub fn rebuild_among(st: &Store, items: &[SegmentRow]) -> Result<Vec<HistoryEntry>> {
     let all = st.take_exposures(None)?;
-    let items = st.segments()?;
     let mut days: BTreeMap<(&str, &str), Vec<&TakeExposure>> = BTreeMap::new();
     for t in &all {
         days.entry((t.score_revision.as_str(), t.practice_day.as_str()))
@@ -226,7 +230,7 @@ pub fn rebuild(st: &Store) -> Result<Vec<HistoryEntry>> {
     for ((rev, _), day) in days {
         if !scores.contains_key(rev) {
             let score = stored_score(st, rev)?;
-            let materials = item_materials(st, &score, &items)?;
+            let materials = item_materials(st, &score, items)?;
             scores.insert(rev, (playable(&score), materials));
         }
         let (bars, materials) = &scores[rev];

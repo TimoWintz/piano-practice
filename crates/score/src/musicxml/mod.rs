@@ -219,6 +219,7 @@ pub fn parse_musicxml_as(xml: &str, version: u32) -> Result<Score> {
             .filter(|&(part, _, _)| !players.accompaniment(part))
             .map(|(_, measure, pitch)| GraceNote { measure, pitch })
             .collect(),
+        index: Default::default(),
     };
     score.ties = all_ties(&score);
     Ok(score)

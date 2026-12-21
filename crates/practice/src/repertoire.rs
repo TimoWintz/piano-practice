@@ -400,27 +400,32 @@ fn link_whole_piece(st: &Store, p: &Piece, rows: &[SegmentRow]) -> Result<usize>
 /// whenever a log is opened, since no score is read. Returns how many
 /// prerequisites were added.
 pub fn ensure_chains(st: &Store) -> Result<usize> {
+    ensure_chains_among(st, &st.segments()?)
+}
+
+/// [`ensure_chains`], with every segment in the log already read.
+pub fn ensure_chains_among(st: &Store, all: &[SegmentRow]) -> Result<usize> {
     let added: std::collections::HashSet<String> =
         st.pieces()?.into_iter().map(|p| p.score_revision).collect();
     if added.is_empty() {
         return Ok(0);
     }
-    let all = st.segments()?;
+    let mut bases: HashMap<&str, Vec<SegmentRow>> = HashMap::new();
+    for r in all {
+        if r.is_base() && matches!(r.item_type, ItemType::Segment | ItemType::Chain) {
+            bases
+                .entry(r.score_revision.as_str())
+                .or_default()
+                .push(r.clone());
+        }
+    }
     let mut linked = 0;
     for p in pieces()? {
         let Some(rev) = revisions_of(p)?.into_iter().find(|r| added.contains(r)) else {
             continue;
         };
-        let rows: Vec<SegmentRow> = all
-            .iter()
-            .filter(|r| {
-                r.score_revision == rev
-                    && r.is_base()
-                    && matches!(r.item_type, ItemType::Segment | ItemType::Chain)
-            })
-            .cloned()
-            .collect();
-        linked += link_whole_piece(st, p, &rows)?;
+        let rows = bases.get(rev.as_str()).map_or(&[][..], Vec::as_slice);
+        linked += link_whole_piece(st, p, rows)?;
     }
     Ok(linked)
 }
@@ -450,7 +455,7 @@ fn update_settings_on(st: &Store, p: &Piece, rev: &str, all: &[SegmentRow]) -> R
     if rows.is_empty() {
         return Ok(0);
     }
-    let score = parse_musicxml(&st.score_xml(rev)?)?;
+    let score = crate::pipeline::stored_score(st, rev)?;
     let mut changed = 0;
     for def in &p.segments {
         let Ok(seg) = Segment::resolve(&score, &def.bars) else {
@@ -484,10 +489,16 @@ fn update_settings_on(st: &Store, p: &Piece, rev: &str, all: &[SegmentRow]) -> R
 }
 
 /// [`update_settings`] for every repertoire piece in the library. The
-/// desktop app runs it on every start, so the log is read once.
+/// desktop app runs it on every start, so the log is read once, and not at
+/// all when nothing it depends on changed since it last ran on this log
+/// (see [`settings_mark`]).
 pub fn update_all_settings(st: &Store) -> Result<usize> {
     let added: std::collections::HashSet<String> =
         st.pieces()?.into_iter().map(|p| p.score_revision).collect();
+    let mark = settings_mark(&added);
+    if st.meta_value(SETTINGS_MARK)?.as_deref() == Some(mark.as_str()) {
+        return Ok(0);
+    }
     let all = st.segments()?;
     let mut changed = 0;
     for p in pieces()? {
@@ -495,7 +506,61 @@ pub fn update_all_settings(st: &Store) -> Result<usize> {
             changed += update_settings_on(st, p, &rev, &all)?;
         }
     }
+    st.set_meta_value(SETTINGS_MARK, &mark)?;
     Ok(changed)
+}
+
+/// The meta key under which [`update_all_settings`] notes what it last
+/// brought the log up to date with.
+const SETTINGS_MARK: &str = "repertoire_settings";
+
+/// What the repertoire's settings of a log depend on: the library (names,
+/// tempos, segment bars), the built scores, the earlier revisions, the
+/// score reader version, and which pieces the log holds. Change
+/// [`SETTINGS_RULES`] when the way a setting is worked out from them
+/// changes.
+fn settings_mark(added: &std::collections::HashSet<String>) -> String {
+    use std::hash::{Hash, Hasher};
+    // Not std's DefaultHasher, whose output may change between Rust
+    // releases: a changed mark would only cost one more pass, but a stable
+    // one keeps that pass to when something did change.
+    let mut h = Fnv64::default();
+    SETTINGS_RULES.hash(&mut h);
+    score::PARSER_VERSION.hash(&mut h);
+    LIBRARY.hash(&mut h);
+    REVISIONS.hash(&mut h);
+    for b in BUILT {
+        b.revision.hash(&mut h);
+    }
+    let mut revs: Vec<&String> = added.iter().collect();
+    revs.sort();
+    revs.hash(&mut h);
+    format!("{SETTINGS_RULES}:{:016x}", h.finish())
+}
+
+/// The version of the rules that turn the library into settings
+/// ([`segment_name`], the target tempo): see [`settings_mark`].
+const SETTINGS_RULES: u32 = 1;
+
+/// FNV-1a, 64 bits.
+struct Fnv64(u64);
+
+impl Default for Fnv64 {
+    fn default() -> Fnv64 {
+        Fnv64(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl std::hash::Hasher for Fnv64 {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
 #[cfg(test)]
@@ -777,6 +842,27 @@ mod settings_tests {
             .unwrap();
         assert_eq!(v.target_bpm, 42.0);
         assert_eq!(update_all_settings(&st).unwrap(), 0);
+
+        // Nothing it depends on changed: the next start does not look.
+        st.set_item(
+            a.id,
+            &Setting::Name("Old".into()),
+            SettingSource::Repertoire,
+            "then",
+        )
+        .unwrap();
+        assert_eq!(update_all_settings(&st).unwrap(), 0);
+        // A log last brought up to date with another library is looked at.
+        st.set_meta_value(SETTINGS_MARK, "0:0").unwrap();
+        assert_eq!(update_all_settings(&st).unwrap(), 1);
+    }
+
+    #[test]
+    fn the_settings_mark_follows_the_pieces_held() {
+        let none = settings_mark(&Default::default());
+        assert_eq!(none, settings_mark(&Default::default()));
+        let one = settings_mark(&[revision_of(&library().unwrap()[0]).unwrap()].into());
+        assert_ne!(none, one);
     }
 }
 

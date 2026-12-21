@@ -58,10 +58,15 @@ pub struct Home {
 /// Each library piece's title: the repertoire's for a repertoire piece,
 /// else the one its score gives.
 pub fn titles(st: &Store) -> Result<HashMap<String, String>> {
+    titles_among(st, &st.pieces()?)
+}
+
+/// [`titles`], with the library's pieces already read.
+fn titles_among(st: &Store, pieces: &[store::PieceRow]) -> Result<HashMap<String, String>> {
     let mut out = st.score_titles()?;
-    for p in st.pieces()? {
+    for p in pieces {
         if let Some(r) = practice::repertoire::find(&p.score_revision)? {
-            out.insert(p.score_revision, r.title);
+            out.insert(p.score_revision.clone(), r.title);
         }
     }
     Ok(out)
@@ -77,10 +82,19 @@ fn order(s: PieceStatus) -> u8 {
 
 /// The home screen, from the learner rebuilt at `l.at()`.
 pub fn home(st: &Store, l: &Learner) -> Result<Home> {
-    let titles = titles(st)?;
-    let mut pieces: Vec<PieceLine> = st
-        .pieces()?
-        .into_iter()
+    let rows = st.pieces()?;
+    home_among(st, l, &rows, &titles_among(st, &rows)?)
+}
+
+/// [`home`], with the library's pieces and their titles already read.
+fn home_among(
+    st: &Store,
+    l: &Learner,
+    rows: &[store::PieceRow],
+    titles: &HashMap<String, String>,
+) -> Result<Home> {
+    let mut pieces: Vec<PieceLine> = rows
+        .iter()
         .map(|p| PieceLine {
             piece_id: p.id,
             title: titles.get(&p.score_revision).cloned().unwrap_or_default(),
@@ -165,11 +179,14 @@ pub struct Status {
 
 /// The repertoire's state for `piano status`, at `at`.
 pub fn status(st: &Store, at: At, all: bool) -> Result<Status> {
-    let l = crate::load(st, at)?;
-    let home = home(st, &l)?;
-    let titles = titles(st)?;
-    let rows: HashMap<i64, store::SegmentRow> =
-        st.segments()?.into_iter().map(|r| (r.id, r)).collect();
+    // The log's segments and pieces, read once for the learner and the
+    // lines below.
+    let segments = st.segments()?;
+    let piece_rows = st.pieces()?;
+    let l = learner::rebuild(&crate::gather_among(st, &segments, &piece_rows)?, at);
+    let titles = titles_among(st, &piece_rows)?;
+    let home = home_among(st, &l, &piece_rows, &titles)?;
+    let rows: HashMap<i64, store::SegmentRow> = segments.into_iter().map(|r| (r.id, r)).collect();
     let skipped = crate::skips::load(st, at.today);
     let mut items: Vec<ItemLine> = l
         .items()
@@ -204,8 +221,7 @@ pub fn status(st: &Store, at: At, all: bool) -> Result<Status> {
         })
         .collect();
     // Pieces as the home screen lists them; items in score order.
-    let mut revs: Vec<(u8, i64, String)> = st
-        .pieces()?
+    let mut revs: Vec<(u8, i64, String)> = piece_rows
         .into_iter()
         .map(|p| (order(p.status), p.id, p.score_revision))
         .collect();

@@ -35,22 +35,16 @@ struct Open {
 /// ties followed inside the range only: a tie coming in from before `start`
 /// is struck afresh, and one going on past `end` stops there.
 pub(crate) fn attacks(score: &Score, start: usize, end: usize) -> Vec<Attack<'_>> {
-    let mut by_measure: HashMap<usize, Vec<&WrittenNote>> = HashMap::new();
-    for n in score.notes.iter().filter(|n| n.pitch.is_some()) {
-        by_measure.entry(n.measure).or_default().push(n);
-    }
-    for v in by_measure.values_mut() {
-        v.sort_by_key(|n| (n.offset, n.id));
-    }
+    let by_measure = &score.index().by_measure;
     let origin = score.unfolded_start.get(start).copied().unwrap_or_default();
     let mut out: Vec<Attack> = Vec::new();
     let mut open: HashMap<(usize, u8), Vec<Open>> = HashMap::new();
     for u in start..=end.min(score.unfolded.len().saturating_sub(1)) {
         let um = score.unfolded[u];
-        let Some(notes) = by_measure.get(&um.measure) else {
+        let Some(notes) = by_measure.get(um.measure) else {
             continue;
         };
-        for &n in notes {
+        for n in notes.iter().map(|&i| &score.notes[i]) {
             let onset = score.unfolded_start[u] - origin + n.offset;
             let key = (n.part, n.pitch.unwrap());
             let chains = open.entry(key).or_default();

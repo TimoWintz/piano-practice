@@ -718,3 +718,17 @@ fn one_staff_parts_named_for_a_duet_are_not_one_piano() {
         assert_eq!(notes, [(played, Hand::Right)], "{first}/{second}");
     }
 }
+
+#[test]
+fn visits_count_each_pass_of_a_written_measure() {
+    let (score, _) = load_file(&corpus("repeat_endings.musicxml")).unwrap();
+    for m in 0..score.measures.len() {
+        let scanned = score.unfolded.iter().filter(|u| u.measure == m).count() as u32;
+        assert_eq!(score.visits(m), scanned, "measure {m}");
+    }
+    assert!((0..score.measures.len()).any(|m| score.visits(m) > 1));
+    // A copy reads the same, whether or not the original was read first.
+    let whole = Segment::resolve(&score, "all").unwrap();
+    let copy = score.clone();
+    assert_eq!(whole.expected_notes(&copy), whole.expected_notes(&score));
+}

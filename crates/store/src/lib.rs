@@ -31,7 +31,7 @@ pub use reviews::*;
 pub use scores::*;
 pub use takes::*;
 
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 /// A player's log: one SQLite file (or an in-memory database, for tests).
 pub struct Store {

@@ -21,6 +21,26 @@ pub(crate) struct Scratch {
     top_again_hand: Option<Hand>,
 }
 
+/// [`rebuild`] at `at`, given `l` rebuilt from the same `input` earlier
+/// on the same practice day. [`rebuild`] reads the time only to leave out
+/// later takes and to tell which were played today, so when no take of
+/// `input` falls between the two times, `l` is moved to `at` instead of
+/// rebuilt.
+pub fn rebuild_later(l: Learner, input: &Input, at: At) -> Learner {
+    let from = l.at;
+    let unchanged = at.today == from.today
+        && at.now >= from.now
+        && !input
+            .takes
+            .iter()
+            .any(|t| t.at > from.now && t.at <= at.now);
+    if unchanged {
+        Learner { at, ..l }
+    } else {
+        rebuild(input, at)
+    }
+}
+
 /// The learning state at `at`, from `input`. Takes are taken in the order
 /// they were played (then by id), whatever order `input` holds them in;
 /// takes played after `at.now` are left out, and takes of items `input`

@@ -299,6 +299,21 @@ pub struct Score {
     /// never expected, but a key played for one is not a wrong note.
     #[serde(default)]
     pub grace_notes: Vec<GraceNote>,
+    /// Lookups worked out from the notes and the unfolding the first time
+    /// they are needed (see [`Score::index`]).
+    #[serde(skip)]
+    index: std::sync::OnceLock<Index>,
+}
+
+/// What [`Score::visits`] and the tie follower look up for every note of a
+/// segment, worked out once per score instead of on every call.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Index {
+    /// How many times each written measure is visited.
+    visits: Vec<u32>,
+    /// Each written measure's pitched notes, as indices into
+    /// [`Score::notes`], by offset and then note id.
+    pub(crate) by_measure: Vec<Vec<usize>>,
 }
 
 /// A grace note the reader leaves out of the notes.
@@ -316,10 +331,39 @@ impl Score {
 
     /// How many times each written measure is visited.
     pub fn visits(&self, measure: usize) -> u32 {
-        self.unfolded
-            .iter()
-            .filter(|u| u.measure == measure)
-            .count() as u32
+        self.index().visits.get(measure).copied().unwrap_or(0)
+    }
+
+    /// The score's lookups, worked out on first use. The notes and the
+    /// unfolding of a parsed score do not change, so they stay right.
+    pub(crate) fn index(&self) -> &Index {
+        self.index.get_or_init(|| {
+            let len = self
+                .measures
+                .len()
+                .max(self.notes.iter().map(|n| n.measure + 1).max().unwrap_or(0))
+                .max(
+                    self.unfolded
+                        .iter()
+                        .map(|u| u.measure + 1)
+                        .max()
+                        .unwrap_or(0),
+                );
+            let mut visits = vec![0u32; len];
+            for u in &self.unfolded {
+                visits[u.measure] += 1;
+            }
+            let mut by_measure: Vec<Vec<usize>> = vec![Vec::new(); len];
+            for (i, n) in self.notes.iter().enumerate() {
+                if n.pitch.is_some() {
+                    by_measure[n.measure].push(i);
+                }
+            }
+            for v in &mut by_measure {
+                v.sort_by_key(|&i| (self.notes[i].offset, self.notes[i].id));
+            }
+            Index { visits, by_measure }
+        })
     }
 
     /// Position of a point inside an unfolded measure.

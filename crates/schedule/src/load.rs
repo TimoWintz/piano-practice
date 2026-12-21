@@ -6,7 +6,7 @@ use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
 use learner::{rebuild, At, Bars, Input, ItemDef, ItemKind, Learner, Step, TakeRecord};
 use std::collections::{BTreeMap, HashMap};
-use store::{ItemType, Store, TakeOutcome};
+use store::{ItemType, PieceRow, SegmentRow, Store, TakeOutcome};
 
 /// The written measures of unfolded measures `start` to `end`, ascending,
 /// each once.
@@ -31,8 +31,12 @@ pub fn load(st: &Store, at: At) -> Result<Learner> {
 /// from the whole log (`practice::history::rebuild`), and the grades the
 /// player corrected.
 pub fn gather(st: &Store) -> Result<Input> {
+    gather_among(st, &st.segments()?, &st.pieces()?)
+}
+
+/// [`gather`], with every segment and piece in the log already read.
+pub fn gather_among(st: &Store, rows: &[SegmentRow], piece_rows: &[PieceRow]) -> Result<Input> {
     let chains = st.chains()?;
-    let rows = st.segments()?;
     let kinds: HashMap<i64, ItemKind> = rows
         .iter()
         .filter(|r| r.is_base())
@@ -51,7 +55,7 @@ pub fn gather(st: &Store) -> Result<Input> {
         .collect();
     // Each score as each reader version read it, for the written bars of
     // the items defined under that version.
-    let mut scores: HashMap<(String, u32), Option<score::Score>> = HashMap::new();
+    let mut scores: HashMap<(String, u32), Option<std::sync::Arc<score::Score>>> = HashMap::new();
     let items = rows
         .iter()
         .filter_map(|r| {
@@ -78,14 +82,13 @@ pub fn gather(st: &Store) -> Result<Input> {
             })
         })
         .collect();
-    let piece_rows = st.pieces()?;
     let piece_order = piece_rows
         .iter()
         .map(|p| p.score_revision.clone())
         .collect();
     let pieces = piece_rows
-        .into_iter()
-        .map(|p| (p.score_revision, p.status))
+        .iter()
+        .map(|p| (p.score_revision.clone(), p.status))
         .collect();
 
     let outcomes: HashMap<i64, TakeOutcome> = st
@@ -94,7 +97,7 @@ pub fn gather(st: &Store) -> Result<Input> {
         .map(|o| (o.take_id, o))
         .collect();
     let mut takes = Vec::new();
-    for h in practice::history::rebuild(st)? {
+    for h in practice::history::rebuild_among(st, rows)? {
         let Ok(day) = h.practice_day.parse::<NaiveDate>() else {
             continue;
         };

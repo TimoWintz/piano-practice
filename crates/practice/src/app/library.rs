@@ -263,19 +263,17 @@ pub fn library(
         .iter()
         .map(|p| (p.score_revision.as_str(), p))
         .collect();
-    let rows_of = |rev: &str| -> Vec<store::SegmentRow> {
-        all.iter()
-            .filter(|s| s.score_revision == rev)
-            .cloned()
-            .collect()
+    // Each score's rows, grouped once rather than looked for per piece.
+    let by_score = |rows: Vec<store::SegmentRow>| {
+        let mut out: HashMap<String, Vec<store::SegmentRow>> = HashMap::new();
+        for r in rows {
+            out.entry(r.score_revision.clone()).or_default().push(r);
+        }
+        out
     };
-    let archived_of = |rev: &str| -> Vec<store::SegmentRow> {
-        archived
-            .iter()
-            .filter(|s| s.score_revision == rev)
-            .cloned()
-            .collect()
-    };
+    let (all, archived) = (by_score(all), by_score(archived));
+    let rows_of = |rev: &str| all.get(rev).cloned().unwrap_or_default();
+    let archived_of = |rev: &str| archived.get(rev).cloned().unwrap_or_default();
     let mut pieces = Vec::new();
     for Entry {
         piece: p,

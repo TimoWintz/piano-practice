@@ -56,8 +56,14 @@ pub fn preview(st: &Store, at: At, minutes: f64) -> Result<Preview> {
     let mut now = at.now;
     let mut steps: Vec<PreviewStep> = Vec::new();
     let mut last = None;
+    // The learner after the last imagined take, to be moved on to `now`.
+    let mut next: Option<learner::Learner> = None;
     for take_id in (first_id..).take(MAX_STEPS) {
-        let l = learner::rebuild(&input, At::new(now, at.today));
+        let here = At::new(now, at.today);
+        let l = match next.take() {
+            Some(l) => learner::rebuild_later(l, &input, here),
+            None => learner::rebuild(&input, here),
+        };
         let Some(step) = s.next(&l) else {
             let extras = s
                 .extras(&l)
@@ -107,9 +113,9 @@ pub fn preview(st: &Store, at: At, minutes: f64) -> Result<Preview> {
             accuracy: Some(1.0),
             duration_ms: step.take_secs * 1000.0,
         });
-        let l = learner::rebuild(&input, At::new(now, at.today));
+        let after = learner::rebuild(&input, At::new(now, at.today));
         s.record(
-            &l,
+            &after,
             Played {
                 item_id: step.item_id,
                 rating,
@@ -117,6 +123,7 @@ pub fn preview(st: &Store, at: At, minutes: f64) -> Result<Preview> {
             },
         );
         now += chrono::Duration::milliseconds((step.take_secs.max(1.0) * 1000.0) as i64);
+        next = Some(after);
     }
     anyhow::bail!("the preview did not end after {MAX_STEPS} steps")
 }
