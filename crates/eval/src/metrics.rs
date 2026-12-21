@@ -2,7 +2,6 @@
 //! note lengths and dynamics per hand, and the pedal; and the small
 //! statistics the evaluator shares.
 
-/// `0.082` as `8.2%`, `0.06` as `6%`.
 use crate::align::Group;
 use crate::{AlignedNote, HandStats, NoteStatus, Thresholds};
 use midi_io::{PedalChange, PlayedNote};
@@ -115,6 +114,7 @@ pub(crate) fn pedal(changes: &[PedalChange], end_us: u64) -> (u32, f64) {
     (presses, fraction)
 }
 
+/// `0.082` as `8.2%`, `0.06` as `6%`.
 pub(crate) fn percent(x: f64) -> String {
     let s = format!("{:.1}", x * 100.0);
     format!("{}%", s.strip_suffix(".0").unwrap_or(&s))
