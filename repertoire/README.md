@@ -1,6 +1,6 @@
 # Starter repertoire
 
-Five sets, with practice segments already defined:
+55 pieces across four sets, with practice segments already defined:
 
 - **Level 1: eight tunes** in five-finger arrangements written for this app:
   folk songs and a few famous melodies. The melody stays in one hand
@@ -8,20 +8,20 @@ Five sets, with practice segments already defined:
 - **Level 2: six more tunes** that need a second hand position (Twinkle,
   Twinkle; Alle meine Entchen; Au clair de la lune) or two lines at once
   (Frère Jacques, as a round between the hands).
-- **Levels 1–3: six Christmas carols** in arrangements written for this
-  app: one more five-finger tune, three that move the hand, and two with
-  left-hand chords.
-- **Levels 2–4: sixteen pieces from Robert Schumann's *Album for the Young*
-  op. 68**: nos. 1–14, 16 and 18, the first part of the album, "for younger
-  players". Nos. 15 and 17 are not on Mutopia yet.
-- **Levels 2–3: seven pieces from Béla Bartók's *For Children*, book 1**:
-  nos. 1–7, folk-song settings, transcribed for this app from the first
-  edition of 1909.
+- **Levels 1–4: twenty-three Christmas carols and *Nutcracker* classics**
+  in arrangements written for this app (plus Level 1 *Jingle Bells* above,
+  for 24 `christmas` pieces in all): easy Level 1–2 carols alongside full
+  Level 3–4 piano arrangements with rich left-hand accompaniment, classic
+  hymns, minor-key favorites, and three *Nutcracker* reductions.
+- **Levels 2–4: eighteen popular classical pieces** spanning Baroque,
+  Classical, Romantic, French, and Ragtime repertoire — original urtext
+  editions where practical, and idiomatic piano arrangements for non-piano
+  works.
 
 ```bash
 piano repertoire list                       # by level; --sort title, composer, tempo, bars
 piano repertoire list --level 1-2 --tag left-hand-melody
-piano repertoire show bartok-for-children-4  # its segments, before adding it
+piano repertoire show minuet-in-g           # its segments, before adding it
 piano repertoire add ode-to-joy             # or --all, with the same filters as list
 piano segment list
 ```
@@ -32,6 +32,8 @@ reads every score once, when the crate is built: it works out each score's
 revision and facts (bars, time signatures, the tags read from the score)
 and compresses its MusicXML. Listing the library then reads no score; a
 score is decompressed and read only when a piece is shown or added.
+
+## Level 1–2 Beginner Tunes
 
 | id | Tune | Composer | Hand position | Target tempo (quarters) |
 | --- | --- | --- | --- | --- |
@@ -56,65 +58,77 @@ Joy it plays the melody's one low G.
 | `oh-susanna` | Oh! Susanna | Stephen Foster | a pickup; the hand moves up for the refrain | 100 |
 | `au-clair-de-la-lune` | Au clair de la lune | Traditional (French) | the thumb moves from C down to G | 92 |
 
-| id | Carol | Composer | Level | What is new | Target tempo (quarters) |
-| --- | --- | --- | --- | --- | --- |
-| `deck-the-halls` | Deck the Halls (first lines) | Traditional (Welsh) | 1 | five-finger; the left hand plays the one low B | 92 |
-| `good-king-wenceslas` | Good King Wenceslas | Traditional (Finnish) | 2 | the hand moves between a D and a G position | 96 |
-| `we-wish-you` | We Wish You a Merry Christmas | Traditional (English) | 2 | 3/4 with a pickup; each line starts a step higher | 112 |
-| `o-christmas-tree` | O Christmas Tree (O Tannenbaum) | Traditional (German) | 2 | dotted rhythms, B flat | 80 |
-| `silent-night` | Silent Night | Franz Xaver Gruber | 3 | 6/8; a bass note and a chord in each bar | 72 |
-| `joy-to-the-world` | Joy to the World | Lowell Mason | 3 | a falling scale with the third finger over the thumb; dotted sixteenths; two-note chords | 72 |
+## Christmas Carols & *The Nutcracker*
 
-Jingle Bells, at level 1 above, and Schumann's Knecht Ruprecht (op. 68
-no. 12, level 4) are Christmas pieces too: all eight carry the `christmas`
-tag. The Good King Wenceslas tune is the spring carol *Tempus adest
-floridum*, first printed in the Finnish collection *Piae Cantiones* (1582).
+All 24 pieces (including Level 1 `jingle-bells` above) carry the `christmas`
+tag. Easy Level 1–2 versions are kept alongside the full Level 3–4
+arrangements.
 
-| id | Piece, op. 68 no. | Level | Target tempo (quarters) | Licence |
-| --- | --- | --- | --- | --- |
-| `schumann-op68-1` | Melody | 2 | 84 | CC BY-SA 2.5 |
-| `schumann-op68-2` | Soldiers' March | 2 | 100 | CC BY-SA 2.5 |
-| `schumann-op68-3` | Humming Song | 2 | 66 | CC BY-SA 3.0 |
-| `schumann-op68-4` | Chorale | 3 | 72 | CC BY-SA 2.5 |
-| `schumann-op68-5` | Little Piece | 2 | 66 | CC BY-SA 2.5 |
-| `schumann-op68-6` | Poor Orphan Child | 3 | 50 | CC BY-SA 2.5 |
-| `schumann-op68-7` | Hunting Song | 3 | 108 | CC BY-SA 3.0 |
-| `schumann-op68-8` | The Wild Horseman | 2 | 120 | CC BY-SA 2.5 |
-| `schumann-op68-9` | Folk Song | 3 | 60 | CC BY-SA 2.5 |
-| `schumann-op68-10` | The Happy Farmer | 3 | 84 | CC BY-SA 2.5 |
-| `schumann-op68-11` | Sicilienne | 3 | 92 | CC BY-SA 2.5 |
-| `schumann-op68-12` | Knecht Ruprecht | 4 | 96 | CC BY-SA 2.5 |
-| `schumann-op68-13` | May, Dear May | 4 | 50 | CC BY-SA 2.5 |
-| `schumann-op68-14` | Little Study | 3 | 120 | CC BY-SA 2.5 |
-| `schumann-op68-16` | First Loss | 3 | 60 | CC BY-SA 2.5 |
-| `schumann-op68-18` | The Reaper's Song | 3 | 100 | CC BY-SA 2.5 |
+| id | Carol / Piece | Composer | Level | Target tempo (quarters) |
+| --- | --- | --- | :---: | :---: |
+| `deck-the-halls` | Deck the Halls (first lines) | Traditional (Welsh) | 1 | 92 |
+| `good-king-wenceslas` | Good King Wenceslas | Traditional (Finnish) | 2 | 96 |
+| `we-wish-you` | We Wish You a Merry Christmas | Traditional (English) | 2 | 112 |
+| `o-christmas-tree` | O Christmas Tree (O Tannenbaum) | Traditional (German) | 2 | 80 |
+| `silent-night` | Silent Night | Franz Xaver Gruber | 3 | 72 |
+| `joy-to-the-world` | Joy to the World | Lowell Mason | 3 | 72 |
+| `jingle-bells-full` | Jingle Bells (full) | James Lord Pierpont | 3 | 116 |
+| `deck-the-halls-full` | Deck the Halls (full) | Traditional (Welsh) | 3 | 112 |
+| `we-wish-you-full` | We Wish You a Merry Christmas (full) | Traditional (English) | 3 | 120 |
+| `o-christmas-tree-full` | O Christmas Tree (full) | Traditional (German) | 3 | 92 |
+| `good-king-wenceslas-full` | Good King Wenceslas (full) | Traditional (Finnish) | 3 | 104 |
+| `o-come-all-ye-faithful` | O Come, All Ye Faithful (Adeste Fideles) | John Francis Wade | 3 | 96 |
+| `hark-the-herald-angels-sing` | Hark! The Herald Angels Sing | Felix Mendelssohn | 3 | 108 |
+| `the-first-noel` | The First Noel | Traditional (English) | 3 | 96 |
+| `angels-we-have-heard` | Angels We Have Heard on High | Traditional (French) | 3 | 104 |
+| `greensleeves` | Greensleeves (What Child Is This) | Traditional (English) | 3 | 76 |
+| `god-rest-ye-merry` | God Rest Ye Merry, Gentlemen | Traditional (English) | 3 | 108 |
+| `we-three-kings` | We Three Kings of Orient Are | John Henry Hopkins Jr. | 3 | 108 |
+| `carol-of-the-bells` | Carol of the Bells (Shchedryk) | Mykola Leontovych | 3 | 132 |
+| `o-holy-night` | O Holy Night (Cantique de Noël) | Adolphe Adam | 4 | 68 |
+| `nutcracker-sugar-plum` | Dance of the Sugar Plum Fairy | Pyotr Ilyich Tchaikovsky | 3 | 76 |
+| `nutcracker-march` | March, from *The Nutcracker* | Pyotr Ilyich Tchaikovsky | 3 | 120 |
+| `nutcracker-waltz-of-the-flowers` | Waltz of the Flowers, from *The Nutcracker* | Pyotr Ilyich Tchaikovsky | 3 | 138 |
 
-| id | Folk song (book 1 no.) | Level | Target tempo (quarters) |
-| --- | --- | --- | --- |
-| `bartok-for-children-1` | Süssünk, süssünk valamit (1) | 2 | 112 |
-| `bartok-for-children-2` | Süss fel nap (2) | 2 | 76 |
-| `bartok-for-children-3` | Elvesztettem páromat (3) | 2 | 72 |
-| `bartok-for-children-4` | Elvesztettem zsebkendőmet (4) | 3 | 112 |
-| `bartok-for-children-5` | Cickom, cickom (5) | 3 | 96 |
-| `bartok-for-children-6` | Hej tulipán, tulipán (6) | 2 | 112 |
-| `bartok-for-children-7` | Keresd meg a tűt (7) | 3 | 66 |
+The Good King Wenceslas tune is the spring carol *Tempus adest floridum*,
+first printed in the Finnish collection *Piae Cantiones* (1582). The three
+*Nutcracker* pieces also carry the `classical-theme` tag.
 
-The first edition prints numbers only; the titles are the first lines of the
-songs, from its notes. Bartók revised the set in 1945. The revision is still
-under copyright, so these follow the 1909 text, which differs from it in
-places.
+## Popular Classical Pieces
 
-Levels follow the ladder in [docs/DESIGN.md](../docs/DESIGN.md): 2 for
-melody and accompaniment with position shifts, 3 for chords, articulation and
-faster tempos, 4 where one hand holds two voices. They are a starting guess.
+| id | Piece | Composer | Level | Target tempo (quarters) | Licence |
+| --- | --- | --- | :---: | :---: | --- |
+| `minuet-in-g` | Minuet in G major, BWV Anh. 114 | Christian Petzold (attr. J. S. Bach) | 2 | 104 | CC0 1.0 |
+| `minuet-in-g-minor` | Minuet in G minor, BWV Anh. 115 | Christian Petzold (attr. J. S. Bach) | 2 | 100 | CC0 1.0 |
+| `brahms-lullaby` | Lullaby (Wiegenlied), op. 49 no. 4 | Johannes Brahms | 2 | 88 | CC0 1.0 |
+| `bach-prelude-in-c` | Prelude in C major, BWV 846 | Johann Sebastian Bach | 3 | 72 | CC0 1.0 |
+| `pachelbel-canon-in-d` | Canon in D | Johann Pachelbel | 3 | 72 | CC0 1.0 |
+| `clementi-sonatina-op36-1` | Sonatina in C major, op. 36 no. 1 (1st mvt) | Muzio Clementi | 3 | 112 | CC0 1.0 |
+| `satie-gymnopedie-1` | Gymnopédie No. 1 | Erik Satie | 3 | 72 | CC0 1.0 |
+| `satie-gnossienne-1` | Gnossienne No. 1 | Erik Satie | 3 | 76 | CC BY-SA 4.0 |
+| `chopin-prelude-op28-7` | Prelude in A major, op. 28 no. 7 | Frédéric Chopin | 3 | 72 | CC0 1.0 |
+| `chopin-prelude-op28-4` | Prelude in E minor, op. 28 no. 4 | Frédéric Chopin | 3 | 66 | CC0 1.0 |
+| `burgmuller-arabesque` | Arabesque, op. 100 no. 2 | Friedrich Burgmüller | 3 | 126 | CC0 1.0 |
+| `swan-lake-theme` | Swan Lake (Main Theme) | Pyotr Ilyich Tchaikovsky | 3 | 84 | CC0 1.0 |
+| `fur-elise` | Für Elise, WoO 59 | Ludwig van Beethoven | 4 | 72 | CC0 1.0 |
+| `moonlight-sonata-1` | Moonlight Sonata, op. 27 no. 2 (1st mvt) | Ludwig van Beethoven | 4 | 54 | CC BY-SA 2.5 |
+| `mozart-sonata-k545-1` | Piano Sonata No. 16 in C major, K. 545 (1st mvt) | Wolfgang Amadeus Mozart | 4 | 126 | CC BY-SA 4.0 |
+| `mozart-alla-turca` | Rondo Alla Turca, from Sonata K. 331 | Wolfgang Amadeus Mozart | 4 | 120 | CC0 1.0 |
+| `chopin-waltz-a-minor` | Waltz in A minor, B. 150 | Frédéric Chopin | 4 | 126 | CC0 1.0 |
+| `joplin-the-entertainer` | The Entertainer | Scott Joplin | 4 | 80 | CC0 1.0 |
+
+Levels follow the ladder in [docs/DESIGN.md](../docs/DESIGN.md): 1 for
+five-finger tunes, 2 for melody and accompaniment with position shifts, 3 for
+chords, articulation and faster tempos, and 4 for extended classical works
+with two voices, ornaments, or rapid passages. They are a starting guess.
 
 ## Tags
 
-Each piece in `library.json` has a `collection` (where it has one) and
-`tags` from a fixed list in `crates/practice/src/catalogue.rs`, shown with
-their meaning by `piano repertoire tags`:
+Each piece in `library.json` has an optional `collection` and `tags` from a
+fixed list in `crates/practice/src/catalogue.rs`, shown with their meaning by
+`piano repertoire tags`:
 
-- **What it is:** `folk-song`, `classical-theme`, `song`,
+- **What it is:** `folk-song`, `classical`, `classical-theme`, `song`,
   `character-piece`. Every piece has one.
 - **When it is played:** `christmas`.
 - **What it asks of the hands:** `five-finger`, `position-shifts`,
@@ -129,52 +143,42 @@ tags read from the score is written by hand.
 
 Phrase segments are played once, even inside a repeated section: bars 5–8
 of a repeated section are bars 5–8, not the rest of the section and the
-repeat. A pickup is bar 0, so a piece that starts with one has `0-4` as its
-first phrase. Where a repeat sign falls inside a bar, after a pickup, the
-part after the sign is labelled with a letter: in no. 7, bar 8 ends the
-first section and bar 8a is the pickup to the second, so its phrases are
-`5-8` and `8a-12`. The whole-piece segment (`all`) includes every repeat. Target tempos are set
-for practice, below concert speed. Pass `--tempo` to `record` or `grade` to
-use another one.
+repeat. A pickup is bar 0, so a piece that starts with one has `0-4` (or
+`0-7`) as its first phrase. Where a repeat sign falls inside a bar, after a
+pickup, the part after the sign is labelled with a letter (such as `8a` in
+*Rondo Alla Turca*). The whole-piece segment (`all`) includes every repeat.
+Target tempos are set for practice, below concert speed. Pass `--tempo` to
+`record` or `grade` to use another one.
 
 ## The practice editions
 
-The Schumann pieces are plain practice editions, made for grading from MIDI:
+The classical scores are clean practice editions, made for grading from MIDI:
 
-- **Grace notes are left out** (nos. 7, 9, 11, 13 and 18). Play them, or
-  not; the evaluator does not handle ornaments yet.
+- **Grace notes and ornaments are left out** where they appear in the source.
+  Play them, or not; the evaluator does not grade ornaments yet.
 - **One voice per hand.** Where a hand has two voices, the notes are written
-  as chords with ties, so every key press and its length stay exact. A
-  unison of two voices is one key press, and so is a key both hands strike
-  at once (once, in no. 9); the right hand keeps it.
-- **Cross-staff notes go to the staff they are written on.** In no. 14 the
-  arpeggios move between the staves, and each note belongs to the hand of
-  its staff.
-- **Kept:** pitches, rhythms, beams, repeats and endings, ties, staccato and
-  the source's fingering. Dynamics, slurs, clef changes and text are not
+  as chords with ties, so every key press and its length stay exact. A unison
+  of two voices is one key press, and so is a key both hands strike at once;
+  the right hand keeps it.
+- **Hand separation.** Accompaniment chords and arpeggios stay on their own
+  hand's staff (for instance in *Gymnopédie No. 1*, *Gnossienne No. 1*, and
+  *Moonlight Sonata*) so one-hand practice variants remain playable.
+- **Kept:** pitches, rhythms, tuplets (including triplets and quintuplets),
+  beams, repeats and endings, mid-piece clef and key signature changes, ties,
+  staccato, and the source's fingering. Dynamics, slurs, and text are not
   carried over.
-
-The Bartók transcriptions keep the first edition's notes, fingering, slurs,
-dynamics and clefs in the LilyPond source; the same rules apply to what
-reaches the app. In book 1 no. 7, bar 12, the edition prints an optional E4
-in brackets on top of the left hand's chord; it is left out.
 
 The desktop app shows these practice editions, with the segment's bars
 shaded; Preview shows a piece's score and segments before it is added.
-`piano repertoire show ID` prints the segments, the link to the full
-Mutopia PDF of the same source, and with `--musicxml FILE` writes the
-practice edition out for a notation program. Read from the PDF when you
-want the slurs, dynamics and ornaments.
+`piano repertoire show ID` prints the segments, the source URL, and with
+`--musicxml FILE` writes the practice edition out for a notation program.
 
 ## How they are made
 
-`sources/` holds the Mutopia LilyPond files and the MIDI files Mutopia
-rendered from them, unchanged, and the LilyPond files of the level 1 and
-2 arrangements, the carols and the Bartók transcriptions, with the MIDI files LilyPond
-2.24 rendered from them. `build.py` reads the LilyPond text with a
-small reader for the subset these pieces use, and writes `scores/`. It does
-not run LilyPond or any code in the sources. It needs only the Python
-standard library:
+`sources/` holds the LilyPond 2.24 files and the MIDI files rendered from
+them. `build.py` reads the LilyPond text with a small reader for the subset
+these pieces use, and writes `scores/`. It does not run LilyPond or any code
+in the sources. It needs only the Python standard library:
 
 ```bash
 python3 repertoire/build.py                              # rebuild scores/
@@ -196,9 +200,7 @@ Every piece is checked twice:
    onset and duration. Repeats are unfolded where the MIDI is unfolded.
    Grace notes and staccato are the only allowed differences: LilyPond
    renders grace notes as very short notes that take time from the note
-   before, and in nos. 9 and 13 it also ends one note of the other voice a
-   grace note's length early. LilyPond 2.24 also shortens staccato notes in
-   the MIDI, so a staccato note may end early there.
+   before, and LilyPond 2.24 shortens staccato notes in the MIDI.
 2. **Against the app's importer** (with `--piano`). `piano synth` renders
    every expected note of the generated MusicXML. The notes must equal the
    ones read from the source, staccato included.
@@ -208,23 +210,23 @@ grades it. Each must come out Good, with no findings.
 
 ## Licences and credits
 
-The level 1 and 2 tunes and the carols are in the public domain, and their arrangements are
-dedicated to the public domain under
-[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+The beginner tunes, all Christmas arrangements, *Brahms Lullaby*, *Canon in D*,
+*Swan Lake*, and *Chopin Waltz in A minor, B. 150* are public-domain works
+whose arrangements/transcriptions for this app are dedicated to the public
+domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 
-All sixteen Schumann pieces are from the Peters edition, typeset by Philippe Hézaine for the
-[Mutopia Project](https://www.mutopiaproject.org). Nos. 3 and 7 are licensed
-under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), the
-others under [CC BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/).
-The MusicXML here is a derivative and is licensed under the same licence as
-its source.
+The remaining original classical scores are adapted from the
+[Mutopia Project](https://www.mutopiaproject.org):
 
-Bartók's *For Children* was first published by Rozsnyai Károly, Budapest,
-in 1909 (plates R.K. 376–378); that edition is in the public domain. The
-transcriptions of book 1 nos. 1–7 were made from a scan of it (IMSLP #893790)
-and are dedicated to the public domain under
-[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The revised
-edition of 1945 was not used.
+- **CC0 1.0 (public domain):** *Minuet in G major* and *Minuet in G minor*
+  (Petzold), *Prelude in C major* (Bach), *Sonatina op. 36 no. 1* (Clementi),
+  *Gymnopédie No. 1* (Satie), *Preludes op. 28 nos. 4 & 7* (Chopin),
+  *Arabesque op. 100 no. 2* (Burgmüller), *Für Elise* (Beethoven), *Rondo
+  Alla Turca* (Mozart), and *The Entertainer* (Joplin).
+- **CC BY-SA 2.5:** *Moonlight Sonata, op. 27 no. 2 (1st mvt)* (Beethoven),
+  adapted from Stewart Holmes's Mutopia edition.
+- **CC BY-SA 4.0:** *Gnossienne No. 1* (Satie) and *Piano Sonata No. 16 in
+  C major, K. 545 (1st mvt)* (Mozart), adapted from Mutopia editions.
 
-Each score carries its licence and credit in `<rights>`, and its source URL
-in `<source>`.
+Each score carries its full licence and credit in `<rights>` and in
+`library.json`, and its source URL in `<source>`.

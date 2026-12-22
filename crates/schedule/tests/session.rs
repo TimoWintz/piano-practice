@@ -13,7 +13,7 @@ use store::{Guidance, PieceStatus, Store};
 fn take_file() -> midi_io::RawTake {
     midi_io::RawTake::load(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../apps/desktop/test/takes/schumann-op68-18-5-8.json"),
+            .join("../../apps/desktop/test/takes/minuet-in-g-5-8.json"),
     )
     .unwrap()
 }
@@ -34,7 +34,7 @@ struct Lib {
 impl Lib {
     fn new(status: PieceStatus) -> Lib {
         let st = Store::open_in_memory().unwrap();
-        let p = &repertoire::pick(&["schumann-op68-18".into()], false).unwrap()[0];
+        let p = &repertoire::pick(&["minuet-in-g".into()], false).unwrap()[0];
         let added = repertoire::add_piece(&st, p).unwrap();
         let piece_id = st.pieces().unwrap()[0].id;
         if status != PieceStatus::Paused {
@@ -109,7 +109,7 @@ fn the_home_screen_shows_health_and_an_empty_state_while_all_is_paused() {
     assert_eq!(home.health, Default::default());
     assert_eq!(home.budgets, [10, 15, 20, 30]);
     assert_eq!(home.pieces.len(), 1);
-    assert!(home.pieces[0].title.contains("Reaper"));
+    assert!(home.pieces[0].title.contains("Minuet in G"));
 
     practice::items::set_piece_status(&lib.st, lib.piece_id, PieceStatus::Active).unwrap();
     let l = schedule::load(&lib.st, at()).unwrap();
@@ -142,7 +142,7 @@ fn a_new_segment_is_probed_first_and_can_start_on_the_ladder() {
     assert!(step.reason.contains("cold probe"), "{}", step.reason);
     assert!(step.can_step_down && !step.can_step_up && step.can_archive);
     assert_eq!(step.ladder.iter().filter(|l| l.current).count(), 1);
-    assert!(step.piece_title.contains("Reaper"));
+    assert!(step.piece_title.contains("Minuet in G"));
     assert_eq!(v.takes, 0);
     assert!(v.remaining_secs > 14.0 * 60.0);
 

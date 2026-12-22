@@ -59,12 +59,13 @@ describe("note map", () => {
       expect(map.unmatchedNotes).toEqual([]);
       expect(map.unmatchedEngraved.sort()).toEqual(graceIds(xml).sort());
       expect(map.toSvg.size).toBe(notes.length);
-      const measures = [...div.querySelectorAll("g.measure")];
+      const measureIndex = new Map([...div.querySelectorAll("g.measure")].map((m, i) => [m, i]));
+      const byId = new Map([...div.querySelectorAll("g.note")].filter((g) => g.id).map((g) => [g.id, g]));
       for (const n of notes) {
         const id = map.toSvg.get(n.id)!;
         expect(tk.getMIDIValuesForElement(id).pitch).toBe(n.pitch);
-        const g = div.querySelector(`[id="${id}"]`)!;
-        expect(measures.indexOf(g.closest("g.measure")!)).toBe(n.measure);
+        const g = byId.get(id)!;
+        expect(measureIndex.get(g.closest("g.measure")!)).toBe(n.measure);
       }
     });
   }

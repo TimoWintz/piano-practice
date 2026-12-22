@@ -10,7 +10,7 @@ use store::{Guidance, PieceStatus, SettingSource, Store};
 fn take_file() -> midi_io::RawTake {
     midi_io::RawTake::load(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../apps/desktop/test/takes/schumann-op68-18-5-8.json"),
+            .join("../../apps/desktop/test/takes/minuet-in-g-5-8.json"),
     )
     .unwrap()
 }
@@ -18,7 +18,7 @@ fn take_file() -> midi_io::RawTake {
 #[test]
 fn a_log_is_rebuilt_into_learning_state() {
     let mut st = Store::open_in_memory().unwrap();
-    let p = &repertoire::pick(&["schumann-op68-18".into()], false).unwrap()[0];
+    let p = &repertoire::pick(&["minuet-in-g".into()], false).unwrap()[0];
     let added = repertoire::add_piece(&st, p).unwrap();
     let seg = added.iter().find(|a| a.bars == "5-8").unwrap().id;
     let whole = added.iter().find(|a| a.bars == "all").unwrap().id;

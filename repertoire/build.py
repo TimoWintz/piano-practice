@@ -136,9 +136,11 @@ class Reader:
         self.repeats = []  # (start, body_len, [alt lens], count)
         self.times = []  # (t, n, d)
         self.key = None  # (tonic pitch class name, mode)
+        self.keys = []  # (t, (tonic, mode))
         self.partials = []  # (t, length): the bar that is open at t ends at t + length
         self.staff = None  # set by \change Staff: the staff the notes are written on
         self.clef = None
+        self.clefs = []  # (t, clef_name)
         self.graces_dropped = 0
         self.ornaments_dropped = 0
         self.last_dur = F(1, 4)
@@ -252,10 +254,26 @@ class Reader:
             length = self.music(t)
             self.rel = saved
             return length
+        if name == "absolute":
+            saved = self.rel
+            self.rel = None
+            length = self.music(t)
+            self.rel = saved
+            return length
         if name in ("repeat",):
             kind = self.take()[1].strip('"')
             count = int(self.take()[1])
             start = t
+            if kind == "unfold":
+                body_pos = self.pos
+                total = F(0)
+                end_pos = body_pos
+                for _ in range(count):
+                    self.pos = body_pos
+                    total += self.music(t + total)
+                    end_pos = self.pos
+                self.pos = end_pos
+                return total
             body = self.music(t)
             alts = []
             if self.peek()[1] == "\\alternative":
@@ -270,8 +288,6 @@ class Reader:
             if kind == "volta":
                 self.repeats.append((start, body, alts, count))
                 return body + sum(alts, F(0))
-            if kind == "unfold":
-                raise SyntaxError("\\repeat unfold is not supported")
             raise SyntaxError(f"\\repeat {kind} is not supported")
         if name in ("times", "tuplet"):
             frac = F(self.take()[1])
@@ -311,6 +327,7 @@ class Reader:
             mode = self.take()[1][1:]
             if self.key is None:
                 self.key = (tonic, mode)
+            self.keys.append((t, (tonic, mode)))
             return F(0)
         if name == "partial":
             # Like a note, \partial sets the length of the notes after it.
@@ -328,6 +345,7 @@ class Reader:
             c = self.take()[1].strip('"')
             if self.clef is None:
                 self.clef = c
+            self.clefs.append((t, c))
             return F(0)
         if name in ("override", "set", "once"):
             if name == "once":
@@ -811,7 +829,7 @@ def note_values(d):
     """Split a duration (quarters) into notated values: (type, dots, actual)."""
     out = []
     rest = d
-    for tuplet in (F(1), F(2, 3)):
+    for tuplet in (F(1), F(2, 3), F(4, 5)):
         out, rest = [], d
         while rest > 0:
             for v, name in TYPES:
@@ -1028,6 +1046,15 @@ def build_musicxml(piece, staves, repeats, length, meta):
     times = meta["times"]
     partials = dict(meta["partials"])
     staff_manual_beams = meta.get("manual_beams") or [[] for _ in staves]
+    staff_clefs = meta.get("clefs") or [[] for _ in staves]
+    cur_clefs = [clef_signs(s[2]) for s in staves]
+    # Deduplicate clef events per timestamp (last one at a given t wins).
+    clef_events = []
+    for clist in staff_clefs:
+        by_t = {}
+        for ct, cname in clist:
+            by_t[ct] = clef_signs(cname)
+        clef_events.append(sorted(by_t.items()))
     # Measure boundaries in written time: the bar lines, and repeat signs
     # that fall inside a bar, which split it in two.
     grid = barlines(length, times, meta["partials"])
@@ -1079,6 +1106,14 @@ def build_musicxml(piece, staves, repeats, length, meta):
         divisions *= 2
 
     fifths = key_fifths(meta["key"])
+    keys = meta.get("keys") or [(F(0), meta["key"])]
+
+    def fifths_at(t):
+        cur = keys[0][1]
+        for kt, kv in keys:
+            if kt <= t:
+                cur = kv
+        return key_fifths(cur)
 
     def dur_div(q):
         v = q * divisions
@@ -1095,7 +1130,7 @@ def build_musicxml(piece, staves, repeats, length, meta):
         prev_off = full - partials[prev] if prev in partials else F(0)
         return prev_off + (a - prev)
 
-    def staff_measure(notes, staff, m, beats, beat_type, manual_beams):
+    def staff_measure(notes, staff, m, beats, beat_type, manual_beams, pending_clefs):
         a, b = bounds[m], bounds[m + 1]
         bar_off = measure_offset(a, beats, beat_type)
         cuts = {a, b}
@@ -1128,9 +1163,20 @@ def build_musicxml(piece, staves, repeats, length, meta):
                     no_beam=no_beam,
                 ))
         beams = compute_beams(events, beats, beat_type, manual_beams)
+        in_bar = [(ct, cs) for ct, cs in pending_clefs if a <= ct < b and (m > 0 or ct > 0)]
+        ci_clef = 0
         xml = []
         for idx, ev in enumerate(events):
             p0, p1 = ev["p0"], ev["p1"]
+            while ci_clef < len(in_bar) and in_bar[ci_clef][0] <= p0:
+                new_clef = in_bar[ci_clef][1]
+                ci_clef += 1
+                if new_clef != cur_clefs[staff - 1]:
+                    cur_clefs[staff - 1] = new_clef
+                    xml.append(
+                        f'<attributes><clef number="{staff}"><sign>{new_clef[0]}</sign>'
+                        f'<line>{new_clef[1]}</line></clef></attributes>'
+                    )
             typ, dots, val, tuplet = ev["typ"], ev["dots"], ev["val"], ev["tuplet"]
             sounding = ev["sounding"]
             if not sounding:
@@ -1194,7 +1240,7 @@ def build_musicxml(piece, staves, repeats, length, meta):
         if m == 0:
             clefs = "".join(
                 f'<clef number="{i + 1}"><sign>{c[0]}</sign><line>{c[1]}</line></clef>'
-                for i, c in enumerate(clef_signs(s[2]) for s in staves)
+                for i, c in enumerate(cur_clefs)
             )
             out.append(
                 f"      <attributes><divisions>{divisions}</divisions><key><fifths>{fifths}</fifths></key>"
@@ -1205,10 +1251,15 @@ def build_musicxml(piece, staves, repeats, length, meta):
                 f'      <direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>'
                 f'<per-minute>{piece["tempo"]}</per-minute></metronome></direction-type><sound tempo="{piece["tempo"]}"/></direction>'
             )
-        elif (beats, beat_type) != time_at(times, bounds[m - 1]):
-            out.append(f"      <attributes><time><beats>{beats}</beats><beat-type>{beat_type}</beat-type></time></attributes>")
+        elif (beats, beat_type) != time_at(times, bounds[m - 1]) or fifths_at(bounds[m]) != fifths_at(bounds[m - 1]):
+            parts = []
+            if fifths_at(bounds[m]) != fifths_at(bounds[m - 1]):
+                parts.append(f"<key><fifths>{fifths_at(bounds[m])}</fifths></key>")
+            if (beats, beat_type) != time_at(times, bounds[m - 1]):
+                parts.append(f"<time><beats>{beats}</beats><beat-type>{beat_type}</beat-type></time>")
+            out.append("      <attributes>" + "".join(parts) + "</attributes>")
         for si, (_, notes, _) in enumerate(staves):
-            xml, mlen = staff_measure(notes, si + 1, m, beats, beat_type, staff_manual_beams[si])
+            xml, mlen = staff_measure(notes, si + 1, m, beats, beat_type, staff_manual_beams[si], clef_events[si])
             if si > 0:
                 out.append(f"      <backup><duration>{mlen}</duration></backup>")
             out.extend("      " + x for x in xml)
@@ -1231,7 +1282,11 @@ def build_musicxml(piece, staves, repeats, length, meta):
 
 
 def clef_signs(clef):
-    return {"treble": ("G", 2), "bass": ("F", 4), "alto": ("C", 3)}.get(clef or "treble", ("G", 2))
+    return {
+        "treble": ("G", 2), "G": ("G", 2), "G2": ("G", 2),
+        "bass": ("F", 4), "F": ("F", 4), "F4": ("F", 4),
+        "alto": ("C", 3), "C": ("C", 3),
+    }.get(clef or "treble", ("G", 2))
 
 
 def esc(s):
@@ -1254,7 +1309,10 @@ def note_xml(sp, val, typ, dots, tuplet, staff, tie_start, tie_stop, fingering, 
         parts.append('<tie type="start"/>')
     parts.append(f"<voice>1</voice><type>{typ}</type>" + "<dot/>" * dots)
     if tuplet != 1:
-        parts.append("<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>")
+        parts.append(
+            f"<time-modification><actual-notes>{tuplet.denominator}</actual-notes>"
+            f"<normal-notes>{tuplet.numerator}</normal-notes></time-modification>"
+        )
     parts.append(f"<staff>{staff}</staff>")
     if beams and not chord:
         for num, kind in beams:
@@ -1334,7 +1392,15 @@ def build(piece):
     if set(readers[1].times) - set(times):
         raise ValueError(f"{piece['id']}: the staves change time differently")
     partials = sorted(set(r0.partials) | set(readers[1].partials))
-    meta = dict(times=times, key=r0.key, partials=partials, manual_beams=moved_beams)
+    keys = sorted(set(r0.keys)) or [(F(0), r0.key)]
+    meta = dict(
+        times=times,
+        key=r0.key,
+        keys=keys,
+        partials=partials,
+        manual_beams=moved_beams,
+        clefs=[r.clefs for r in readers],
+    )
     xml = build_musicxml(piece, staves, reps, lengths[0], meta)
     info = dict(
         graces_dropped=sum(r.graces_dropped for r in readers),

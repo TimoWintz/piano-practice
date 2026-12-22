@@ -160,7 +160,7 @@ mod tests {
 
     fn added() -> (Store, repertoire::Piece, Vec<repertoire::AddedSegment>) {
         let st = Store::open_in_memory().unwrap();
-        let p = repertoire::pick(&["schumann-op68-18".into()], false)
+        let p = repertoire::pick(&["minuet-in-g".into()], false)
             .unwrap()
             .remove(0);
         let added = repertoire::add_piece(&st, &p).unwrap();

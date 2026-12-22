@@ -637,7 +637,7 @@ mod add_tests {
     #[test]
     fn add_piece_numbers_segments_first_then_variants() {
         let st = Store::open_in_memory().unwrap();
-        let p = &pick(&["schumann-op68-18".into()], false).unwrap()[0];
+        let p = &pick(&["minuet-in-g".into()], false).unwrap()[0];
         let added = add_piece(&st, p).unwrap();
         let n = p.segments.len() as i64;
         assert_eq!(
@@ -687,8 +687,8 @@ mod add_tests {
 mod chain_tests {
     use super::*;
 
-    fn reapers_song() -> Piece {
-        pick(&["schumann-op68-18".into()], false).unwrap().remove(0)
+    fn minuet_in_g() -> Piece {
+        pick(&["minuet-in-g".into()], false).unwrap().remove(0)
     }
 
     fn phrases(added: &[AddedSegment]) -> Vec<i64> {
@@ -702,7 +702,7 @@ mod chain_tests {
     #[test]
     fn the_whole_piece_is_a_chain_of_its_phrases() {
         let st = Store::open_in_memory().unwrap();
-        let p = reapers_song();
+        let p = minuet_in_g();
         let added = add_piece(&st, &p).unwrap();
         let whole = added.iter().find(|a| a.bars == WHOLE_PIECE).unwrap();
         let row = st.segment(whole.id).unwrap();
@@ -729,7 +729,7 @@ mod chain_tests {
     #[test]
     fn a_whole_piece_from_before_chains_keeps_its_item_and_gains_its_phrases() {
         let st = Store::open_in_memory().unwrap();
-        let p = reapers_song();
+        let p = minuet_in_g();
         let (score, xml) = score_of(&p).unwrap();
         st.put_score(&score.revision, &score.title, None, &xml, "then")
             .unwrap();
@@ -793,7 +793,7 @@ mod settings_tests {
     #[test]
     fn library_updates_reach_segments_the_player_did_not_change() {
         let st = Store::open_in_memory().unwrap();
-        let p = &pick(&["schumann-op68-18".into()], false).unwrap()[0];
+        let p = &pick(&["minuet-in-g".into()], false).unwrap()[0];
         let added = add_piece(&st, p).unwrap();
         let (a, b) = (added[0].id, added[1].id);
         assert_eq!(update_settings(&st, p).unwrap(), 0, "already up to date");
@@ -890,12 +890,9 @@ mod revision_tests {
         }
     }
 
-    /// Süss fel nap as it was built before notes kept the source's
-    /// spelling or beams: its B flats were written as A sharps, without `<beam>`.
-    fn spelled_with_sharps() -> (Piece, String) {
-        let p = pick(&["bartok-for-children-2".into()], false)
-            .unwrap()
-            .remove(0);
+    /// O Christmas Tree as it was built before `<beam>` elements were written.
+    fn without_beams() -> (Piece, String) {
+        let p = pick(&["o-christmas-tree".into()], false).unwrap().remove(0);
         let (_, xml) = score_of(&p).unwrap();
         let mut old = String::with_capacity(xml.len());
         let mut rest = xml.as_str();
@@ -905,17 +902,13 @@ mod revision_tests {
             rest = &rest[i + end..];
         }
         old.push_str(rest);
-        let old = old.replace(
-            "<step>B</step><alter>-1</alter>",
-            "<step>A</step><alter>1</alter>",
-        );
         assert_ne!(old, xml);
         (p, old)
     }
 
     #[test]
     fn a_piece_added_before_a_rebuild_keeps_its_score_and_shows_the_new_spelling() {
-        let (p, old_xml) = spelled_with_sharps();
+        let (p, old_xml) = without_beams();
         let old = parse_musicxml(&old_xml).unwrap();
         let (current, xml) = score_of(&p).unwrap();
         assert!(earlier().unwrap()[&p.id].contains(&old.revision));
@@ -949,14 +942,10 @@ mod revision_tests {
 
     #[test]
     fn a_score_with_other_notes_is_not_the_same() {
-        let (p, _) = spelled_with_sharps();
+        let (p, _) = without_beams();
         let (current, xml) = score_of(&p).unwrap();
-        // Bar 12's C sharp played as C.
-        let changed = xml.replacen(
-            "<step>C</step><alter>1</alter><octave>4</octave>",
-            "<step>C</step><octave>4</octave>",
-            1,
-        );
+        // Change a B flat to B natural.
+        let changed = xml.replacen("<step>B</step><alter>-1</alter>", "<step>B</step>", 1);
         assert!(!same_notes(&parse_musicxml(&changed).unwrap(), &current));
     }
 }

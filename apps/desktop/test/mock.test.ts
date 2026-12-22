@@ -36,7 +36,7 @@ describe("the mock backend's segment and piece settings", () => {
 
   it("adds a piece with the segments the app would give it", async () => {
     const b = mockBackend();
-    const id = "bartok-for-children-1";
+    const id = "satie-gymnopedie-1";
     const preview = await b.previewPiece(id);
     expect((await b.library()).pieces.find((p) => p.id === id)!.groups).toEqual([]);
     await b.addPiece(id);
@@ -79,15 +79,15 @@ describe("the mock backend after a reload", () => {
     const storage = tab();
     const b = mockBackend(storage);
     await b.createProfile("Anna");
-    await b.addPiece("schumann-op68-1");
-    const [group, other] = (await b.library()).pieces.find((p) => p.id === "schumann-op68-1")!.groups;
+    await b.addPiece("bach-prelude-in-c");
+    const [group, other] = (await b.library()).pieces.find((p) => p.id === "bach-prelude-in-c")!.groups;
     await b.setTargetTempo(group.id, 77);
     await b.archiveSegment(other.id);
 
     const again = mockBackend(storage);
     expect((await again.profiles()).current).toBe("anna");
     const found = await again.library();
-    expect(found.pieces.find((p) => p.id === "schumann-op68-1")!.archived).toHaveLength(1);
+    expect(found.pieces.find((p) => p.id === "bach-prelude-in-c")!.archived).toHaveLength(1);
     expect({ ...found, version: 0 }).toEqual({ ...(await b.library()), version: 0 });
     expect((await again.segment(group.id)).target_bpm).toBe(77);
     // Another tab starts afresh.
@@ -97,8 +97,8 @@ describe("the mock backend after a reload", () => {
   it("finds the Auto-schedule session under way", async () => {
     const storage = tab();
     const b = mockBackend(storage);
-    const reaper = (await b.library()).pieces.find((p) => p.title.startsWith("The Reaper"))!;
-    await b.setPieceStatus(reaper.piece_id!, "active");
+    const minuet = (await b.library()).pieces.find((p) => p.title.startsWith("Minuet in G"))!;
+    await b.setPieceStatus(minuet.piece_id!, "active");
     await b.sessionStart(10);
     const v = await b.sessionAct({ action: "skip" });
 
@@ -135,8 +135,8 @@ describe("the mock backend after a reload", () => {
 describe("the mock backend's call log", () => {
   it("logs the window's calls, not its own between them", async () => {
     const b = mockBackend();
-    const reaper = (await b.library()).pieces.find((p) => p.title.startsWith("The Reaper"))!;
-    await b.setPieceStatus(reaper.piece_id!, "active");
+    const minuet = (await b.library()).pieces.find((p) => p.title.startsWith("Minuet in G"))!;
+    await b.setPieceStatus(minuet.piece_id!, "active");
     await b.sessionStart(10);
     await b.sessionAct({ action: "skip" });
     const v = await b.sessionAct({ action: "tempo", bpm: 70 });

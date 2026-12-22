@@ -676,10 +676,10 @@ mod tests {
     use super::*;
     use crate::cue::{cue, Cue};
 
-    fn schumann(target: f64) -> Cue {
+    fn sample(target: f64) -> Cue {
         let xml = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../repertoire/scores/schumann-op68-18.musicxml"
+            "/../../repertoire/scores/minuet-in-g.musicxml"
         ))
         .unwrap();
         cue(&crate::testutil::loaded(&xml, "5-8"), target, 1)
@@ -744,7 +744,7 @@ mod tests {
 
     #[test]
     fn at_the_set_tempo_it_keeps_the_clock() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         f.start_at(t0);
@@ -763,7 +763,7 @@ mod tests {
 
     #[test]
     fn slower_playing_moves_the_bars_and_the_end_later() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         f.start_at(t0);
@@ -782,7 +782,7 @@ mod tests {
 
     #[test]
     fn a_wrong_note_does_not_stall_it() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         f.start_at(t0);
@@ -803,7 +803,7 @@ mod tests {
 
     #[test]
     fn a_skipped_onset_is_found_by_looking_ahead() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         f.start_at(t0);
@@ -815,7 +815,7 @@ mod tests {
 
     #[test]
     fn a_pause_holds_the_marker_and_keeps_the_speed() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         f.start_at(t0);
@@ -844,7 +844,7 @@ mod tests {
 
     #[test]
     fn an_extra_note_between_onsets_does_not_push_it_ahead() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         f.start_at(t0);
@@ -871,7 +871,7 @@ mod tests {
     #[test]
     fn steady_playing_far_below_the_set_tempo_is_learnt() {
         for slow in [2.0, 2.5] {
-            let c = schumann(120.0);
+            let c = sample(120.0);
             let mut f = Follower::new(&c);
             let t0 = Instant::now();
             f.start_at(t0);
@@ -894,7 +894,7 @@ mod tests {
 
     #[test]
     fn slowing_down_mid_segment_is_learnt() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         f.start_at(t0);
@@ -921,7 +921,7 @@ mod tests {
 
     #[test]
     fn a_stray_note_after_a_pause_leaves_the_speed_as_it_was() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         f.start_at(t0);
@@ -954,7 +954,7 @@ mod tests {
 
     #[test]
     fn the_count_in_forgets_the_speed_of_earlier_notes() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         for (t, p) in notes(&c, 2.5, |_, p| Some(p)) {
@@ -968,7 +968,7 @@ mod tests {
 
     #[test]
     fn a_chord_with_a_wrong_first_key_is_confirmed_by_the_next() {
-        let c = schumann(60.0);
+        let c = sample(60.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         f.start_at(t0);
@@ -995,7 +995,7 @@ mod tests {
 
     #[test]
     fn a_slightly_early_wrong_first_note_starts_the_segment() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         f.start_at(t0 + Duration::from_secs(1));
@@ -1005,7 +1005,7 @@ mod tests {
 
     #[test]
     fn a_spread_chord_is_one_onset() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         f.start_at(t0);
@@ -1019,7 +1019,7 @@ mod tests {
 
     #[test]
     fn notes_before_the_count_in_ends_are_ignored_and_without_it_the_first_note_starts() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         f.start_at(t0 + Duration::from_secs(3));
@@ -1035,7 +1035,7 @@ mod tests {
 
     #[test]
     fn keys_tried_in_a_pause_near_the_end_do_not_end_it() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let n = c.onsets.len();
         let pause = Duration::from_secs(2);
         for back in 1..=4 {
@@ -1076,7 +1076,7 @@ mod tests {
 
     #[test]
     fn a_wrong_last_note_in_tempo_still_ends_it() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let last = c.onsets.len() - 1;
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
@@ -1089,7 +1089,7 @@ mod tests {
 
     #[test]
     fn a_key_of_the_last_onset_tried_in_a_pause_does_not_end_it() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let n = c.onsets.len();
         let pause = Duration::from_secs(2);
         let key = c.onsets[n - 1].pitches[0];
@@ -1117,7 +1117,7 @@ mod tests {
 
     #[test]
     fn after_a_pause_it_follows_past_a_skipped_onset() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let pause = Duration::from_secs(2);
         // Stop before an onset of the second bar, then go on without it.
         let k = c
@@ -1140,7 +1140,7 @@ mod tests {
 
     #[test]
     fn a_wrong_second_note_far_below_the_set_tempo_is_not_a_pause() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         f.start_at(t0);
@@ -1250,7 +1250,7 @@ mod tests {
 
     #[test]
     fn after_a_pause_the_onset_before_can_be_replayed() {
-        let c = schumann(120.0);
+        let c = sample(120.0);
         let mut f = Follower::new(&c);
         let t0 = Instant::now();
         f.start_at(t0);

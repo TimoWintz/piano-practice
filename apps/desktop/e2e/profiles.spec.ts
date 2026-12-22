@@ -17,7 +17,7 @@ test("each profile has its own pieces and takes", async ({ page }) => {
     (await page.locator("#library-list .piece").evaluateAll((ps) => ps.map((p) => p.getAttribute("aria-label") ?? ""))).filter((l) => l.startsWith(verb));
   await expect(profileButton, "the pieces say whose they are").toContainText("Default");
   const defaultAdded = await pieceButtons("Open");
-  expect(defaultAdded.some((l) => l.includes("Reaper")), "the first profile has its pieces").toBe(true);
+  expect(defaultAdded.some((l) => l.includes("Minuet in G")), "the first profile has its pieces").toBe(true);
   await profileButton.click();
   const sheet = page.locator("#profiles .sheet");
   await expect(sheet, "the profile button opens Profiles").toBeVisible();
@@ -33,12 +33,12 @@ test("each profile has its own pieces and takes", async ({ page }) => {
   expect(await pieceButtons("Open"), "a new profile has no pieces added").toEqual([]);
 
   await test.step("A piece added in one profile is added there", async () => {
-    await page.getByRole("button", { name: /^Preview Süssünk/ }).click();
+    await page.getByRole("button", { name: /^Preview Prelude in C/ }).click();
     await page.waitForSelector("#score g.measure");
     await page.getByRole("button", { name: /^Add this piece/ }).click();
     await expect(page.locator("#topbar .seg-line"), "and opens on its first segment").toHaveText(/^Bars 1–4/);
     await page.getByRole("button", { name: "‹ Pieces" }).click();
-    await page.waitForSelector('#library-list .piece[aria-label^="Open Süssünk"]');
+    await page.waitForSelector('#library-list .piece[aria-label^="Open Prelude in C"]');
     expect(await pieceButtons("Open")).toHaveLength(1);
     await shot(page, "13-profile-pieces");
   });
@@ -49,11 +49,11 @@ test("each profile has its own pieces and takes", async ({ page }) => {
     await sheet.getByRole("button", { name: /Default/ }).click();
     await expect(profileButton).toContainText("Default");
     expect(await pieceButtons("Open"), "the first profile keeps its own pieces").toEqual(defaultAdded);
-    expect((await pieceButtons("Preview")).some((l) => l.startsWith("Preview Süssünk")), "and not the ones another profile added").toBe(true);
+    expect((await pieceButtons("Preview")).some((l) => l.startsWith("Preview Prelude in C")), "and not the ones another profile added").toBe(true);
   });
 
   await test.step("No profile change during a take, nor before a correction is saved", async () => {
-    await openSegment(page, "The Reaper", "Bars 5–8");
+    await openSegment(page, "Minuet in G", "Bars 5–8");
     await page.keyboard.press("Space");
     await page.waitForSelector(".count .beat");
     expect((await profileButton.isVisible()) || !(await page.locator("#profiles").isHidden()), "a take leaves no way to change profile").toBe(false);
@@ -76,7 +76,7 @@ test("each profile has its own pieces and takes", async ({ page }) => {
     await sheet.getByRole("button", { name: /Default/ }).click();
     await expect(profileButton).toContainText("Default");
     await expect(profileButton, "after a change the profile button has the focus").toBeFocused();
-    await openSegment(page, "The Reaper", "Bars 5–8");
+    await openSegment(page, "Minuet in G", "Bars 5–8");
     await page.locator("#panel .take").first().click();
     await page.waitForSelector(".verdict");
     await expect(page.getByText(`you would give it ${grade}`), "and it is kept with its take").toBeVisible();

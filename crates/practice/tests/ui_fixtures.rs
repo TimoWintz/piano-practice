@@ -50,11 +50,11 @@ const PRACTICE_DAY: &str = "2026-12-10";
 /// The pieces the preview lists without having added them. Their segments
 /// are in the fixtures too, after the others', so that adding one in the
 /// preview gives it the segments the app would.
-const PREVIEWED: [&str; 2] = ["schumann-op68-1", "bartok-for-children-1"];
+const PREVIEWED: [&str; 2] = ["bach-prelude-in-c", "satie-gymnopedie-1"];
 
 fn ui_fixtures() -> String {
     let mut st = Store::open_in_memory().unwrap();
-    let piece = repertoire::pick(&["schumann-op68-18".into()], false).unwrap();
+    let piece = repertoire::pick(&["minuet-in-g".into()], false).unwrap();
     let added = repertoire::add_piece(&st, &piece[0]).unwrap();
     let five_to_eight = added.iter().find(|s| s.bars == "5-8").unwrap().id;
     let five = define(
@@ -76,7 +76,7 @@ fn ui_fixtures() -> String {
     for (segment, file, cold) in [
         (
             five_to_eight,
-            "apps/desktop/test/takes/schumann-op68-18-5-8.json",
+            "apps/desktop/test/takes/minuet-in-g-5-8.json",
             true,
         ),
         (five, "corpus/takes/wrong_note.json", true),
@@ -156,7 +156,7 @@ fn ui_fixtures() -> String {
         String::new(),
     )
     .unwrap();
-    let keep = ["schumann-op68-18", PREVIEWED[0], PREVIEWED[1]];
+    let keep = ["minuet-in-g", PREVIEWED[0], PREVIEWED[1]];
     library
         .pieces
         .retain(|p| p.id.as_deref().is_none_or(|id| keep.contains(&id)));

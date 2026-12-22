@@ -612,7 +612,7 @@ mod tests {
     #[test]
     fn the_library_of_a_log_groups_each_segment_with_its_variants() {
         let st = Store::open_in_memory().unwrap();
-        let p = repertoire::pick(&["schumann-op68-18".into()], false).unwrap();
+        let p = repertoire::pick(&["minuet-in-g".into()], false).unwrap();
         repertoire::add_piece(&st, &p[0]).unwrap();
         let lib = library(
             &st,
@@ -621,13 +621,13 @@ mod tests {
             "Default".into(),
         )
         .unwrap();
-        let reaper = lib
+        let minuet = lib
             .pieces
             .iter()
-            .find(|p| p.id.as_deref() == Some("schumann-op68-18"))
+            .find(|p| p.id.as_deref() == Some("minuet-in-g"))
             .unwrap();
-        assert!(reaper.added);
-        let g = reaper.groups.iter().find(|g| g.spec == "5-8").unwrap();
+        assert!(minuet.added);
+        let g = minuet.groups.iter().find(|g| g.spec == "5-8").unwrap();
         // Both hands, right and left, at 100, 80 and 60%.
         assert_eq!(g.variants.len(), 9);
         let base = g.variants.iter().find(|v| v.id == g.id).unwrap();
@@ -636,7 +636,7 @@ mod tests {
             (Hands::Both, 100, None)
         );
         assert!(lib.levels.contains(&3) && lib.tags.iter().any(|t| t.tag == "folk-song"));
-        assert!(reaper.archived.is_empty());
+        assert!(minuet.archived.is_empty());
 
         // An archived segment is listed apart, without its variants.
         crate::items::archive_segment(&st, g.id).unwrap();
@@ -647,13 +647,13 @@ mod tests {
             "Default".into(),
         )
         .unwrap();
-        let reaper = lib
+        let minuet = lib
             .pieces
             .iter()
-            .find(|p| p.id.as_deref() == Some("schumann-op68-18"))
+            .find(|p| p.id.as_deref() == Some("minuet-in-g"))
             .unwrap();
-        assert!(!reaper.groups.iter().any(|x| x.spec == "5-8"));
-        let ids: Vec<i64> = reaper.archived.iter().map(|a| a.id).collect();
+        assert!(!minuet.groups.iter().any(|x| x.spec == "5-8"));
+        let ids: Vec<i64> = minuet.archived.iter().map(|a| a.id).collect();
         assert_eq!(ids, [g.id]);
     }
 }

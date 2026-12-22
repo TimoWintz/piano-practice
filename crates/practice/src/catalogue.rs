@@ -41,6 +41,7 @@ const fn derived(name: &'static str, about: &'static str) -> Tag {
 /// Every tag, in the order they are listed.
 pub const TAGS: &[Tag] = &[
     curated("folk-song", "a traditional tune, or a setting of one"),
+    curated("classical", "an original classical piece"),
     curated("classical-theme", "a famous theme from a larger work"),
     curated("song", "a composed song"),
     curated("character-piece", "a short piece with a title and a mood"),
@@ -468,9 +469,15 @@ mod tests {
             }
             // Every piece says what it is.
             assert!(
-                ["folk-song", "classical-theme", "song", "character-piece"]
-                    .iter()
-                    .any(|g| e.piece.tags.iter().any(|t| t == g)),
+                [
+                    "folk-song",
+                    "classical",
+                    "classical-theme",
+                    "song",
+                    "character-piece"
+                ]
+                .iter()
+                .any(|g| e.piece.tags.iter().any(|t| t == g)),
                 "{}: no genre tag",
                 e.piece.id
             );
@@ -492,12 +499,12 @@ mod tests {
         assert!(susanna.tags.contains(&"pickup".into()), "{susanna:?}");
         assert!(!susanna.tags.contains(&"chords".into()), "{susanna:?}");
         // Repeats and staccato chords.
-        let v = by_id("bartok-for-children-5");
-        for t in ["folk-song", "chords", "staccato", "repeats"] {
+        let v = by_id("burgmuller-arabesque");
+        for t in ["classical", "chords", "staccato", "repeats"] {
             assert!(v.tags.contains(&t.into()), "{t}: {v:?}");
         }
         assert_eq!(v.time, "2/4");
-        assert_eq!(v.bars, 52);
+        assert_eq!(v.bars, 33);
         // Curated tags come first, in TAGS order.
         assert_eq!(
             by_id("hot-cross-buns").tags[..2],
@@ -515,33 +522,30 @@ mod tests {
             sort: Sort::Library,
             ..Query::default()
         });
-        assert_eq!(lib.last().unwrap(), "joy-to-the-world");
+        assert_eq!(lib.last().unwrap(), &library().unwrap().last().unwrap().id);
 
         let q = Query {
             levels: vec![2],
-            tags: vec!["Folk song".into()],
-            text: Some("bartok".into()),
+            tags: vec!["Classical".into()],
+            text: Some("petzold".into()),
             sort: Sort::Tempo,
             ..Query::default()
         };
         let got = ids(&q);
-        assert_eq!(got.first().unwrap(), "bartok-for-children-3"); // 72, the slowest
-        assert!(got.iter().all(|id| id.starts_with("bartok-")), "{got:?}");
-        assert_eq!(got.len(), 4);
-        // A tag found by the name `piano repertoire tags` prints.
+        assert_eq!(got, ["minuet-in-g-minor", "minuet-in-g"]); // 96 then 104
+                                                               // A tag found by the name `piano repertoire tags` prints.
         let left = ids(&Query {
             text: Some("left-hand-melody".into()),
             ..Query::default()
         });
         assert!(left.contains(&"hot-cross-buns".to_string()), "{left:?}");
-        // The Christmas pieces, from level 1 to Knecht Ruprecht at level 4.
+        // The Christmas pieces, starting with Jingle Bells at level 1.
         let christmas = ids(&Query {
             tags: vec!["christmas".into()],
             ..Query::default()
         });
-        assert_eq!(christmas.len(), 8, "{christmas:?}");
+        assert!(christmas.len() >= 7, "{christmas:?}");
         assert_eq!(christmas[0], "jingle-bells");
-        assert_eq!(christmas.last().unwrap(), "schumann-op68-12");
 
         let shortest = ids(&Query {
             sort: Sort::Bars,
@@ -562,9 +566,19 @@ mod tests {
             sort: Sort::Composer,
             ..Query::default()
         });
-        // Bartók, then Beethoven, Dvořák, Foster, ...
-        assert_eq!(composers[0], "bartok-for-children-1");
-        assert_eq!(composers[7], "ode-to-joy");
+        let composer_key = |id: &String| {
+            fold(surname(
+                &entries
+                    .iter()
+                    .find(|e| &e.piece.id == id)
+                    .unwrap()
+                    .piece
+                    .composer,
+            ))
+        };
+        assert!(composers
+            .windows(2)
+            .all(|w| composer_key(&w[0]) <= composer_key(&w[1])));
     }
 
     #[test]

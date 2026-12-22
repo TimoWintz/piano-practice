@@ -211,27 +211,29 @@ the window's type check, unit tests and end-to-end tests.
 
 ## Start with the included pieces
 
-Fourteen tunes in simple arrangements (at level 1: Ode to Joy, Lightly Row,
-When the Saints and others; at level 2: Twinkle, Twinkle, Frère Jacques as a
-round, Oh! Susanna and others), six Christmas carols (levels 1 to 3: Deck
-the Halls, Good King Wenceslas, We Wish You a Merry Christmas, O Christmas
-Tree, Silent Night and Joy to the World), sixteen pieces from Schumann's
-Album for the Young op. 68 (nos. 1–14, 16 and 18, levels 2 to 4) and the
-first seven pieces of Bartók's For Children, book 1, transcribed from the
-1909 edition (levels 2 and 3), come with practice segments already defined.
-`piano repertoire list --tag christmas` lists the carols with Jingle Bells
-and Schumann's Knecht Ruprecht:
+Fourteen beginner tunes in simple arrangements (at level 1: Ode to Joy,
+Lightly Row, When the Saints and others; at level 2: Twinkle, Twinkle, Frère
+Jacques as a round, Oh! Susanna and others), twenty-three Christmas carols
+and *Nutcracker* classics (from easy level 1–2 carols to full level 3–4
+arrangements, classic hymns, minor-key favorites, and *The Nutcracker*), and
+eighteen popular classical pieces (levels 2 to 4: Petzold's Minuets in G and
+G minor, Bach's Prelude in C, Pachelbel's Canon in D, Clementi's Sonatina
+op. 36 no. 1, Satie's Gymnopédie No. 1 & Gnossienne No. 1, Chopin's Preludes
+and Waltz in A minor, Burgmüller's Arabesque, Beethoven's Für Elise and
+Moonlight Sonata, Mozart's Sonata K. 545 and Rondo Alla Turca, and Joplin's
+The Entertainer) come with practice segments already defined.
+`piano repertoire list --tag christmas` lists all 24 Christmas pieces:
 
 ```bash
 piano repertoire list
-piano repertoire list --level 2 --tag folk-song --sort tempo
-piano repertoire show schumann-op68-1  # its segments; --musicxml FILE writes the score
-piano repertoire add schumann-op68-1
+piano repertoire list --level 2 --tag classical --sort tempo
+piano repertoire show minuet-in-g  # its segments; --musicxml FILE writes the score
+piano repertoire add minuet-in-g
 ```
 
-Every piece has a level and tags: what it is (folk song, character piece)
-and what it teaches (five-finger position, left-hand melody), and what its
-score holds (chords, staccato, repeats, a pickup). `piano repertoire tags`
+Every piece has a level and tags: what it is (folk song, classical, character
+piece) and what it teaches (five-finger position, left-hand melody), and what
+its score holds (chords, staccato, repeats, a pickup). `piano repertoire tags`
 lists them. `list` filters by `--level 2` or `--level 2-3`, `--tag` (repeat
 it to need several), `--search` and `--added`/`--new`, and sorts by level,
 title, composer, tempo or length; `add --all` takes the same filters. In the
@@ -254,7 +256,7 @@ Auto schedule practises only the pieces you mark **Active** (new segments
 are started, learnt ones reviewed) or **Maintaining** (reviews only). A
 piece is **Paused** (Free play only) until you say otherwise: set it on
 the piece's card or above its score in Free play, on the Auto-schedule
-home, or with `piano piece status schumann-op68-18 active`.
+home, or with `piano piece status minuet-in-g active`.
 
 The home screen asks how long you have (10, 15, 20 or 30 minutes) and
 shows the repertoire's health (learning, solid, needs refresh) and your

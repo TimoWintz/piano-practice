@@ -10,7 +10,7 @@ test("wait mode on the window's piano", async ({ page }) => {
   // last ends the take.
   await page.addInitScript(() => localStorage.setItem("settings", JSON.stringify({ keyboard: true })));
   await page.goto("/");
-  await openSegment(page, "The Reaper", "Bars 5–8");
+  await openSegment(page, "Minuet in G", "Bars 5–8");
   await page.getByText("Take options").click();
   await page.getByLabel("Wait mode").check();
   await expect(page.locator("#options-summary"), "wait mode shows in the take's options").toContainText("wait mode");
@@ -65,18 +65,18 @@ test("wait mode on the window's piano", async ({ page }) => {
 });
 
 test("a long segment: the line played and the next, never scrolled", async ({ page }) => {
-  // The Reaper's bars 1–4 stretched to bars 1–16, four lines when engraved
+  // Minuet in G's bars 1–4 stretched to bars 1–20, four lines when engraved
   // large. The score never scrolls during the take: the line being played
   // and the next are shown, taking turns above and below.
   const fixtures = JSON.parse(readFileSync(new URL("../test/fixtures.json", import.meta.url), "utf8"));
   const long = fixtures.segments.find((s: { segment_id: number }) => s.segment_id === 1);
   const labels: string[] = fixtures.scores[long.title].score_bars.map((b: { label: string }) => b.label);
-  long.bars = labels.slice(0, 16).map((bar, measure) => ({ bar, measure, passes: [1] }));
-  long.cue.bars = labels.slice(0, 16).map((bar, measure) => ({ bar, beat_type: 8, beats: 6, measure, pass: 1, start: measure * 1.8 }));
-  long.cue.length = 16 * 1.8;
+  long.bars = labels.slice(0, 20).map((bar, measure) => ({ bar, measure, passes: [1] }));
+  long.cue.bars = labels.slice(0, 20).map((bar, measure) => ({ bar, beat_type: 4, beats: 3, measure, pass: 1, start: measure * 1.4 }));
+  long.cue.length = 20 * 1.4;
   await page.route(/fixtures\.json/, (r) => r.fulfill({ contentType: "text/javascript", body: `export default ${JSON.stringify(fixtures)};` }));
   await page.goto("/");
-  await openSegment(page, "The Reaper", "Bars 1–4");
+  await openSegment(page, "Minuet in G", "Bars 1–4");
   await page.locator("#panel .record").click();
   await page.waitForSelector("#score .now-bar");
   // The lines in view, top to bottom, by their first bar, and whether the
@@ -97,16 +97,16 @@ test("a long segment: the line played and the next, never scrolled", async ({ pa
     return inView();
   };
   const start = await inView();
-  expect(start, "a long segment starts on its first two lines, without scrolling").toMatchObject({ first: "1,5", scrolls: false });
-  await atBar(5);
-  const second = await linesAt("10,5");
+  expect(start, "a long segment starts on its first two lines, without scrolling").toMatchObject({ first: "1,6", scrolls: false });
+  await atBar(6);
+  const second = await linesAt("12,6");
   expect(second.scrolls, "on the second line, the third takes the first's place above it, without scrolling").toBe(false);
   expect(second.staves[1], "and the line being played has not moved").toBe(start.staves[1]);
   await shot(page, "15-two-lines");
-  await atBar(10);
-  const third = await linesAt("10,15");
+  await atBar(12);
+  const third = await linesAt("12,18");
   expect(third.scrolls, "on the third line, the fourth goes below it").toBe(false);
-  await atBar(15);
+  await atBar(18);
   // The lines stay as they are: give them the time they took to move before.
   await page.waitForTimeout(400);
   const last = await inView();
@@ -118,9 +118,9 @@ test("a long segment: the line played and the next, never scrolled", async ({ pa
   // it starts on the first two again, every bar of the segment shaded.
   await page.locator("#panel .record").click();
   await page.waitForSelector("#score .now-bar");
-  expect(await inView(), "a second take starts on the first two lines, shaded").toMatchObject({ first: "1,5", scrolls: false, unshaded: 0 });
-  await atBar(10);
-  const later = await linesAt("10,15");
+  expect(await inView(), "a second take starts on the first two lines, shaded").toMatchObject({ first: "1,6", scrolls: false, unshaded: 0 });
+  await atBar(12);
+  const later = await linesAt("12,18");
   expect(later.unshaded, "and its later lines are shaded too").toBe(0);
   await page.locator("#panel .stop").click();
 });
