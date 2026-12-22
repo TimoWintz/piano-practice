@@ -59,7 +59,7 @@ fn ago(today: NaiveDate, day: NaiveDate) -> String {
 }
 
 fn single(item: &ItemState, kind: Kind, benefit: f64, reason: String) -> Candidate {
-    let secs = take_secs(item, Step::TOP, false);
+    let secs = take_secs(item, Step::TOP);
     Candidate {
         base: item.id,
         piece: item.piece.clone(),
@@ -77,8 +77,7 @@ fn single(item: &ItemState, kind: Kind, benefit: f64, reason: String) -> Candida
 }
 
 fn block(item: &ItemState, kind: Kind, step: Step, benefit: f64, reason: String) -> Candidate {
-    let wait = item.wait_suggested;
-    let secs = take_secs(item, step, wait);
+    let secs = take_secs(item, step);
     Candidate {
         base: item.id,
         piece: item.piece.clone(),
@@ -86,7 +85,7 @@ fn block(item: &ItemState, kind: Kind, step: Step, benefit: f64, reason: String)
         written: item.written.clone(),
         kind,
         step,
-        wait,
+        wait: item.wait_suggested,
         benefit,
         take_secs: secs,
         est_secs: secs * EXPECTED_BLOCK_TAKES as f64,

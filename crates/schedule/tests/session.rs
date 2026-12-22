@@ -138,7 +138,7 @@ fn a_new_segment_is_probed_first_and_can_start_on_the_ladder() {
         lib.id("1-4"),
         "the first segment in score order"
     );
-    assert!(step.cold && !step.metronome);
+    assert!(step.cold);
     assert!(step.reason.contains("cold probe"), "{}", step.reason);
     assert!(step.can_step_down && !step.can_step_up && step.can_archive);
     assert_eq!(step.ladder.iter().filter(|l| l.current).count(), 1);
@@ -146,17 +146,17 @@ fn a_new_segment_is_probed_first_and_can_start_on_the_ladder() {
     assert_eq!(v.takes, 0);
     assert!(v.remaining_secs > 14.0 * 60.0);
 
-    // "Start on ladder": the bottom step, warm, with the metronome.
+    // "Start on ladder": the bottom step, warm.
     let v = s.act(&lib.st, at(), Action::StepDown).unwrap();
     let step = v.step.unwrap();
     assert_eq!(step.kind, Kind::Acquisition);
     assert_eq!(step.base_id, lib.id("1-4"));
-    assert!(step.tempo_percent < 100 && step.metronome && !step.cold);
+    assert!(step.tempo_percent < 100 && !step.cold);
     assert_ne!(step.item_id, step.base_id, "a variant is played");
     assert!(step.ladder[0].current);
 
     // A take of it is recorded and the block goes on.
-    let take = lib.play(step.item_id, false, Guidance::Metronome);
+    let take = lib.play(step.item_id, false, Guidance::None);
     let v = s
         .act(&lib.st, at(), Action::Record { take_id: take })
         .unwrap();
@@ -290,7 +290,7 @@ fn a_session_that_runs_dry_offers_extras_and_the_closer() {
     let step = v.step.clone().unwrap_or_else(|| panic!("{v:#?}"));
     assert_eq!(step.kind, Kind::PlayThrough);
     assert_eq!(step.phase, Phase::Closer);
-    assert!(!step.cold && !step.metronome);
+    assert!(!step.cold);
     let take = lib.play(whole, false, Guidance::None);
     let v = s
         .act(&lib.st, at(), Action::Record { take_id: take })
@@ -402,16 +402,16 @@ fn an_again_at_60_suggests_wait_mode_and_a_wait_pass_brings_back_timed_60() {
         .step
         .unwrap();
     assert_eq!((step.base_id, step.tempo_percent), (probe.base_id, 60));
-    assert!(!step.wait_mode && step.metronome);
+    assert!(!step.wait_mode);
 
-    // Again at a timed 60 % step: wait mode is suggested, the metronome off.
-    let take = lib.play(step.item_id, false, Guidance::Metronome);
+    // Again at a timed 60 % step: wait mode is suggested.
+    let take = lib.play(step.item_id, false, Guidance::None);
     let v = s
         .act(&lib.st, at(), Action::Record { take_id: take })
         .unwrap();
     let wait = v.step.unwrap();
     assert_eq!((wait.base_id, wait.tempo_percent), (probe.base_id, 60));
-    assert!(wait.wait_mode && !wait.metronome, "{wait:?}");
+    assert!(wait.wait_mode, "{wait:?}");
     assert!(
         wait.reason.contains("wait mode suggested"),
         "{}",
@@ -430,7 +430,7 @@ fn an_again_at_60_suggests_wait_mode_and_a_wait_pass_brings_back_timed_60() {
         (timed.base_id, timed.item_id),
         (probe.base_id, wait.item_id)
     );
-    assert!(!timed.wait_mode && timed.metronome, "{timed:?}");
+    assert!(!timed.wait_mode, "{timed:?}");
 }
 
 #[test]
@@ -447,7 +447,7 @@ fn a_grade_corrected_in_the_report_drives_the_session() {
         .step
         .unwrap();
     assert_eq!(step.tempo_percent, 60);
-    let take = lib.play(step.item_id, false, Guidance::Metronome);
+    let take = lib.play(step.item_id, false, Guidance::None);
     let graded = lib
         .st
         .evaluations(take)

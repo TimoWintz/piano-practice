@@ -53,11 +53,8 @@ pub struct PlanStep {
     /// Play it as a cold review: unguided, keep-going, feedback after. True
     /// for cold reviews and probes.
     pub cold: bool,
-    /// Whether the metronome starts on: for steps below full tempo or with
-    /// one hand, never for cold passes or a play-through. Always
-    /// toggleable.
-    pub metronome: bool,
-    /// Whether wait mode is suggested.
+    /// Whether wait mode is suggested. It is never switched on for the
+    /// player: the step is planned as a timed take.
     pub wait_mode: bool,
     /// The seconds one take is expected to last, its report included.
     pub take_secs: f64,
@@ -108,13 +105,9 @@ pub(crate) fn label(kind: Kind) -> &'static str {
 
 /// Seconds one take of `step` of `item` is expected to last, its report
 /// included.
-pub(crate) fn take_secs(item: &ItemState, step: Step, wait: bool) -> f64 {
+pub(crate) fn take_secs(item: &ItemState, step: Step) -> f64 {
     let full = item
         .take_secs
         .unwrap_or(item.bars.measures() as f64 * DEFAULT_SECS_PER_MEASURE);
-    let mut secs = full * 100.0 / step.tempo_percent.max(1) as f64;
-    if wait {
-        secs *= WAIT_MODE_SLOWDOWN;
-    }
-    secs + TAKE_OVERHEAD_SECS
+    full * 100.0 / step.tempo_percent.max(1) as f64 + TAKE_OVERHEAD_SECS
 }

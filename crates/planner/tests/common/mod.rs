@@ -209,14 +209,7 @@ impl Sim {
 
     /// Play `step` as offered, graded `rating`, and record it in `session`.
     pub fn play(&mut self, session: &mut Session, step: &PlanStep, rating: Option<Rating>) {
-        let (rating, guidance) = if step.wait_mode {
-            (None, Guidance::Wait)
-        } else if step.metronome {
-            (rating, Guidance::Metronome)
-        } else {
-            (rating, Guidance::None)
-        };
-        let t = self.take(step.item_id, rating, step.cold, guidance);
+        let t = self.take(step.item_id, rating, step.cold, Guidance::None);
         let cold_review = t.cold_review;
         self.log.push((t.day, step.clone(), t));
         session.record(

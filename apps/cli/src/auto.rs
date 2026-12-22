@@ -180,15 +180,7 @@ fn clock(secs: f64) -> String {
 }
 
 fn step_line(s: &StepView) -> String {
-    let how = if s.cold {
-        "cold"
-    } else if s.wait_mode {
-        "wait mode"
-    } else if s.metronome {
-        "metronome"
-    } else {
-        "warm"
-    };
+    let how = if s.cold { "cold" } else { "warm" };
     let hands = match (s.hands, s.tempo_percent) {
         (score::Hands::Both, 100) => "both hands".to_string(),
         (h, t) => format!(

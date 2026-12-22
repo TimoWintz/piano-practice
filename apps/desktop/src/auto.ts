@@ -372,10 +372,11 @@ export async function openStep(reload = false) {
     setScreen("auto");
     return;
   }
-  // The metronome and wait mode as the planner suggests them, kept while
-  // the same step is offered again (a mini-block).
-  const key = `${step.item_id}:${step.kind}:${step.phase}:${step.wait_mode}:${step.metronome}`;
-  if (state.stepOpts?.key !== key) state.stepOpts = { key, metronome: step.metronome, wait: step.wait_mode };
+  // The metronome and wait mode are off until the player switches them on,
+  // even when the planner suggests wait mode; kept while the same step is
+  // offered again (a mini-block).
+  const key = `${step.item_id}:${step.kind}:${step.phase}:${step.wait_mode}`;
+  if (state.stepOpts?.key !== key) state.stepOpts = { key, metronome: false, wait: false };
   if (reload || state.view?.segment_id !== step.item_id) {
     await selectSegment(step.item_id);
   } else {
@@ -437,11 +438,11 @@ export async function finishSession(then: "auto" | "free" = "auto") {
 }
 
 /** The take's options in a session: cold for a cold pass unless wait mode
- * is on; the metronome and wait mode as suggested or switched. */
+ * is on; the metronome and wait mode only if the player switched them on. */
 export function sessionTakeOptions(): { cold: boolean; metronome: boolean; wait: boolean } | null {
   const step = state.session?.step;
   if (!inSession() || !step || state.view?.segment_id !== step.item_id) return null;
-  const o = state.stepOpts ?? { metronome: step.metronome, wait: step.wait_mode };
+  const o = state.stepOpts ?? { metronome: false, wait: false };
   return { cold: step.cold && !o.wait, metronome: o.metronome && !o.wait, wait: o.wait };
 }
 
@@ -508,7 +509,7 @@ export function sessionPanel(): Node[] {
   const v = state.session!;
   const step = v.step!;
   const busy = state.sessionBusy;
-  const o = state.stepOpts ?? { key: "", metronome: step.metronome, wait: step.wait_mode };
+  const o = state.stepOpts ?? { key: "", metronome: false, wait: false };
   const out: Node[] = [];
   const phase = PHASE[step.phase];
   out.push(
@@ -538,7 +539,7 @@ export function sessionPanel(): Node[] {
   }
   if (step.cold && !o.wait) out.push(h("p", { class: "muted small center" }, "Cold: no warm-up and no metronome; keep going through slips. Feedback comes after."));
 
-  // Guidance: as suggested, always switchable.
+  // Guidance: off until switched on; wait mode may be suggested.
   const toggles: Node[] = [];
   if (!step.cold || o.wait) {
     toggles.push(
@@ -551,7 +552,7 @@ export function sessionPanel(): Node[] {
         step.wait_mode ? "Wait mode (suggested)" : "Wait mode",
         o.wait,
         false,
-        step.wait_mode ? "The last 60% take fell apart: the score waits for each note or chord. A completed pass brings back timed 60%." : "The score waits for each note or chord; not graded.",
+        step.wait_mode ? "The last 60% take fell apart. Switched on, the score waits for each note or chord; a completed pass brings back timed 60%." : "The score waits for each note or chord; not graded.",
         (on) => setOpts({ wait: on }),
       ),
     );
@@ -616,7 +617,7 @@ export function sessionPanel(): Node[] {
 function setOpts(patch: Partial<{ metronome: boolean; wait: boolean }>) {
   const step = state.session?.step;
   if (!step) return;
-  const o = state.stepOpts ?? { key: "", metronome: step.metronome, wait: step.wait_mode };
+  const o = state.stepOpts ?? { key: "", metronome: false, wait: false };
   state.stepOpts = { ...o, ...patch };
   setPhase({ kind: "ready" });
 }

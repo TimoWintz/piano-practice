@@ -88,9 +88,11 @@ test("Auto schedule: a piece's status, a session and its escape hatches, then ex
     await page.getByRole("button", { name: "Continue ›" }).click();
   });
 
-  await test.step("2. Acquisition at both hands 60 %, wait mode suggested and on", async () => {
+  await test.step("2. Acquisition at both hands 60 %, wait mode suggested but off", async () => {
     await expect(stepCard).toContainText("wait mode suggested");
-    await expect(page.getByLabel("Wait mode (suggested)"), "a suggested wait mode is switched on").toBeChecked();
+    await expect(page.getByLabel("Wait mode (suggested)"), "a suggested wait mode is left to the player").not.toBeChecked();
+    await page.locator(".session-toggles .toggle", { hasText: "Wait mode" }).click();
+    await expect(page.getByLabel("Wait mode (suggested)"), "who can switch it on").toBeChecked();
     await expect(page.locator("#topbar .seg-line"), "at both hands, 60%").toContainText("Both hands · 60%");
     // The target tempo, inline: the plan follows.
     const target = Number(await page.locator(".session-tempo strong").textContent());
@@ -104,11 +106,14 @@ test("Auto schedule: a piece's status, a session and its escape hatches, then ex
     await expect(stepCard).toContainText("Both 60%");
     await expect(stepCard).not.toContainText("wait mode suggested");
     await expect(page.getByLabel("Wait mode"), "after a wait-mode pass: timed 60% again").not.toBeChecked();
-    await expect(page.getByLabel("Metronome"), "with the metronome").toBeChecked();
+    await expect(page.getByLabel("Metronome"), "and the metronome stays off until it is switched on").not.toBeChecked();
+    await page.locator(".session-toggles .toggle", { hasText: "Metronome" }).click();
+    await expect(page.getByLabel("Metronome"), "it can be switched on").toBeChecked();
     // Step down, then skip for today.
     await page.getByRole("button", { name: "‹ Step down" }).click();
     await expect(stepCard).toContainText("(chosen)");
     await expect(page.locator("#panel .ladder [aria-checked='true']"), "Step down picks the step below").toHaveText("LH 80%");
+    await expect(page.getByLabel("Metronome"), "a new step starts with it off again").not.toBeChecked();
     await page.getByRole("button", { name: "Next item · skip for today" }).click();
   });
 

@@ -7,7 +7,6 @@ use crate::step::{label, max_takes, Kind, Phase, PlanStep};
 use crate::tuning::*;
 use domain::PieceStatus;
 use learner::{ItemKind, ItemState, Ladder, Learner, Regime, Step};
-use score::Hands;
 use std::collections::BTreeSet;
 
 impl Session {
@@ -428,10 +427,6 @@ impl Session {
             kind,
             phase,
             cold,
-            metronome: !cold
-                && kind != Kind::PlayThrough
-                && !wait_mode
-                && (step.tempo_percent < 100 || step.hands != Hands::Both),
             wait_mode,
             take_secs: c.take_secs,
             est_secs: c.est_secs,

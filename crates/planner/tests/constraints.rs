@@ -60,7 +60,7 @@ fn a_new_library_starts_with_a_probe_in_score_order() {
     assert_eq!(step.phase, Phase::Core);
     assert_eq!(step.item_id, first);
     assert_eq!(step.step, Step::TOP);
-    assert!(step.cold && !step.metronome && !step.wait_mode);
+    assert!(step.cold && !step.wait_mode);
     assert_eq!(step.reason, "New segment · cold probe");
     // Asking again gives the same step.
     assert_eq!(next(&sim, &mut s), Some(step));
@@ -170,7 +170,7 @@ fn the_opener_is_the_best_known_due_item_then_benefit_per_minute_ranks() {
         "{}",
         opener.reason
     );
-    assert!(opener.cold && !opener.metronome);
+    assert!(opener.cold);
     sim.play(&mut s, &opener, Some(Good));
     // Then the most benefit per minute: the one most likely forgotten.
     let second = next(&sim, &mut s).unwrap();
@@ -223,7 +223,7 @@ fn the_first_review_after_graduating_falls_due_the_next_day() {
         "{}",
         step.reason
     );
-    assert!(step.cold && !step.metronome);
+    assert!(step.cold);
     // It is the opener, with no memory state to rank by.
     assert_eq!(step.phase, Phase::Opener);
 }
@@ -471,12 +471,12 @@ fn acquisition_blocks_rotate_after_two_agains() {
             .all(|&(_, n)| n <= tuning::MAX_BLOCK_TAKES as usize),
         "{runs:?}"
     );
-    // An `Again` at 60 %: wait mode is suggested, and the metronome off.
+    // An `Again` at 60 %: wait mode is suggested.
     let wait: Vec<_> = steps.iter().filter(|s| s.wait_mode).collect();
     assert!(!wait.is_empty());
     assert!(wait
         .iter()
-        .all(|s| !s.metronome && s.reason.contains("wait mode suggested")));
+        .all(|s| s.reason.contains("wait mode suggested")));
 }
 
 /// Consecutive takes of the same base item: (item, takes).
@@ -513,7 +513,7 @@ fn a_lapse_is_repaired_at_once() {
     // The failing hand at full tempo (`learner::Ladder::repair`).
     assert_eq!(repair.step, Step::new(Hands::Left, 100));
     assert_eq!(repair.reason, "Repair · left-hand slips");
-    assert!(repair.metronome && !repair.cold);
+    assert!(!repair.cold);
     // Stepping down from it keeps to the failing hand.
     assert_eq!(
         s.step_down(&sim.learner()),
@@ -557,7 +557,6 @@ fn the_player_can_step_down_up_or_pick_a_variant() {
     );
     assert_eq!(step.item_id, l.variant(seg, bottom).unwrap());
     assert!(step.reason.ends_with("(chosen)"), "{}", step.reason);
-    assert!(step.metronome);
     sim.play(&mut s, &step, Some(Hard));
     // Pick a variant, then step up from it.
     let l = sim.learner();
@@ -633,7 +632,7 @@ fn the_session_closes_with_a_play_through() {
         (Phase::Closer, Kind::PlayThrough, chain)
     );
     assert_eq!(last.reason, "Play-through · whole piece");
-    assert!(!last.cold && !last.metronome);
+    assert!(!last.cold);
     assert_eq!(steps.iter().filter(|s| s.phase == Phase::Closer).count(), 1);
     // Saved as a warm take: its bars are exposed, not reviewed.
     let (_, _, take) = sim.log.last().unwrap();
