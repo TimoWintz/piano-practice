@@ -359,7 +359,7 @@ mod tests {
     fn cue_names_the_first_notes_and_counts_one_bar() {
         let xml = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../repertoire/scores/schumann-op68-18.musicxml"
+            "/../../repertoire/scores/silent-night.musicxml"
         ))
         .unwrap();
         let l = loaded(&xml, "5-8");
@@ -368,11 +368,11 @@ mod tests {
         assert_eq!(c.count_in_clicks, 6);
         assert_eq!(c.beats_per_bar, 6);
         assert_eq!(c.beat, Duration::from_millis(250));
-        assert!(c.heading.ends_with("bars 5–8, first time"), "{}", c.heading);
+        assert!(c.heading.ends_with("bars 5–8"), "{}", c.heading);
         let first = c.first.as_ref().unwrap();
-        assert_eq!(first.position, "bar 5 beat 1 (pass 1)");
+        assert_eq!(first.position, "bar 5 beat 1");
         assert!(!first.after_rest);
-        assert_eq!(first.hands, ["RH D4 B4", "LH G3"]);
+        assert_eq!(first.hands, ["RH D5", "LH G2"]);
         assert_eq!(cue(&l, 120.0, 0).count_in_clicks, 0);
         // Four 6/8 bars at 120 quarters: a bar every 1.5 s, 6 s in all.
         let bars: Vec<_> = c
@@ -392,12 +392,8 @@ mod tests {
         let mut left = l;
         left.segment.hands = score::Hands::Left;
         let c = cue(&left, 72.0, 1);
-        assert!(
-            c.heading.ends_with("bars 5–8, first time, left hand"),
-            "{}",
-            c.heading
-        );
-        assert_eq!(c.first.as_ref().unwrap().hands, ["LH G3"]);
+        assert!(c.heading.ends_with("bars 5–8, left hand"), "{}", c.heading);
+        assert_eq!(c.first.as_ref().unwrap().hands, ["LH G2"]);
         assert!(c.range.unwrap().1 < 72, "{:?}", c.range);
     }
 

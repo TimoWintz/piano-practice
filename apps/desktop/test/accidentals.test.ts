@@ -102,8 +102,8 @@ describe("withAccidentals", () => {
     expect(written(withAccidentals(xml))).toEqual(["natural", ""]);
   });
 
-  it("prints the sharp in Süss fel nap, bar 12, and the flat in bar 13", async () => {
-    const xml = readFileSync(join(root, "repertoire/scores/bartok-for-children-2.musicxml"), "utf8");
+  it("prints the sharp in Clementi Sonatina, bar 6, and the flats in bar 17", async () => {
+    const xml = readFileSync(join(root, "repertoire/scores/clementi-sonatina-op36-1.musicxml"), "utf8");
     const tk = new VerovioToolkit(await createVerovioModule());
     tk.setOptions({ svgAdditionalAttribute: ["measure@n"], breaks: "none" });
     const accidentalsIn = (svg: string, bar: string) => {
@@ -113,16 +113,16 @@ describe("withAccidentals", () => {
       return div.querySelectorAll(`g.measure[data-n="${bar}"] g.accid use`).length;
     };
     expect(tk.loadData(xml)).toBeTruthy();
-    expect(accidentalsIn(tk.renderToSVG(1), "12")).toBe(0);
+    expect(accidentalsIn(tk.renderToSVG(1), "6")).toBe(0);
     expect(tk.loadData(withAccidentals(xml))).toBeTruthy();
     const svg = tk.renderToSVG(1);
-    expect(accidentalsIn(svg, "12")).toBe(1);
-    expect(accidentalsIn(svg, "11")).toBe(0);
-    // Bar 13's B flat, as the source spells it: a flat, not a sharp.
+    expect(accidentalsIn(svg, "6")).toBe(1);
+    expect(accidentalsIn(svg, "5")).toBe(0);
+    // Bar 17's E flats, as the source spells them: flats, not sharps.
     const div = document.createElement("div");
     div.innerHTML = svg;
-    const glyphs = [...div.querySelectorAll('g.measure[data-n="13"] g.accid use')]
+    const glyphs = [...div.querySelectorAll('g.measure[data-n="17"] g.accid use')]
       .map((u) => u.getAttribute("xlink:href")?.slice(1, 5));
-    expect(glyphs).toEqual(["E260"]);
+    expect(glyphs).toEqual(["E260", "E260"]);
   });
 });

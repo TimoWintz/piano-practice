@@ -141,7 +141,7 @@ enum Command {
 #[derive(Subcommand)]
 enum PieceCmd {
     /// Show or set whether Auto schedule practises a piece:
-    /// `piano piece status schumann-op68-18 active`
+    /// `piano piece status minuet-in-g active`
     Status {
         /// A repertoire id, or the start of a score revision
         piece: String,
@@ -192,7 +192,7 @@ enum RepertoireCmd {
         #[arg(long, value_name = "PATH")]
         musicxml: Option<PathBuf>,
     },
-    /// Add pieces and their segments: `piano repertoire add schumann-op68-1`,
+    /// Add pieces and their segments: `piano repertoire add minuet-in-g`,
     /// or `piano repertoire add --all --level 1`
     Add {
         ids: Vec<String>,

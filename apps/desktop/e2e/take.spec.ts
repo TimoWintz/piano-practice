@@ -8,9 +8,9 @@ test("a take, its report and the player's grade", async ({ page }) => {
   await page.goto("/");
   await page.waitForSelector("#auto h2");
   expect((await page.locator("#auto").isVisible()) && !(await page.locator("#score").isVisible()), "the window opens on Auto schedule, without a score").toBe(true);
-  await openSegment(page, "The Reaper", "Bars 5–8");
+  await openSegment(page, "Minuet in G", "Bars 5–8");
   await expect(page.locator("#score .band"), "bars 5–8 are shaded").toHaveCount(4);
-  await expect(page.getByText("RH D4 B4 · LH G3"), "the cue names the first notes").toBeVisible();
+  await expect(page.getByText("RH C5 · LH A3"), "the cue names the first notes").toBeVisible();
   await expect(page.locator("#library"), "a piece's practice hides the pieces").toBeHidden();
   await shot(page, "1-ready");
 

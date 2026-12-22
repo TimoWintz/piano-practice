@@ -42,7 +42,15 @@ def build_xml_from_ly(upper_body, lower_body="s1", time="4/4", partial=None):
         "source_url": "https://example.com",
         "tempo": 100,
     }
-    meta = dict(times=times, key=r0.key, partials=partials, manual_beams=manual_beams)
+    keys = sorted(set(r0.keys)) or [(F(0), r0.key)]
+    meta = dict(
+        times=times,
+        key=r0.key,
+        keys=keys,
+        partials=partials,
+        manual_beams=manual_beams,
+        clefs=[r.clefs for r in readers],
+    )
     return build.build_musicxml(piece, staves, [], max(lengths), meta)
 
 
@@ -300,6 +308,44 @@ class BeamingTests(unittest.TestCase):
                 ("eighth", [(1, "end")]),
             ],
         )
+
+    def test_mid_piece_clef_change(self):
+        xml = build_xml_from_ly(
+            "c1 | c1 | c1",
+            "c,1 | \\clef treble c'2 \\clef bass c,2 | c,1",
+            time="4/4",
+        )
+        root = ET.fromstring(xml)
+        m2 = [m for m in root.findall(".//measure") if m.attrib["number"] == "2"][0]
+        clefs = [
+            (c.attrib.get("number"), c.findtext("sign"), c.findtext("line"))
+            for c in m2.findall("attributes/clef")
+        ]
+        self.assertEqual(clefs, [("2", "G", "2"), ("2", "F", "4")])
+
+    def test_mid_piece_key_change(self):
+        xml = build_xml_from_ly(
+            "a'1 | \\key a \\major cis''1",
+            "a,1 | \\key a \\major a,1",
+            time="4/4",
+        )
+        root = ET.fromstring(xml)
+        m2 = [m for m in root.findall(".//measure") if m.attrib["number"] == "2"][0]
+        self.assertEqual(m2.findtext("attributes/key/fifths"), "3")
+
+    def test_quintuplet(self):
+        xml = build_xml_from_ly(
+            "\\tuplet 5/4 { c'16 d' e' f' g' } a'2.",
+            "c1",
+            time="4/4",
+        )
+        root = ET.fromstring(xml)
+        m1 = [m for m in root.findall(".//measure") if m.attrib["number"] == "1"][0]
+        tmods = [
+            (tm.findtext("actual-notes"), tm.findtext("normal-notes"))
+            for tm in m1.findall("note/time-modification")
+        ]
+        self.assertEqual(tmods, [("5", "4")] * 5)
 
     def test_repertoire_scores_have_valid_beam_nesting(self):
         library = json.loads((HERE / "library.json").read_text(encoding="utf-8"))

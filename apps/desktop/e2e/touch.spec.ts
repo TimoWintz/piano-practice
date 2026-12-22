@@ -13,7 +13,7 @@ test("taps, a finger beside a note, and several fingers on the piano", async ({ 
     await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
   };
   await page.goto("/");
-  await openSegment(page, "The Reaper", "Bars 5–8", tap);
+  await openSegment(page, "Minuet in G", "Bars 5–8", tap);
   await tap(page.getByText("Take options"));
   const tempo = page.getByRole("group", { name: "Tempo" });
   const target = Number(await tempo.locator("strong").textContent());

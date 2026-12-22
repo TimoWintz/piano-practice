@@ -40,10 +40,10 @@ test("Auto schedule: a piece's status, a session and its escape hatches, then ex
   await test.step("Free play: a piece's status on its card and above its score; archive and restore its bars", async () => {
     await page.locator("#auto").getByRole("radio", { name: "Free play" }).click();
     await page.waitForSelector("#library-list .piece");
-    const reaperCard = page.locator("#library-list .piece-card", { hasText: "The Reaper" });
+    const reaperCard = page.locator("#library-list .piece-card", { hasText: "Minuet in G" });
     await reaperCard.getByRole("radio", { name: /: Active$/ }).click();
     await expect(reaperCard.getByRole("radio", { name: /: Active$/ }), "a piece card sets its practice status").toHaveAttribute("aria-checked", "true");
-    await openSegment(page, "The Reaper", "Bars 1–4");
+    await openSegment(page, "Minuet in G", "Bars 1–4");
     await expect(page.locator("#topbar .status-control").getByRole("radio", { name: /: Active$/ }), "the piece's header shows its status too").toHaveAttribute("aria-checked", "true");
     await shot(page, "21-free-status");
     const archive = page.locator("#panel .segment-tools button").first();
@@ -157,7 +157,7 @@ test("Auto schedule: a piece's status, a session and its escape hatches, then ex
 
 test("a session under way is found again after a reload", async ({ page }) => {
   await page.goto("/");
-  await activate(page, "The Reaper");
+  await activate(page, "Minuet in G");
   await page.getByRole("radiogroup", { name: "Time budget" }).getByRole("radio", { name: "10 min" }).click();
   await page.getByRole("button", { name: "Start session" }).click();
   const stepCard = page.locator("#panel .step-card");
@@ -179,6 +179,6 @@ test("a session under way is found again after a reload", async ({ page }) => {
   await card(page, "How long do you have?").waitFor();
   await expect(stepCard, "an ended session stays ended").toBeHidden();
   // The take is still there, in Free play too.
-  await openSegment(page, "The Reaper", "Bars 1–4");
+  await openSegment(page, "Minuet in G", "Bars 1–4");
   await expect(page.locator("#topbar").getByRole("button", { name: /^Bars 1–4 Last: / }), "and so is its take").toBeVisible();
 });

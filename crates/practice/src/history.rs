@@ -531,7 +531,7 @@ mod log_tests {
     fn take_file() -> midi_io::RawTake {
         midi_io::RawTake::load(
             &Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../apps/desktop/test/takes/schumann-op68-18-5-8.json"),
+                .join("../../apps/desktop/test/takes/minuet-in-g-5-8.json"),
         )
         .unwrap()
     }
@@ -539,7 +539,7 @@ mod log_tests {
     #[test]
     fn saved_takes_are_assessed_by_hand_and_rebuilt_in_order() {
         let mut st = Store::open_in_memory().unwrap();
-        let p = &repertoire::pick(&["schumann-op68-18".into()], false).unwrap()[0];
+        let p = &repertoire::pick(&["minuet-in-g".into()], false).unwrap()[0];
         let added = repertoire::add_piece(&st, p).unwrap();
         let base = st
             .segment(added.iter().find(|a| a.bars == "5-8").unwrap().id)
@@ -617,7 +617,7 @@ mod log_tests {
     #[test]
     fn a_wait_mode_take_is_saved_ungraded_and_warms_its_bars_up() {
         let mut st = Store::open_in_memory().unwrap();
-        let p = &repertoire::pick(&["schumann-op68-18".into()], false).unwrap()[0];
+        let p = &repertoire::pick(&["minuet-in-g".into()], false).unwrap()[0];
         let added = repertoire::add_piece(&st, p).unwrap();
         let base = st
             .segment(added.iter().find(|a| a.bars == "5-8").unwrap().id)

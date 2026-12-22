@@ -73,7 +73,7 @@ export function mockBackend(storage: Pick<Storage, "getItem" | "setItem"> | unde
     day: newDay(),
     session: null as MockSession | null,
   });
-  const profiles: MockProfile[] = [{ id: "default", name: "Default", added: new Set(["schumann-op68-18"]), recorded: [], reviews: new Map(), imported: true, ...fresh() }];
+  const profiles: MockProfile[] = [{ id: "default", name: "Default", added: new Set(["minuet-in-g"]), recorded: [], reviews: new Map(), imported: true, ...fresh() }];
   // The e2e test can start with more players.
   for (const name of hooks.profiles ?? []) {
     const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "profile";

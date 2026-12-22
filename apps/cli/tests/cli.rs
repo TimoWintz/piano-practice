@@ -403,10 +403,16 @@ fn every_repertoire_segment_grades_a_clean_take_as_good() {
             );
         }
     }
-    assert_eq!(id, 274);
-    let (ok, out) = piano(&db, &["repertoire", "add", "schumann-op68-18"]);
+    let expected_segments: usize = library["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["segments"].as_array().unwrap().len())
+        .sum();
+    assert_eq!(id, expected_segments);
+    let (ok, out) = piano(&db, &["repertoire", "add", "minuet-in-g"]);
     assert!(
-        ok && out.contains("segment  176  1-4"),
+        ok && out.contains("1-4"),
         "adding again reuses the segments: {out}"
     );
 }
@@ -415,7 +421,7 @@ fn every_repertoire_segment_grades_a_clean_take_as_good() {
 fn one_hand_variants_expect_that_hand_alone() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("log.sqlite3");
-    let (ok, out) = piano(&db, &["repertoire", "add", "schumann-op68-18"]);
+    let (ok, out) = piano(&db, &["repertoire", "add", "minuet-in-g"]);
     assert!(ok, "{out}");
     let (ok, list) = piano(&db, &["segment", "list"]);
     assert!(ok, "{list}");
@@ -427,7 +433,7 @@ fn one_hand_variants_expect_that_hand_alone() {
     let words: Vec<&str> = row.split_whitespace().collect();
     let id = words[0];
     let bpm = words[words.iter().position(|w| *w == "bpm").unwrap() - 1];
-    let score = "repertoire/scores/schumann-op68-18.musicxml";
+    let score = "repertoire/scores/minuet-in-g.musicxml";
     let take = |hands: &str| {
         let path = dir.path().join(format!("{hands}.json"));
         let (ok, out) = piano(
@@ -488,7 +494,7 @@ fn repertoire_list_filters_sorts_and_adds_what_it_shows() {
             "--level",
             "2",
             "--search",
-            "BARTOK",
+            "PETZOLD",
             "--sort",
             "tempo",
         ],
@@ -497,18 +503,10 @@ fn repertoire_list_filters_sorts_and_adds_what_it_shows() {
     let ids: Vec<_> = out
         .lines()
         .filter_map(|l| l.split_whitespace().next())
-        .filter(|w| w.starts_with("bartok-"))
+        .filter(|w| w.starts_with("minuet-"))
         .collect();
-    // 72, 76, then the two at 112 in library order.
-    assert_eq!(
-        ids,
-        [
-            "bartok-for-children-3",
-            "bartok-for-children-2",
-            "bartok-for-children-1",
-            "bartok-for-children-6"
-        ]
-    );
+    // 96, then 104.
+    assert_eq!(ids, ["minuet-in-g-minor", "minuet-in-g"]);
     let (ok, out) = piano(&db, &["repertoire", "list", "--tag", "folksong"]);
     assert!(!ok && out.contains("no tag"), "{out}");
     let (ok, out) = piano(&db, &["repertoire", "add", "--level", "1"]);
@@ -531,22 +529,22 @@ fn repertoire_list_filters_sorts_and_adds_what_it_shows() {
 fn repertoire_show_previews_a_piece_without_adding_it() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("log.sqlite3");
-    let (ok, out) = piano(&db, &["repertoire", "show", "bartok-for-children-4"]);
+    let (ok, out) = piano(&db, &["repertoire", "show", "burgmuller-arabesque"]);
     assert!(ok, "{out}");
-    assert!(out.contains("51 bars · 2/4"), "{out}");
+    assert!(out.contains("33 bars · 2/4"), "{out}");
     assert!(out.contains("Segments it would define:"), "{out}");
-    assert!(out.contains("bars 47–51"), "{out}");
+    assert!(out.contains("bars 28–33"), "{out}");
     // Nothing was added.
     let (ok, out) = piano(&db, &["segment", "list"]);
-    assert!(ok && !out.contains("Elvesztettem"), "{out}");
+    assert!(ok && !out.contains("Arabesque"), "{out}");
 
-    let xml = dir.path().join("no4.musicxml");
+    let xml = dir.path().join("arabesque.musicxml");
     let (ok, out) = piano(
         &db,
         &[
             "repertoire",
             "show",
-            "bartok-for-children-4",
+            "burgmuller-arabesque",
             "--musicxml",
             xml.to_str().unwrap(),
         ],

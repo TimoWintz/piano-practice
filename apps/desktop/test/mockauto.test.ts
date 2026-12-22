@@ -17,8 +17,8 @@ describe("mock Auto schedule", () => {
   it("runs a session: opener, skip, tempo, step down, then dry", async () => {
     const b = mockBackend();
     const lib = await b.library();
-    const reaper = lib.pieces.find((p) => p.title.startsWith("The Reaper"))!;
-    await b.setPieceStatus(reaper.piece_id!, "active");
+    const minuet = lib.pieces.find((p) => p.title.startsWith("Minuet in G"))!;
+    await b.setPieceStatus(minuet.piece_id!, "active");
     expect((await b.autoHome()).empty).toBeNull();
 
     let v = await b.sessionStart(10);

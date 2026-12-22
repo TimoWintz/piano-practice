@@ -50,7 +50,7 @@ test("the computer keyboard: a piano that sounds at any time, recorded only duri
   const hz = (p: number) => 440 * 2 ** ((p - 69) / 12);
   const playedKeys = async () => (await calls(page, "playKey")).map((args) => args[0] as number[]);
   await page.goto("/");
-  await openSegment(page, "The Reaper", "Bars 5–8");
+  await openSegment(page, "Minuet in G", "Bars 5–8");
   await expect(page.getByRole("radiogroup", { name: "MIDI input" }), "the piano's settings are out of the way").toHaveCount(0);
   await page.getByRole("button", { name: "Settings" }).click();
   await expect(page.locator("#keyboard"), "no piano at the bottom before keyboard mode").toBeHidden();
@@ -88,7 +88,7 @@ test("the computer keyboard: a piano that sounds at any time, recorded only duri
   await page.getByRole("button", { name: "Record" }).click();
   await page.waitForSelector(".bar-now");
   const clicks = await page.evaluate(() => window.sounds.map((x) => x[1]));
-  expect(clicks.length, "the count-in clicks sound in the window").toBeGreaterThanOrEqual(4);
+  expect(clicks.length, "the count-in clicks sound in the window").toBeGreaterThanOrEqual(3);
   expect(clicks.every((f) => f === 2000 || f === 1500), `only clicks sound (${clicks})`).toBe(true);
   await expect(page.locator("#keyboard-range"), "the piano says it is recording").toContainText("recording");
   await page.keyboard.down("z");
@@ -108,7 +108,7 @@ test("the computer keyboard: a piano that sounds at any time, recorded only duri
 
 test("hand and tempo variants: two rows of buttons", async ({ page }) => {
   await page.goto("/");
-  await openSegment(page, "The Reaper", "Bars 5–8");
+  await openSegment(page, "Minuet in G", "Bars 5–8");
   const handsRow = page.getByRole("radiogroup", { name: "Hands" });
   const speedRow = page.getByRole("radiogroup", { name: "Speed" });
   await expect(handsRow.getByRole("radio"), "bars 5–8 come in three hands").toHaveCount(3);
@@ -121,8 +121,8 @@ test("hand and tempo variants: two rows of buttons", async ({ page }) => {
   await speedRow.getByRole("radio", { name: "60%" }).click();
   await expect(page.locator(".seg-line")).toContainText("60%");
   await page.waitForSelector("#score g.note.other-hand");
-  await expect(page.locator(".seg-line"), "the heading names the variant").toContainText("Right hand · 60% tempo · 6/8 · target 60 bpm");
-  await expect(page.getByText("RH D4 B4", { exact: true }), "the cue names the right hand's first notes only").toBeVisible();
+  await expect(page.locator(".seg-line"), "the heading names the variant").toContainText("Right hand · 60% tempo · 3/4 · target 62 bpm");
+  await expect(page.getByText("RH C5", { exact: true }), "the cue names the right hand's first notes only").toBeVisible();
   const staves = await page
     .locator("#score g.measure")
     .nth(5)

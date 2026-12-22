@@ -302,7 +302,7 @@ mod tests {
     #[test]
     fn view_lists_the_segment_bars_once_with_their_passes() {
         let st = Store::open_in_memory().unwrap();
-        let p = repertoire::pick(&["schumann-op68-18".into()], false).unwrap();
+        let p = repertoire::pick(&["minuet-in-g".into()], false).unwrap();
         let segs = repertoire::add_piece(&st, &p[0]).unwrap();
         let five_to_eight = segs.iter().find(|s| s.bars == "5-8").unwrap();
         let v = segment_view(&st, five_to_eight.id).unwrap();
@@ -310,27 +310,23 @@ mod tests {
         assert_eq!(bars, ["5", "6", "7", "8"]);
         assert!(v.bars.iter().all(|b| b.passes == [1]));
         assert_eq!(v.description, "bars 5–8, first time");
-        assert!(v
-            .pdf_url
-            .unwrap()
-            .contains("schumann-op68-18-moissonneurs-a4.pdf"));
+        assert!(v.pdf_url.unwrap().contains("anna-magdalena-04-a4.pdf"));
         assert!(v.cue.first.unwrap().position.starts_with("bar 5 beat 1"));
 
-        // The whole piece: 36 written bars, the repeated ones (1-8) with two
+        // The whole piece: 32 written bars, both halves repeated with two
         // passes.
         let all = segs.iter().find(|s| s.bars == "all").unwrap();
         let v = segment_view(&st, all.id).unwrap();
-        assert_eq!(v.bars.len(), 36);
-        assert!(v.bars[..8].iter().all(|b| b.passes == [1, 2]));
-        assert!(v.bars[8..].iter().all(|b| b.passes == [1]));
-        assert_eq!(v.score_bars.len(), 36);
+        assert_eq!(v.bars.len(), 32);
+        assert!(v.bars.iter().all(|b| b.passes == [1, 2]));
+        assert_eq!(v.score_bars.len(), 32);
     }
 
     #[test]
     fn note_table_numbers_staves_and_beats() {
         let xml = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../repertoire/scores/schumann-op68-18.musicxml"
+            "/../../repertoire/scores/minuet-in-g.musicxml"
         ))
         .unwrap();
         let t = note_table(&score::parse_musicxml(&xml).unwrap());
@@ -428,12 +424,9 @@ mod tests {
 
     #[test]
     fn a_piece_is_shown_before_it_is_added() {
-        let v = piece_view("schumann-op68-18").unwrap();
-        assert_eq!(
-            v.title,
-            "The Reaper's Song, Album for the Young op. 68 no. 18"
-        );
-        assert_eq!(v.score_bars.len(), 36);
+        let v = piece_view("minuet-in-g").unwrap();
+        assert_eq!(v.title, "Minuet in G major, BWV Anh. 114");
+        assert_eq!(v.score_bars.len(), 32);
         assert!(!v.notes.is_empty());
         assert!(v.xml.contains("<score-partwise"));
         let five_to_eight = v.segments.iter().find(|s| s.spec == "5-8").unwrap();
@@ -441,11 +434,11 @@ mod tests {
         let bars: Vec<&str> = five_to_eight.bars.iter().map(|b| b.bar.as_str()).collect();
         assert_eq!(bars, ["5", "6", "7", "8"]);
         let all = v.segments.iter().find(|s| s.spec == "all").unwrap();
-        assert_eq!(all.bars.len(), 36);
+        assert_eq!(all.bars.len(), 32);
 
         // The same segments, and notes, as adding the piece defines.
         let st = Store::open_in_memory().unwrap();
-        let p = repertoire::pick(&["schumann-op68-18".into()], false).unwrap();
+        let p = repertoire::pick(&["minuet-in-g".into()], false).unwrap();
         let added = repertoire::add_piece(&st, &p[0]).unwrap();
         let specs: Vec<(&str, usize)> = added.iter().map(|a| (a.bars.as_str(), a.notes)).collect();
         let shown: Vec<(&str, usize)> = v

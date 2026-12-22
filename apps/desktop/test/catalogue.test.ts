@@ -12,10 +12,10 @@ describe("the library's filter", () => {
 
   it("asks the backend for what it shows", () => {
     expect(toQuery(NO_FILTER)).toEqual({ levels: [], tags: [], text: null, added: null, sort: "level" });
-    expect(toQuery({ text: "bartok", levels: [2], tag: "folk-song", addedOnly: true, sort: "recent" })).toEqual({
+    expect(toQuery({ text: "petzold", levels: [2], tag: "classical", addedOnly: true, sort: "recent" })).toEqual({
       levels: [2],
-      tags: ["folk-song"],
-      text: "bartok",
+      tags: ["classical"],
+      text: "petzold",
       added: true,
       sort: "recent",
     });

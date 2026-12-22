@@ -479,1102 +479,6 @@
       ]
     },
     {
-      "id": "schumann-op68-1",
-      "title": "Melody, Album for the Young op. 68 no. 1",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 2,
-      "tags": [
-        "character-piece"
-      ],
-      "tempo": 84,
-      "licence": "CC BY-SA 2.5",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-01-melodie/schumann-op68-01-melodie.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "9-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "17-20"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-01-melodie/schumann-op68-01-melodie-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-2",
-      "title": "Soldiers' March, Album for the Young op. 68 no. 2",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 2,
-      "tags": [
-        "character-piece"
-      ],
-      "tempo": 100,
-      "licence": "CC BY-SA 2.5",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-02-marche-militaire/schumann-op68-02-marche-militaire.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-8"
-        },
-        {
-          "bars": "9-16"
-        },
-        {
-          "bars": "17-24"
-        },
-        {
-          "bars": "25-32"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-02-marche-militaire/schumann-op68-02-marche-militaire-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-3",
-      "title": "Humming Song, Album for the Young op. 68 no. 3",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 2,
-      "tags": [
-        "character-piece"
-      ],
-      "tempo": 66,
-      "licence": "CC BY-SA 3.0",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 3.0; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-03-chanson-fredonnee/schumann-op68-03-chanson-fredonnee.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "9-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "17-20"
-        },
-        {
-          "bars": "21-24"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-03-chanson-fredonnee/schumann-op68-03-chanson-fredonnee-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-4",
-      "title": "Chorale, Album for the Young op. 68 no. 4",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 3,
-      "tags": [
-        "character-piece"
-      ],
-      "tempo": 72,
-      "licence": "CC BY-SA 2.5",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-04-choral/schumann-op68-04-choral.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "9-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "17-20"
-        },
-        {
-          "bars": "21-24"
-        },
-        {
-          "bars": "25-28"
-        },
-        {
-          "bars": "29-32"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-04-choral/schumann-op68-04-choral-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-5",
-      "title": "Little Piece, Album for the Young op. 68 no. 5",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 2,
-      "tags": [
-        "character-piece"
-      ],
-      "tempo": 66,
-      "licence": "CC BY-SA 2.5",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-05-petite-piece/schumann-op68-05-petite-piece.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "0-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "9-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "17-20"
-        },
-        {
-          "bars": "21-24"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-05-petite-piece/schumann-op68-05-petite-piece-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-6",
-      "title": "Poor Orphan Child, Album for the Young op. 68 no. 6",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 3,
-      "tags": [
-        "character-piece"
-      ],
-      "tempo": 50,
-      "licence": "CC BY-SA 2.5",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-06-pauvre-orpheline/schumann-op68-06-pauvre-orpheline.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "0-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "8a-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "17-20"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-06-pauvre-orpheline/schumann-op68-06-pauvre-orpheline-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-7",
-      "title": "Hunting Song, Album for the Young op. 68 no. 7",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 3,
-      "tags": [
-        "character-piece"
-      ],
-      "tempo": 108,
-      "licence": "CC BY-SA 3.0",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 3.0; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-07-chanson-du-chasseur/schumann-op68-07-chanson-du-chasseur.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "0-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "8a-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "17-20"
-        },
-        {
-          "bars": "21-24"
-        },
-        {
-          "bars": "25-28"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-07-chanson-du-chasseur/schumann-op68-07-chanson-du-chasseur-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-8",
-      "title": "The Wild Horseman, Album for the Young op. 68 no. 8",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 2,
-      "tags": [
-        "character-piece",
-        "left-hand-melody"
-      ],
-      "tempo": 120,
-      "licence": "CC BY-SA 2.5",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-08-cavalier-sauvage/schumann-op68-08-cavalier-sauvage.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "0-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "8a-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "17-20"
-        },
-        {
-          "bars": "21-24"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-08-cavalier-sauvage/schumann-op68-08-cavalier-sauvage-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-9",
-      "title": "Folk Song, Album for the Young op. 68 no. 9",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 3,
-      "tags": [
-        "character-piece"
-      ],
-      "tempo": 60,
-      "licence": "CC BY-SA 2.5",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-09-chanson-populaire/schumann-op68-09-chanson-populaire.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "9-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "17-20"
-        },
-        {
-          "bars": "21-24"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-09-chanson-populaire/schumann-op68-09-chanson-populaire-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-10",
-      "title": "The Happy Farmer, Album for the Young op. 68 no. 10",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 3,
-      "tags": [
-        "character-piece",
-        "left-hand-melody"
-      ],
-      "tempo": 84,
-      "licence": "CC BY-SA 2.5",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-10-gai-laboureur/schumann-op68-10-gai-laboureur.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "0-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "9-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "17-20"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-10-gai-laboureur/schumann-op68-10-gai-laboureur-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-11",
-      "title": "Sicilienne, Album for the Young op. 68 no. 11",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 3,
-      "tags": [
-        "character-piece"
-      ],
-      "tempo": 92,
-      "licence": "CC BY-SA 2.5",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-11-sicilienne/schumann-op68-11-sicilienne.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "0-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "8a-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "17-21"
-        },
-        {
-          "bars": "22-25"
-        },
-        {
-          "bars": "26-29"
-        },
-        {
-          "bars": "30-33"
-        },
-        {
-          "bars": "34-37"
-        },
-        {
-          "bars": "38-42"
-        },
-        {
-          "bars": "43-46"
-        },
-        {
-          "bars": "47-50"
-        },
-        {
-          "bars": "51-54"
-        },
-        {
-          "bars": "55-58"
-        },
-        {
-          "bars": "59-62"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-11-sicilienne/schumann-op68-11-sicilienne-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-12",
-      "title": "Knecht Ruprecht, Album for the Young op. 68 no. 12",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 4,
-      "tags": [
-        "character-piece",
-        "christmas",
-        "two-voices"
-      ],
-      "tempo": 96,
-      "licence": "CC BY-SA 2.5",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-12-Pere-Fouettard/schumann-op68-12-Pere-Fouettard.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-8"
-        },
-        {
-          "bars": "9-16"
-        },
-        {
-          "bars": "17-24"
-        },
-        {
-          "bars": "25-32"
-        },
-        {
-          "bars": "33-40"
-        },
-        {
-          "bars": "41-48"
-        },
-        {
-          "bars": "49-56"
-        },
-        {
-          "bars": "57-64"
-        },
-        {
-          "bars": "65-72"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-12-Pere-Fouettard/schumann-op68-12-Pere-Fouettard-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-13",
-      "title": "May, Dear May, Album for the Young op. 68 no. 13",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 4,
-      "tags": [
-        "character-piece",
-        "two-voices"
-      ],
-      "tempo": 50,
-      "licence": "CC BY-SA 2.5",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-13-Mai-cher-Mai/schumann-op68-13-Mai-cher-Mai.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "0-4"
-        },
-        {
-          "bars": "5-10"
-        },
-        {
-          "bars": "10a-14"
-        },
-        {
-          "bars": "15-18"
-        },
-        {
-          "bars": "19-22"
-        },
-        {
-          "bars": "23-26"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-13-Mai-cher-Mai/schumann-op68-13-Mai-cher-Mai-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-14",
-      "title": "Little Study, Album for the Young op. 68 no. 14",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 3,
-      "tags": [
-        "character-piece"
-      ],
-      "tempo": 120,
-      "licence": "CC BY-SA 2.5",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-14-petite-etude/schumann-op68-14-petite-etude.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-8"
-        },
-        {
-          "bars": "9-16"
-        },
-        {
-          "bars": "17-24"
-        },
-        {
-          "bars": "25-32"
-        },
-        {
-          "bars": "33-40"
-        },
-        {
-          "bars": "41-48"
-        },
-        {
-          "bars": "49-56"
-        },
-        {
-          "bars": "57-64"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-14-petite-etude/schumann-op68-14-petite-etude-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-16",
-      "title": "First Loss, Album for the Young op. 68 no. 16",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 3,
-      "tags": [
-        "character-piece"
-      ],
-      "tempo": 60,
-      "licence": "CC BY-SA 2.5",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-16-premier-chagrin/schumann-op68-16-premier-chagrin.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "0-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "9-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "16a-20"
-        },
-        {
-          "bars": "21-24"
-        },
-        {
-          "bars": "25-28"
-        },
-        {
-          "bars": "29-32"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-16-premier-chagrin/schumann-op68-16-premier-chagrin-a4.pdf"
-    },
-    {
-      "id": "schumann-op68-18",
-      "title": "The Reaper's Song, Album for the Young op. 68 no. 18",
-      "composer": "Robert Schumann",
-      "collection": "Album for the Young op. 68",
-      "level": 3,
-      "tags": [
-        "character-piece"
-      ],
-      "tempo": 100,
-      "licence": "CC BY-SA 2.5",
-      "credit": "Peters edition typeset by Philippe Hézaine for the Mutopia Project under Creative Commons Attribution-ShareAlike 2.5; converted to MusicXML for piano-practice under the same licence.",
-      "source_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-18-moissonneurs/schumann-op68-18-moissonneurs.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "9-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "17-20"
-        },
-        {
-          "bars": "21-24"
-        },
-        {
-          "bars": "25-28"
-        },
-        {
-          "bars": "29-32"
-        },
-        {
-          "bars": "33-36"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ],
-      "pdf_url": "https://www.mutopiaproject.org/ftp/SchumannR/O68/schumann-op68-18-moissonneurs/schumann-op68-18-moissonneurs-a4.pdf"
-    },
-    {
-      "id": "bartok-for-children-1",
-      "title": "Süssünk, süssünk valamit, For Children book 1 no. 1",
-      "composer": "Béla Bartók",
-      "collection": "For Children, book 1",
-      "level": 2,
-      "tags": [
-        "folk-song"
-      ],
-      "tempo": 112,
-      "licence": "CC0 1.0",
-      "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
-      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/bartok-for-children-1.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "9-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "17-20"
-        },
-        {
-          "bars": "21-24"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ]
-    },
-    {
-      "id": "bartok-for-children-2",
-      "title": "Süss fel nap, For Children book 1 no. 2",
-      "composer": "Béla Bartók",
-      "collection": "For Children, book 1",
-      "level": 2,
-      "tags": [
-        "folk-song"
-      ],
-      "tempo": 76,
-      "licence": "CC0 1.0",
-      "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
-      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/bartok-for-children-2.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "9-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "17-20"
-        },
-        {
-          "bars": "21-24"
-        },
-        {
-          "bars": "25-29"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ]
-    },
-    {
-      "id": "bartok-for-children-3",
-      "title": "Elvesztettem páromat, For Children book 1 no. 3",
-      "composer": "Béla Bartók",
-      "collection": "For Children, book 1",
-      "level": 2,
-      "tags": [
-        "folk-song"
-      ],
-      "tempo": 72,
-      "licence": "CC0 1.0",
-      "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
-      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/bartok-for-children-3.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-4"
-        },
-        {
-          "bars": "5-7"
-        },
-        {
-          "bars": "8-10"
-        },
-        {
-          "bars": "11-14"
-        },
-        {
-          "bars": "15-18"
-        },
-        {
-          "bars": "19-25"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ]
-    },
-    {
-      "id": "bartok-for-children-4",
-      "title": "Elvesztettem zsebkendőmet, For Children book 1 no. 4",
-      "composer": "Béla Bartók",
-      "collection": "For Children, book 1",
-      "level": 3,
-      "tags": [
-        "folk-song",
-        "ostinato"
-      ],
-      "tempo": 112,
-      "licence": "CC0 1.0",
-      "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
-      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/bartok-for-children-4.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-8"
-        },
-        {
-          "bars": "9-12"
-        },
-        {
-          "bars": "13-20"
-        },
-        {
-          "bars": "21-24"
-        },
-        {
-          "bars": "25-30"
-        },
-        {
-          "bars": "31-34"
-        },
-        {
-          "bars": "35-40"
-        },
-        {
-          "bars": "41-46"
-        },
-        {
-          "bars": "47-51"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ]
-    },
-    {
-      "id": "bartok-for-children-5",
-      "title": "Cickom, cickom, For Children book 1 no. 5",
-      "composer": "Béla Bartók",
-      "collection": "For Children, book 1",
-      "level": 3,
-      "tags": [
-        "folk-song"
-      ],
-      "tempo": 96,
-      "licence": "CC0 1.0",
-      "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
-      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/bartok-for-children-5.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "9-12"
-        },
-        {
-          "bars": "13-18"
-        },
-        {
-          "bars": "19-22"
-        },
-        {
-          "bars": "23-26"
-        },
-        {
-          "bars": "27-32"
-        },
-        {
-          "bars": "33-36"
-        },
-        {
-          "bars": "37-40"
-        },
-        {
-          "bars": "41-44"
-        },
-        {
-          "bars": "45-48"
-        },
-        {
-          "bars": "49-52"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ]
-    },
-    {
-      "id": "bartok-for-children-6",
-      "title": "Hej tulipán, tulipán, For Children book 1 no. 6",
-      "composer": "Béla Bartók",
-      "collection": "For Children, book 1",
-      "level": 2,
-      "tags": [
-        "folk-song",
-        "ostinato"
-      ],
-      "tempo": 112,
-      "licence": "CC0 1.0",
-      "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
-      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/bartok-for-children-6.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-8"
-        },
-        {
-          "bars": "9-16"
-        },
-        {
-          "bars": "17-20"
-        },
-        {
-          "bars": "21-28"
-        },
-        {
-          "bars": "29-32"
-        },
-        {
-          "bars": "33-40"
-        },
-        {
-          "bars": "41-44"
-        },
-        {
-          "bars": "45-49"
-        },
-        {
-          "bars": "50-57"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ]
-    },
-    {
-      "id": "bartok-for-children-7",
-      "title": "Keresd meg a tűt, For Children book 1 no. 7",
-      "composer": "Béla Bartók",
-      "collection": "For Children, book 1",
-      "level": 3,
-      "tags": [
-        "folk-song"
-      ],
-      "tempo": 66,
-      "licence": "CC0 1.0",
-      "credit": "Transcribed for piano-practice from the first edition (Rozsnyai Károly, Budapest, 1909), which is in the public domain; the transcription is dedicated to the public domain under CC0 1.0.",
-      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/bartok-for-children-7.ly",
-      "staves": [
-        "upper",
-        "lower"
-      ],
-      "midi_unfolded": true,
-      "segments": [
-        {
-          "bars": "1-4"
-        },
-        {
-          "bars": "5-8"
-        },
-        {
-          "bars": "9-12"
-        },
-        {
-          "bars": "13-16"
-        },
-        {
-          "bars": "all",
-          "name": "whole piece"
-        }
-      ]
-    },
-    {
       "id": "deck-the-halls",
       "title": "Deck the Halls (first lines)",
       "composer": "Traditional (Welsh)",
@@ -1792,6 +696,1701 @@
         },
         {
           "bars": "9-10"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "minuet-in-g",
+      "title": "Minuet in G major, BWV Anh. 114",
+      "composer": "Christian Petzold",
+      "collection": "Notebook for Anna Magdalena Bach",
+      "level": 2,
+      "tags": [
+        "classical",
+        "position-shifts"
+      ],
+      "tempo": 104,
+      "licence": "CC0 1.0",
+      "credit": "Bach-Gesellschaft edition typeset by Allen Garvin for the Mutopia Project under CC0 1.0; adapted for piano-practice under CC0 1.0.",
+      "source_url": "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh114/anna-magdalena-04/anna-magdalena-04.ly",
+      "pdf_url": "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh114/anna-magdalena-04/anna-magdalena-04-a4.pdf",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "25-28"
+        },
+        {
+          "bars": "29-32"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "minuet-in-g-minor",
+      "title": "Minuet in G minor, BWV Anh. 115",
+      "composer": "Christian Petzold",
+      "collection": "Notebook for Anna Magdalena Bach",
+      "level": 2,
+      "tags": [
+        "classical",
+        "position-shifts"
+      ],
+      "tempo": 96,
+      "licence": "CC0 1.0",
+      "credit": "Bach-Gesellschaft edition typeset by Allen Garvin for the Mutopia Project under CC0 1.0; adapted for piano-practice under CC0 1.0.",
+      "source_url": "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh115/anna-magdalena-05/anna-magdalena-05.ly",
+      "pdf_url": "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh115/anna-magdalena-05/anna-magdalena-05-a4.pdf",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "25-28"
+        },
+        {
+          "bars": "29-32"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "brahms-lullaby",
+      "title": "Lullaby (Wiegenlied), op. 49 no. 4",
+      "composer": "Johannes Brahms",
+      "level": 2,
+      "tags": [
+        "classical-theme",
+        "position-shifts"
+      ],
+      "tempo": 72,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/brahms-lullaby.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "0-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "bach-prelude-in-c",
+      "title": "Prelude in C major, BWV 846",
+      "composer": "Johann Sebastian Bach",
+      "collection": "The Well-Tempered Clavier, Book I",
+      "level": 3,
+      "tags": [
+        "classical",
+        "two-voices"
+      ],
+      "tempo": 72,
+      "licence": "CC0 1.0",
+      "credit": "Mutopia Project edition by Tobias Erbsland under CC0 1.0; adapted for piano-practice under CC0 1.0.",
+      "source_url": "https://www.mutopiaproject.org/ftp/BachJS/BWV846/wtk1-prelude1/wtk1-prelude1.ly",
+      "pdf_url": "https://www.mutopiaproject.org/ftp/BachJS/BWV846/wtk1-prelude1/wtk1-prelude1-a4.pdf",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "25-28"
+        },
+        {
+          "bars": "29-32"
+        },
+        {
+          "bars": "33-35"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "pachelbel-canon-in-d",
+      "title": "Canon in D",
+      "composer": "Johann Pachelbel",
+      "level": 3,
+      "tags": [
+        "classical-theme",
+        "ostinato"
+      ],
+      "tempo": 68,
+      "licence": "CC0 1.0",
+      "credit": "Work in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/pachelbel-canon-in-d.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-25"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "clementi-sonatina-op36-1",
+      "title": "Sonatina in C major, op. 36 no. 1 (1st mvt)",
+      "composer": "Muzio Clementi",
+      "collection": "Six Sonatinas, op. 36",
+      "level": 3,
+      "tags": [
+        "classical",
+        "position-shifts"
+      ],
+      "tempo": 108,
+      "licence": "CC0 1.0",
+      "credit": "G. Schirmer (1893) edition typeset by Brian D. Rude for the Mutopia Project under CC0 1.0; first movement adapted for piano-practice under CC0 1.0.",
+      "source_url": "https://www.mutopiaproject.org/ftp/ClementiM/O36/sonatina-1/sonatina-1.ly",
+      "pdf_url": "https://www.mutopiaproject.org/ftp/ClementiM/O36/sonatina-1/sonatina-1-a4.pdf",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-15"
+        },
+        {
+          "bars": "16-19"
+        },
+        {
+          "bars": "20-23"
+        },
+        {
+          "bars": "24-27"
+        },
+        {
+          "bars": "28-31"
+        },
+        {
+          "bars": "32-35"
+        },
+        {
+          "bars": "36-38"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "satie-gymnopedie-1",
+      "title": "Gymnopédie No. 1",
+      "composer": "Erik Satie",
+      "collection": "Trois Gymnopédies",
+      "level": 3,
+      "tags": [
+        "classical",
+        "character-piece"
+      ],
+      "tempo": 72,
+      "licence": "CC0 1.0",
+      "credit": "Mutopia Project edition by Evin Robertson under CC0 1.0; left-hand chords placed on the lower staff for piano-practice under CC0 1.0.",
+      "source_url": "https://www.mutopiaproject.org/ftp/SatieE/gymnopedie_1/gymnopedie_1.ly",
+      "pdf_url": "https://www.mutopiaproject.org/ftp/SatieE/gymnopedie_1/gymnopedie_1-a4.pdf",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-21"
+        },
+        {
+          "bars": "22-25"
+        },
+        {
+          "bars": "26-31"
+        },
+        {
+          "bars": "32-39"
+        },
+        {
+          "bars": "40-47"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "satie-gnossienne-1",
+      "title": "Gnossienne No. 1",
+      "composer": "Erik Satie",
+      "collection": "Trois Gnossiennes",
+      "level": 3,
+      "tags": [
+        "classical",
+        "character-piece",
+        "ostinato"
+      ],
+      "tempo": 80,
+      "licence": "CC BY-SA 4.0",
+      "credit": "Editions Salabert (1913) edition typeset by Knute Snortum for the Mutopia Project under Creative Commons Attribution-ShareAlike 4.0; barred and adapted for piano-practice under the same licence.",
+      "source_url": "https://www.mutopiaproject.org/ftp/SatieE/Gnossienne/no_1/no_1.ly",
+      "pdf_url": "https://www.mutopiaproject.org/ftp/SatieE/Gnossienne/no_1/no_1-a4.pdf",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-9"
+        },
+        {
+          "bars": "10-13"
+        },
+        {
+          "bars": "14-19"
+        },
+        {
+          "bars": "20-23"
+        },
+        {
+          "bars": "24-27"
+        },
+        {
+          "bars": "28-31"
+        },
+        {
+          "bars": "32-37"
+        },
+        {
+          "bars": "38-41"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "chopin-prelude-op28-7",
+      "title": "Prelude in A major, op. 28 no. 7",
+      "composer": "Frédéric Chopin",
+      "collection": "Preludes, op. 28",
+      "level": 3,
+      "tags": [
+        "classical",
+        "character-piece"
+      ],
+      "tempo": 72,
+      "licence": "CC0 1.0",
+      "credit": "Edition Peters typeset by Magnus Lewis-Smith for the Mutopia Project under CC0 1.0; adapted for piano-practice under CC0 1.0.",
+      "source_url": "https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-7/Chop-28-7-lys/chopin_prelude_op28_no7.ly",
+      "pdf_url": "https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-7/Chop-28-7-a4.pdf",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "0-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "chopin-prelude-op28-4",
+      "title": "Prelude in E minor, op. 28 no. 4",
+      "composer": "Frédéric Chopin",
+      "collection": "Preludes, op. 28",
+      "level": 3,
+      "tags": [
+        "classical",
+        "character-piece"
+      ],
+      "tempo": 52,
+      "licence": "CC0 1.0",
+      "credit": "Edition Peters (1879) typeset by Magnus Lewis-Smith for the Mutopia Project under CC0 1.0; adapted for piano-practice under CC0 1.0.",
+      "source_url": "https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-4/Chop-28-4.ly",
+      "pdf_url": "https://www.mutopiaproject.org/ftp/ChopinFF/O28/Chop-28-4/Chop-28-4-a4.pdf",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "0-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-25"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "burgmuller-arabesque",
+      "title": "Arabesque, op. 100 no. 2",
+      "composer": "Friedrich Burgmüller",
+      "collection": "25 Easy and Progressive Studies, op. 100",
+      "level": 3,
+      "tags": [
+        "classical",
+        "character-piece",
+        "left-hand-melody"
+      ],
+      "tempo": 108,
+      "licence": "CC0 1.0",
+      "credit": "Collection Litolff (19th century) edition typeset by Bas Wassink for the Mutopia Project under CC0 1.0; adapted for piano-practice under CC0 1.0.",
+      "source_url": "https://www.mutopiaproject.org/ftp/BurgmullerJFF/O100/25EF-02/25EF-02.ly",
+      "pdf_url": "https://www.mutopiaproject.org/ftp/BurgmullerJFF/O100/25EF-02/25EF-02-a4.pdf",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-6"
+        },
+        {
+          "bars": "7-10"
+        },
+        {
+          "bars": "11-15"
+        },
+        {
+          "bars": "16-19"
+        },
+        {
+          "bars": "20-23"
+        },
+        {
+          "bars": "24-27"
+        },
+        {
+          "bars": "28-33"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "swan-lake-theme",
+      "title": "Swan Lake (Main Theme)",
+      "composer": "Pyotr Ilyich Tchaikovsky",
+      "level": 3,
+      "tags": [
+        "classical-theme",
+        "position-shifts"
+      ],
+      "tempo": 72,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/swan-lake-theme.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "jingle-bells-full",
+      "title": "Jingle Bells (full)",
+      "composer": "James Lord Pierpont",
+      "level": 3,
+      "tags": [
+        "song",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 116,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/jingle-bells-full.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "25-28"
+        },
+        {
+          "bars": "29-32"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "deck-the-halls-full",
+      "title": "Deck the Halls (full)",
+      "composer": "Traditional (Welsh)",
+      "level": 3,
+      "tags": [
+        "folk-song",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 112,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/deck-the-halls-full.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "we-wish-you-full",
+      "title": "We Wish You a Merry Christmas (full)",
+      "composer": "Traditional (English)",
+      "level": 3,
+      "tags": [
+        "folk-song",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 120,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/we-wish-you-full.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "0-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "o-christmas-tree-full",
+      "title": "O Christmas Tree (full)",
+      "composer": "Traditional (German)",
+      "level": 3,
+      "tags": [
+        "folk-song",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 92,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/o-christmas-tree-full.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "0-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "good-king-wenceslas-full",
+      "title": "Good King Wenceslas (full)",
+      "composer": "Traditional (Finnish)",
+      "level": 3,
+      "tags": [
+        "folk-song",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 104,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/good-king-wenceslas-full.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-17"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "o-come-all-ye-faithful",
+      "title": "O Come, All Ye Faithful (Adeste Fideles)",
+      "composer": "John Francis Wade",
+      "level": 3,
+      "tags": [
+        "song",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 96,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/o-come-all-ye-faithful.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "0-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "hark-the-herald-angels-sing",
+      "title": "Hark! The Herald Angels Sing",
+      "composer": "Felix Mendelssohn",
+      "level": 3,
+      "tags": [
+        "song",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 108,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/hark-the-herald-angels-sing.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "the-first-noel",
+      "title": "The First Noel",
+      "composer": "Traditional (English)",
+      "level": 3,
+      "tags": [
+        "folk-song",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 96,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/the-first-noel.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "0-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "angels-we-have-heard",
+      "title": "Angels We Have Heard on High",
+      "composer": "Traditional (French)",
+      "level": 3,
+      "tags": [
+        "folk-song",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 104,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/angels-we-have-heard.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-14"
+        },
+        {
+          "bars": "15-22"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "greensleeves",
+      "title": "Greensleeves (What Child Is This)",
+      "composer": "Traditional (English)",
+      "level": 3,
+      "tags": [
+        "folk-song",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 76,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/greensleeves.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "0-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "god-rest-ye-merry",
+      "title": "God Rest Ye Merry, Gentlemen",
+      "composer": "Traditional (English)",
+      "level": 3,
+      "tags": [
+        "folk-song",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 108,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/god-rest-ye-merry.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "0-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-19"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "we-three-kings",
+      "title": "We Three Kings of Orient Are",
+      "composer": "John Henry Hopkins Jr.",
+      "level": 3,
+      "tags": [
+        "song",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 108,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/we-three-kings.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "25-28"
+        },
+        {
+          "bars": "29-32"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "carol-of-the-bells",
+      "title": "Carol of the Bells (Shchedryk)",
+      "composer": "Mykola Leontovych",
+      "level": 3,
+      "tags": [
+        "folk-song",
+        "christmas",
+        "ostinato",
+        "left-hand-melody",
+        "position-shifts"
+      ],
+      "tempo": 132,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/carol-of-the-bells.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "25-28"
+        },
+        {
+          "bars": "29-32"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "o-holy-night",
+      "title": "O Holy Night (Cantique de Noël)",
+      "composer": "Adolphe Adam",
+      "level": 4,
+      "tags": [
+        "song",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 68,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/o-holy-night.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "25-28"
+        },
+        {
+          "bars": "29-32"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "nutcracker-sugar-plum",
+      "title": "Dance of the Sugar Plum Fairy",
+      "composer": "Pyotr Ilyich Tchaikovsky",
+      "level": 3,
+      "tags": [
+        "classical-theme",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 76,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/nutcracker-sugar-plum.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-6"
+        },
+        {
+          "bars": "7-10"
+        },
+        {
+          "bars": "11-14"
+        },
+        {
+          "bars": "15-18"
+        },
+        {
+          "bars": "19-24"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "nutcracker-march",
+      "title": "March, from The Nutcracker",
+      "composer": "Pyotr Ilyich Tchaikovsky",
+      "level": 3,
+      "tags": [
+        "classical-theme",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 120,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/nutcracker-march.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "nutcracker-waltz-of-the-flowers",
+      "title": "Waltz of the Flowers, from The Nutcracker",
+      "composer": "Pyotr Ilyich Tchaikovsky",
+      "level": 3,
+      "tags": [
+        "classical-theme",
+        "christmas",
+        "position-shifts"
+      ],
+      "tempo": 138,
+      "licence": "CC0 1.0",
+      "credit": "Melody in the public domain; piano arrangement written for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/nutcracker-waltz-of-the-flowers.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-8"
+        },
+        {
+          "bars": "9-16"
+        },
+        {
+          "bars": "17-24"
+        },
+        {
+          "bars": "25-32"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "fur-elise",
+      "title": "Für Elise, WoO 59",
+      "composer": "Ludwig van Beethoven",
+      "level": 4,
+      "tags": [
+        "classical",
+        "character-piece",
+        "position-shifts"
+      ],
+      "tempo": 72,
+      "licence": "CC0 1.0",
+      "credit": "Adapted from the Mutopia Project edition by Stelios Samelis (Mutopia-2015/08/18-931, based on Breitkopf & Härtel, 1888), placed in the public domain under CC0 1.0.",
+      "source_url": "https://github.com/MutopiaProject/MutopiaProject/blob/master/ftp/BeethovenLv/WoO59/fur_Elise_WoO59/fur_Elise_WoO59.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "0-7"
+        },
+        {
+          "bars": "10-16"
+        },
+        {
+          "bars": "17-23"
+        },
+        {
+          "bars": "24-31"
+        },
+        {
+          "bars": "32-36"
+        },
+        {
+          "bars": "37-43"
+        },
+        {
+          "bars": "44-50"
+        },
+        {
+          "bars": "51-57"
+        },
+        {
+          "bars": "58-64"
+        },
+        {
+          "bars": "65-72"
+        },
+        {
+          "bars": "73-80"
+        },
+        {
+          "bars": "81-87"
+        },
+        {
+          "bars": "88-94"
+        },
+        {
+          "bars": "95-101"
+        },
+        {
+          "bars": "102-105"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "moonlight-sonata-1",
+      "title": "Moonlight Sonata, op. 27 no. 2 (1st mvt)",
+      "composer": "Ludwig van Beethoven",
+      "level": 4,
+      "tags": [
+        "classical",
+        "two-voices",
+        "position-shifts"
+      ],
+      "tempo": 54,
+      "licence": "CC BY-SA 2.5",
+      "credit": "Adapted from the Mutopia Project edition by Stewart Holmes (Mutopia-2007/02/11-276, based on Berners, 1908), licensed under CC BY-SA 2.5.",
+      "source_url": "https://github.com/MutopiaProject/MutopiaProject/blob/master/ftp/BeethovenLv/O27/moonlight/moonlight1-a4.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-8"
+        },
+        {
+          "bars": "9-15"
+        },
+        {
+          "bars": "16-22"
+        },
+        {
+          "bars": "23-27"
+        },
+        {
+          "bars": "28-35"
+        },
+        {
+          "bars": "36-41"
+        },
+        {
+          "bars": "42-48"
+        },
+        {
+          "bars": "49-55"
+        },
+        {
+          "bars": "56-59"
+        },
+        {
+          "bars": "60-65"
+        },
+        {
+          "bars": "66-69"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "mozart-sonata-k545-1",
+      "title": "Piano Sonata No. 16 in C major, K. 545 (1st mvt)",
+      "composer": "Wolfgang Amadeus Mozart",
+      "level": 4,
+      "tags": [
+        "classical",
+        "position-shifts"
+      ],
+      "tempo": 126,
+      "licence": "CC BY-SA 4.0",
+      "credit": "Adapted from the Mutopia Project edition by Alejandro Sierra (Mutopia-2013/09/01-998), licensed under CC BY-SA 4.0.",
+      "source_url": "https://github.com/MutopiaProject/MutopiaProject/blob/master/ftp/MozartWA/KV545/K545-1/K545-1.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-12"
+        },
+        {
+          "bars": "13-17"
+        },
+        {
+          "bars": "18-21"
+        },
+        {
+          "bars": "22-25"
+        },
+        {
+          "bars": "26-28"
+        },
+        {
+          "bars": "29-34"
+        },
+        {
+          "bars": "35-41"
+        },
+        {
+          "bars": "42-45"
+        },
+        {
+          "bars": "46-51"
+        },
+        {
+          "bars": "52-57"
+        },
+        {
+          "bars": "58-62"
+        },
+        {
+          "bars": "63-66"
+        },
+        {
+          "bars": "67-70"
+        },
+        {
+          "bars": "71-73"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "mozart-alla-turca",
+      "title": "Rondo Alla Turca, from Sonata K. 331",
+      "composer": "Wolfgang Amadeus Mozart",
+      "level": 4,
+      "tags": [
+        "classical",
+        "position-shifts"
+      ],
+      "tempo": 120,
+      "licence": "CC0 1.0",
+      "credit": "Adapted from the Mutopia Project edition by Rune Zedeler and Chris Sawer (Mutopia-2015/08/13-108), placed in the public domain under CC0 1.0.",
+      "source_url": "https://github.com/MutopiaProject/MutopiaProject/blob/master/ftp/MozartWA/KV331/KV331_3_RondoAllaTurca/KV331_3_RondoAllaTurca.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "0-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-16"
+        },
+        {
+          "bars": "17-24"
+        },
+        {
+          "bars": "25-32"
+        },
+        {
+          "bars": "33-40"
+        },
+        {
+          "bars": "41-48"
+        },
+        {
+          "bars": "49-56"
+        },
+        {
+          "bars": "57-64"
+        },
+        {
+          "bars": "65-72"
+        },
+        {
+          "bars": "73-80"
+        },
+        {
+          "bars": "81-88"
+        },
+        {
+          "bars": "89-96"
+        },
+        {
+          "bars": "97-104"
+        },
+        {
+          "bars": "105-112"
+        },
+        {
+          "bars": "113-120"
+        },
+        {
+          "bars": "121-128"
+        },
+        {
+          "bars": "129-135"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "chopin-waltz-a-minor",
+      "title": "Waltz in A minor, B. 150",
+      "composer": "Frédéric Chopin",
+      "level": 4,
+      "tags": [
+        "classical",
+        "character-piece",
+        "position-shifts"
+      ],
+      "tempo": 126,
+      "licence": "CC0 1.0",
+      "credit": "Work in the public domain; urtext transcription prepared for piano-practice and dedicated to the public domain under CC0 1.0.",
+      "source_url": "https://github.com/TimoWintz/piano-practice/blob/main/repertoire/sources/chopin-waltz-a-minor.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "0-4"
+        },
+        {
+          "bars": "5-8"
+        },
+        {
+          "bars": "9-12"
+        },
+        {
+          "bars": "13-16"
+        },
+        {
+          "bars": "17-20"
+        },
+        {
+          "bars": "21-24"
+        },
+        {
+          "bars": "25-28"
+        },
+        {
+          "bars": "29-32"
+        },
+        {
+          "bars": "33-36"
+        },
+        {
+          "bars": "37-40"
+        },
+        {
+          "bars": "41-44"
+        },
+        {
+          "bars": "45-48"
+        },
+        {
+          "bars": "49-52"
+        },
+        {
+          "bars": "53-56"
+        },
+        {
+          "bars": "all",
+          "name": "whole piece"
+        }
+      ]
+    },
+    {
+      "id": "joplin-the-entertainer",
+      "title": "The Entertainer",
+      "composer": "Scott Joplin",
+      "level": 4,
+      "tags": [
+        "classical",
+        "character-piece",
+        "position-shifts"
+      ],
+      "tempo": 80,
+      "licence": "CC0 1.0",
+      "credit": "Adapted from the Mutopia Project edition by Chris Sawer and Simon Albrecht (Mutopia-2016/11/25-263, based on the 1902 original edition), placed in the public domain under CC0 1.0.",
+      "source_url": "https://github.com/MutopiaProject/MutopiaProject/blob/master/ftp/JoplinS/entertainer/entertainer.ly",
+      "staves": [
+        "upper",
+        "lower"
+      ],
+      "midi_unfolded": true,
+      "segments": [
+        {
+          "bars": "1-4"
+        },
+        {
+          "bars": "5-12"
+        },
+        {
+          "bars": "13-19"
+        },
+        {
+          "bars": "22-29"
+        },
+        {
+          "bars": "30-35"
+        },
+        {
+          "bars": "40-47"
+        },
+        {
+          "bars": "48-55"
+        },
+        {
+          "bars": "56-63"
+        },
+        {
+          "bars": "64-70"
+        },
+        {
+          "bars": "73-76"
+        },
+        {
+          "bars": "77-84"
+        },
+        {
+          "bars": "85-90"
         },
         {
           "bars": "all",
