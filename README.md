@@ -270,7 +270,7 @@ why it was chosen now, the time left above it and the takes so far.
   **Step up** or a step of the ladder change it for the block.
 - **Wait mode** is switched on when the planner suggests it (a 60 % take
   that fell apart); a completed wait-mode pass brings back the timed 60 %
-  step. It can be switched on or off at any step.
+  step. It can be switched on or off, except on a play-through.
 - The **metronome** is always off until you switch it on, and is off again
   at the next step. A cold review never offers it (it would no longer be
   cold).
