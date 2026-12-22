@@ -1,8 +1,8 @@
 //! `piano plan`: what Auto schedule would pick in a session of some
 //! minutes, and why, without playing anything.
 //!
-//! Each step is played as if it went well: a take graded `Good` (a wait-mode
-//! pass played to the end) is added to the learner's input, never to the
+//! Each step is played as if it went well: a timed take graded `Good` is
+//! added to the learner's input, never to the
 //! log, and the clock moves on by the take's estimate. So a probe graduates
 //! its segment, a ladder climbs, and the caps on new material hold as they
 //! would. The session remembers the bars it played and never offers them
@@ -90,18 +90,14 @@ pub fn preview(st: &Store, at: At, minutes: f64) -> Result<Preview> {
             }),
         }
         last = Some(key);
-        let (rating, guidance) = if step.wait_mode {
-            (None, Guidance::Wait)
-        } else {
-            (Some(Rating::Good), Guidance::None)
-        };
+        let rating = Some(Rating::Good);
         input.takes.push(TakeRecord {
             take_id,
             item_id: step.item_id,
             at: now,
             day: at.today,
             rating,
-            guidance,
+            guidance: Guidance::None,
             reached_end: true,
             played: true,
             cold_review: step.cold,

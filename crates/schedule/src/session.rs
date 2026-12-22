@@ -52,8 +52,8 @@ pub struct StepView {
     pub tempo_percent: u32,
     /// Play it as a cold review: unguided, keep-going, feedback after.
     pub cold: bool,
-    /// Wait mode is suggested: switched on for the take, unless the player
-    /// switches it off.
+    /// Wait mode is suggested: the take is timed all the same, unless the
+    /// player switches wait mode on.
     pub wait_mode: bool,
     /// Seconds one take is expected to last, and the step (its mini-block).
     pub take_secs: f64,

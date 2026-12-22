@@ -268,12 +268,11 @@ why it was chosen now, the time left above it and the takes so far.
 - **Learning** and **repair** steps run short mini-blocks on the ladder
   (right hand, left hand, both hands, at 60, 80 and 100 %). **Step down**,
   **Step up** or a step of the ladder change it for the block.
-- **Wait mode** is switched on when the planner suggests it (a 60 % take
-  that fell apart); a completed wait-mode pass brings back the timed 60 %
-  step. It can be switched on or off, except on a play-through.
-- The **metronome** is always off until you switch it on, and is off again
-  at the next step. A cold review never offers it (it would no longer be
-  cold).
+- **Wait mode** and the **metronome** are always off until you switch them
+  on, and are off again at the next step. The planner suggests wait mode
+  after a 60 % take that fell apart; a completed wait-mode pass brings back
+  the timed 60 % step. A cold review never offers the metronome (it would
+  no longer be cold), nor a play-through wait mode.
 - **Next item** skips the item for the rest of the practice day (until
   4 a.m.), in every session that day. The **target tempo** `−`/`+` and
   **Archive segment** re-plan at once.

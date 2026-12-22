@@ -88,9 +88,11 @@ test("Auto schedule: a piece's status, a session and its escape hatches, then ex
     await page.getByRole("button", { name: "Continue ›" }).click();
   });
 
-  await test.step("2. Acquisition at both hands 60 %, wait mode suggested and on", async () => {
+  await test.step("2. Acquisition at both hands 60 %, wait mode suggested but off", async () => {
     await expect(stepCard).toContainText("wait mode suggested");
-    await expect(page.getByLabel("Wait mode (suggested)"), "a suggested wait mode is switched on").toBeChecked();
+    await expect(page.getByLabel("Wait mode (suggested)"), "a suggested wait mode is left to the player").not.toBeChecked();
+    await page.locator(".session-toggles .toggle", { hasText: "Wait mode" }).click();
+    await expect(page.getByLabel("Wait mode (suggested)"), "who can switch it on").toBeChecked();
     await expect(page.locator("#topbar .seg-line"), "at both hands, 60%").toContainText("Both hands · 60%");
     // The target tempo, inline: the plan follows.
     const target = Number(await page.locator(".session-tempo strong").textContent());

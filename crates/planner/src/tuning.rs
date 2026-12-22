@@ -13,10 +13,6 @@ pub const DEFAULT_SECS_PER_MEASURE: f64 = 4.0;
 /// Seconds around each take: getting ready, and reading its report.
 pub const TAKE_OVERHEAD_SECS: f64 = 15.0;
 
-/// How much longer an untimed wait-mode pass lasts than a timed take of the
-/// same step.
-pub const WAIT_MODE_SLOWDOWN: f64 = 1.5;
-
 /// Below this many seconds left, the session ends.
 pub const MIN_STEP_SECS: f64 = 20.0;
 
