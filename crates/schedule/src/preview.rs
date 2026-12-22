@@ -92,8 +92,6 @@ pub fn preview(st: &Store, at: At, minutes: f64) -> Result<Preview> {
         last = Some(key);
         let (rating, guidance) = if step.wait_mode {
             (None, Guidance::Wait)
-        } else if step.metronome {
-            (Some(Rating::Good), Guidance::Metronome)
         } else {
             (Some(Rating::Good), Guidance::None)
         };

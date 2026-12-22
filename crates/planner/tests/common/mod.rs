@@ -211,8 +211,6 @@ impl Sim {
     pub fn play(&mut self, session: &mut Session, step: &PlanStep, rating: Option<Rating>) {
         let (rating, guidance) = if step.wait_mode {
             (None, Guidance::Wait)
-        } else if step.metronome {
-            (rating, Guidance::Metronome)
         } else {
             (rating, Guidance::None)
         };

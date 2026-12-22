@@ -26,10 +26,6 @@ name: string, spec: string, kind: StepKind, phase: StepPhase, hands: Hands, temp
  */
 cold: boolean, 
 /**
- * Whether the metronome starts on (always toggleable).
- */
-metronome: boolean, 
-/**
  * Wait mode is suggested: switched on for the take, unless the player
  * switches it off.
  */

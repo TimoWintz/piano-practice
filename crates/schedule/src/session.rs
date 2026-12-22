@@ -52,8 +52,6 @@ pub struct StepView {
     pub tempo_percent: u32,
     /// Play it as a cold review: unguided, keep-going, feedback after.
     pub cold: bool,
-    /// Whether the metronome starts on (always toggleable).
-    pub metronome: bool,
     /// Wait mode is suggested: switched on for the take, unless the player
     /// switches it off.
     pub wait_mode: bool,
@@ -381,7 +379,6 @@ impl Names {
             hands: s.step.hands,
             tempo_percent: s.step.tempo_percent,
             cold: s.cold,
-            metronome: s.metronome,
             wait_mode: s.wait_mode,
             take_secs: s.take_secs.round(),
             est_secs: s.est_secs.round(),

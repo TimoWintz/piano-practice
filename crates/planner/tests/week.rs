@@ -84,15 +84,6 @@ fn a_week_of_daily_practice() {
                     "day {d}: a Maintaining piece got {s:?}"
                 );
             }
-            // The metronome: off for cold passes and the play-through; on
-            // below full tempo or with one hand, unless in wait mode.
-            if s.cold || s.kind == Kind::PlayThrough {
-                assert!(!s.metronome);
-            } else if !s.wait_mode
-                && (s.step.tempo_percent < 100 || s.step.hands != score::Hands::Both)
-            {
-                assert!(s.metronome, "{s:?}");
-            }
         }
     }
 

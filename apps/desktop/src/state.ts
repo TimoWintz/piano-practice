@@ -36,8 +36,9 @@ export const state = {
   sessionAt: 0,
   /** The minutes picked for the next session; kept between runs. */
   budget: Number(storageGet("budget") ?? 15) || 15,
-  /** The step's metronome and wait mode, as the planner suggested them or
-   * the player switched them, for the step they were set for. */
+  /** The step's wait mode, as the planner suggested it or the player
+   * switched it, and its metronome, off unless the player switched it on,
+   * for the step they were set for. */
   stepOpts: null as { key: string; metronome: boolean; wait: boolean } | null,
   /** The session's step last recorded: what the top bar names during its
    * take and report. */

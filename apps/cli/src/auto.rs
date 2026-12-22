@@ -184,8 +184,6 @@ fn step_line(s: &StepView) -> String {
         "cold"
     } else if s.wait_mode {
         "wait mode"
-    } else if s.metronome {
-        "metronome"
     } else {
         "warm"
     };

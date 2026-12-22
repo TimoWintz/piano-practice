@@ -53,10 +53,6 @@ pub struct PlanStep {
     /// Play it as a cold review: unguided, keep-going, feedback after. True
     /// for cold reviews and probes.
     pub cold: bool,
-    /// Whether the metronome starts on: for steps below full tempo or with
-    /// one hand, never for cold passes or a play-through. Always
-    /// toggleable.
-    pub metronome: bool,
     /// Whether wait mode is suggested.
     pub wait_mode: bool,
     /// The seconds one take is expected to last, its report included.

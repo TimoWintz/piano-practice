@@ -233,7 +233,6 @@ export class MockSession {
       hands: b.step.hands,
       tempo_percent: b.step.pct,
       cold,
-      metronome: !cold && b.kind !== "play_through" && !b.wait && !top,
       wait_mode: b.wait && !cold,
       take_secs: 30,
       est_secs: b.kind === "acquisition" ? 90 : 30,
