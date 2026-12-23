@@ -300,7 +300,8 @@ pub struct TakeSettings {
     pub thresholds: Thresholds,
     /// The guidance given during the take, if any.
     pub guidance: Guidance,
-    /// Where the take came from: `live` or a file name.
+    /// Where the take came from: `live` (MIDI), `microphone`, `keyboard` or
+    /// a file name.
     pub source: String,
 }
 

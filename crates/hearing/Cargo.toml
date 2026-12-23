@@ -1,0 +1,18 @@
+[package]
+name = "hearing"
+description = "Hears the notes of an acoustic piano: a small neural network over the microphone's sound, and live capture with cpal"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Live sound from a microphone. Needs ALSA headers on Linux.
+live = ["dep:cpal"]
+
+[dependencies]
+anyhow.workspace = true
+cpal = { workspace = true, optional = true }
+
+[dev-dependencies]
+hound.workspace = true

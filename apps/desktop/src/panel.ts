@@ -9,7 +9,7 @@ import { addPiece } from "./library";
 import type { Phase } from "./phase";
 import { currentGroup, selectSegment } from "./practice";
 import { openTake, reportPanel } from "./review";
-import { openSettings } from "./settings";
+import { inputProblem, openSettings } from "./settings";
 import { state } from "./state";
 import { segmentControls } from "./status";
 import { type Settings, storageSet } from "./storage";
@@ -179,7 +179,7 @@ export function readyPanel(): Node[] {
   // fix is in Settings.
   const problem = s.keyboard
     ? "You will play on the computer keyboard, not the piano."
-    : state.portsError ?? (state.ports && state.ports.inputs.length > 1 && !s.port ? "Several MIDI inputs: choose the piano." : null);
+    : inputProblem();
   if (problem) out.push(h("div", { class: "notice with-action" }, h("span", {}, problem), h("button", { class: "ghost", onclick: () => openSettings() }, "Settings")));
   out.push(takeOptions(v.target_bpm));
   if (state.takes.length) {

@@ -17,6 +17,10 @@ use std::path::Path;
 
 pub const TAKE_FORMAT: &str = "piano-take/1";
 
+/// What the device of a take heard by a microphone starts with (see
+/// [`RawTake::by_ear`]).
+pub const MICROPHONE: &str = "Microphone: ";
+
 /// The lines around a take file written inside another text file, such as
 /// a report the desktop app saves: [`RawTake::load`] reads the take
 /// between them, so such a file can be replayed as it is.
@@ -85,6 +89,15 @@ pub struct PedalChange {
 }
 
 impl RawTake {
+    /// Whether the take was heard by a microphone rather than sent by the
+    /// piano: only its notes and when they start are known, not how hard or
+    /// how long the keys were pressed, nor the pedal.
+    pub fn by_ear(&self) -> bool {
+        self.device
+            .as_ref()
+            .is_some_and(|d| d.starts_with(MICROPHONE))
+    }
+
     /// Notes in onset order (ties broken by pitch), and sustain-pedal changes.
     pub fn notes_and_pedal(&self) -> (Vec<PlayedNote>, Vec<PedalChange>) {
         let mut notes: Vec<PlayedNote> = Vec::new();

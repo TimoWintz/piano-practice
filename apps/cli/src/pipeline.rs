@@ -4,7 +4,7 @@
 pub use practice::pipeline::*;
 
 use crate::TakeOpts;
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use midi_io::RawTake;
 use practice::report::{self, ReportContext};
 use score::{load_file, Score, Segment, Q};
@@ -282,6 +282,43 @@ pub fn save_and_report(
     Ok(())
 }
 
+/// A take file, or a WAV recording of a piano playing `expected`, heard as
+/// the desktop app hears its microphone (see `practice::listening`).
+pub fn load_take(path: &Path, expected: &[score::ExpectedNote], target: f64) -> Result<RawTake> {
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+    {
+        return RawTake::load(path);
+    }
+    let mut wav =
+        hound::WavReader::open(path).with_context(|| format!("reading {}", path.display()))?;
+    let spec = wav.spec();
+    let samples: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Float => wav.samples::<f32>().collect::<Result<_, _>>()?,
+        hound::SampleFormat::Int => {
+            let full = 2f32.powi(spec.bits_per_sample as i32 - 1);
+            let samples = wav.samples::<i32>();
+            samples
+                .map(|s| s.map(|s| s as f32 / full))
+                .collect::<Result<_, _>>()?
+        }
+    };
+    let channels = spec.channels.max(1) as usize;
+    let mono: Vec<f32> = samples
+        .chunks_exact(channels)
+        .map(|c| c.iter().sum::<f32>() / channels as f32)
+        .collect();
+    let mut listener = hearing::Listener::new(spec.sample_rate);
+    listener.push(&mono);
+    let end_us = mono.len() as u64 * 1_000_000 / spec.sample_rate as u64;
+    let name = path.display().to_string();
+    let heard = listener.finish();
+    Ok(practice::listening::settle(
+        expected, &heard, target, &name, end_us,
+    ))
+}
+
 pub fn check(
     score_path: &Path,
     bars: &str,
@@ -296,14 +333,15 @@ pub fn check(
         hands,
         ..Segment::resolve(&score, bars)?
     };
-    let raw = RawTake::load(take)?;
     let th = load_thresholds(th)?;
     let target = valid_tempo(
         tempo
             .or(score.tempo_at(segment.start, Q::from_integer(0)))
             .unwrap_or(DEFAULT_BPM),
     )?;
-    let e = eval::evaluate(&segment.expected_notes(&score), &raw, target, &th);
+    let expected = segment.expected_notes(&score);
+    let raw = load_take(take, &expected, target)?;
+    let e = eval::evaluate(&expected, &raw, target, &th);
     if json {
         println!("{}", serde_json::to_string_pretty(&e)?);
     } else {

@@ -19,6 +19,13 @@ pub struct TakeRequest {
     /// the MIDI piano, to try things out.
     #[serde(default)]
     pub keyboard: bool,
+    /// Listen to the piano with a microphone instead of MIDI, for a piano
+    /// without it.
+    #[serde(default)]
+    pub microphone: bool,
+    /// Which microphone; `None` takes the system's own choice.
+    #[serde(default)]
+    pub microphone_name: Option<String>,
     #[serde(default)]
     pub cold: bool,
     /// Another tempo than the segment's target, for this take.

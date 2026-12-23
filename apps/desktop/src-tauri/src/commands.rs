@@ -385,6 +385,8 @@ pub async fn midi_ports(app: AppHandle) -> Res<Ports> {
             Ok(Ports {
                 inputs: midi_io::live::list_inputs().map_err(anyhow_err)?,
                 outputs: midi_io::live::list_outputs().map_err(anyhow_err)?,
+                // Without a list, the system's own choice can still be used.
+                microphones: hearing::live::list_microphones().unwrap_or_default(),
             })
         }
         #[cfg(not(feature = "live"))]
@@ -476,6 +478,10 @@ fn record_and_save(
             )?,
             "keyboard",
         ),
+        None if req.microphone => (
+            record_microphone(&loaded, cue, req, stop, sink)?,
+            "microphone",
+        ),
         None => (record_midi(cue, &req.capture, stop, sink)?, "live"),
     };
     let settings = TakeSettings {
@@ -516,6 +522,29 @@ fn record_midi(
     _: Sink,
 ) -> anyhow::Result<midi_io::RawTake> {
     anyhow::bail!("this build has no live MIDI support; the computer keyboard still works")
+}
+
+#[cfg(feature = "live")]
+fn record_microphone(
+    loaded: &pipeline::Loaded,
+    cue: &practice::cue::Cue,
+    req: &TakeRequest,
+    stop: Arc<AtomicBool>,
+    sink: Sink,
+) -> anyhow::Result<midi_io::RawTake> {
+    let name = req.microphone_name.as_deref();
+    practice::capture::record_microphone(loaded, cue, &req.capture, name, stop, sink)
+}
+
+#[cfg(not(feature = "live"))]
+fn record_microphone(
+    _: &pipeline::Loaded,
+    _: &practice::cue::Cue,
+    _: &TakeRequest,
+    _: Arc<AtomicBool>,
+    _: Sink,
+) -> anyhow::Result<midi_io::RawTake> {
+    anyhow::bail!("this build cannot use the microphone; the computer keyboard still works")
 }
 
 /// A MIDI message from the window's virtual piano, stamped as it arrives.

@@ -54,14 +54,16 @@ enum Command {
     /// Pieces that come with the app, with segments already defined
     #[command(subcommand)]
     Repertoire(RepertoireCmd),
-    /// Save a take file, grade it and print the report
+    /// Save a take file (or a WAV recording of a piano), grade it and print
+    /// the report
     Grade {
         segment: i64,
         take: PathBuf,
         #[command(flatten)]
         opts: TakeOpts,
     },
-    /// Evaluate a take file against a score without saving anything
+    /// Evaluate a take file (or a WAV recording of a piano) against a score
+    /// without saving anything
     Check {
         score: PathBuf,
         /// Bars, e.g. `5-8`, `1.2-4.2` (bar.pass) or `all`
@@ -380,14 +382,11 @@ fn run(cli: Cli) -> Result<()> {
             ref take,
             ref opts,
         } => {
-            let raw = midi_io::RawTake::load(take)?;
-            pipeline::save_and_report(
-                &mut open()?,
-                segment,
-                raw,
-                &take.display().to_string(),
-                opts,
-            )
+            let mut st = open()?;
+            let l = practice::pipeline::load_segment(&st, segment)?;
+            let target = practice::pipeline::valid_tempo(opts.tempo.unwrap_or(l.row.target_bpm))?;
+            let raw = pipeline::load_take(take, &l.segment.expected_notes(&l.score), target)?;
+            pipeline::save_and_report(&mut st, segment, raw, &take.display().to_string(), opts)
         }
         Command::Check {
             ref score,

@@ -132,9 +132,9 @@ export async function startTake() {
     // Notes held from before the take are not part of it.
     releaseKeys();
     state.keyTake = true;
-    // Record (a click or Space) is a gesture, which lets audio start.
-    synth.start();
   }
+  // Record (a click or Space) is a gesture, which lets audio start.
+  if (s.keyboard || s.microphone) synth.start();
   // The score is engraved large before the count-in, not during it.
   await score.setLarge(true);
   // Stopped (Space) before it started.
@@ -144,6 +144,8 @@ export async function startTake() {
     await state.api.startTake({
       segment: v.segment_id,
       keyboard: s.keyboard,
+      microphone: s.microphone,
+      microphone_name: s.microphoneName,
       // Wait mode is guidance: never a cold attempt.
       cold: o.cold && !o.wait,
       tempo: state.tempo,
@@ -166,11 +168,14 @@ export async function startTake() {
 
 export function onCaptureEvent(e: CaptureEvent) {
   const before = state.phase;
-  // The count-in and the metronome, when the window sounds the notes.
-  if ((before.kind === "starting" || before.kind === "recording") && state.keyTake && windowSound() && state.settings.click !== "off") {
-    if (e.event === "count" || e.event === "tick") synth.click(e.n === 1);
+  // The count-in and the metronome, when the window sounds the notes, or
+  // when a microphone listens: clicks it does not take for notes.
+  const listening = state.settings.microphone;
+  if ((before.kind === "starting" || before.kind === "recording") && (listening || (state.keyTake && windowSound())) && state.settings.click !== "off") {
+    const click = (n: number) => synth.click(n === 1, listening);
+    if (e.event === "count" || e.event === "tick") click(e.n);
     // Without the metronome the count-in ends unheard, matching MIDI capture.
-    else if (e.event === "play" && (sessionTakeOptions()?.metronome ?? state.settings.metronome) && e.beat != null) synth.click(e.beat === 1);
+    else if (e.event === "play" && (sessionTakeOptions()?.metronome ?? state.settings.metronome) && e.beat != null) click(e.beat);
   }
   if (before.kind === "starting" || before.kind === "recording") showWait(e);
   const next = capture(before, e, Date.now());

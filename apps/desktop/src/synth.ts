@@ -88,15 +88,24 @@ export class Synth {
     for (const p of [...this.voices.keys()]) this.noteOff(p);
   }
 
-  /** A count-in or metronome click; the first beat of a bar is higher. */
-  click(accent: boolean) {
+  /** A count-in or metronome click; the first beat of a bar is higher.
+   * While a microphone listens to the piano, clicks are above the sounds it
+   * goes by (CUTOFF in crates/hearing/src/resample.rs), and start softly
+   * enough to stay there. */
+  click(accent: boolean, listening = false) {
     const ctx = this.ctx;
     if (!ctx || !this.out) return;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
-    osc.frequency.value = accent ? 2000 : 1500;
+    osc.frequency.value = listening ? (accent ? 8000 : 6500) : accent ? 2000 : 1500;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(accent ? 0.5 : 0.35, t);
+    const peak = accent ? 0.5 : 0.35;
+    if (listening) {
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.exponentialRampToValueAtTime(peak, t + 0.005);
+    } else {
+      gain.gain.setValueAtTime(peak, t);
+    }
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
     osc.connect(gain).connect(this.out);
     osc.start(t);

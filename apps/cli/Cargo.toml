@@ -16,6 +16,8 @@ serde_json.workspace = true
 clap.workspace = true
 chrono.workspace = true
 score.workspace = true
+hearing.workspace = true
+hound.workspace = true
 midi_io = { workspace = true, default-features = false }
 eval.workspace = true
 store.workspace = true

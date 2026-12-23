@@ -8,7 +8,7 @@ publish.workspace = true
 [features]
 default = []
 # Live capture with a count-in. Needs ALSA headers on Linux.
-live = ["midi_io/live"]
+live = ["midi_io/live", "hearing/live"]
 
 [dependencies]
 anyhow.workspace = true
@@ -19,6 +19,7 @@ serde_json.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 score.workspace = true
+hearing.workspace = true
 midi_io = { workspace = true, default-features = false }
 eval.workspace = true
 store.workspace = true

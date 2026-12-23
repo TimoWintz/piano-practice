@@ -14,7 +14,7 @@ tauri-build = { version = "2", features = [] }
 
 [features]
 default = ["live"]
-live = ["practice/live"]
+live = ["practice/live", "hearing/live"]
 
 [dependencies]
 anyhow.workspace = true
@@ -25,6 +25,7 @@ practice.workspace = true
 schedule.workspace = true
 learner.workspace = true
 chrono.workspace = true
+hearing.workspace = true
 midi_io = { workspace = true, default-features = false }
 store.workspace = true
 eval.workspace = true

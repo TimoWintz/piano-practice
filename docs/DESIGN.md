@@ -4,14 +4,14 @@ Nov 29, 2026 · @Timothée Wintz
 
 ## Vision and scope
 
-A native piano practice app that decides what to practise each day with an Anki-style memory model, instead of fixed lessons. It grades recorded performances from MIDI and keeps working when practice is irregular.
+A native piano practice app that decides what to practise each day with an Anki-style memory model, instead of fixed lessons. It grades recorded performances from MIDI, or from a microphone, and keeps working when practice is irregular.
 
 | Decision | Choice |
 | --- | --- |
 | Learners | Adults, late beginner to early intermediate; basic notation reading assumed |
 | First user | The author, a late beginner who can play some pieces with effort |
 | Level ceiling | One level above the first user's current "not yet"; it rises with them |
-| Input | MIDI only (digital piano over USB); no microphone |
+| Input | MIDI (digital piano over USB); a microphone for a piano without it, which hears notes and when they start, nothing more |
 | Display | Notation only; no falling notes, no keyboard view |
 | Platforms | Windows first, Android later |
 | Licence | Personal, open source; content public domain or openly licensed |
@@ -210,6 +210,7 @@ piano/
     domain/   # value types the log, learner and planner share
     score/    # MusicXML import, note IDs, hands, segments, unfolded repeats
     midi_io/  # timestamped MIDI input/output (midir)
+    hearing/  # notes from the sound of a piano (Basic Pitch), microphones (cpal)
     eval/     # alignment, metrics, rating mapping
     learner/  # fsrs wrapper, acquisition controller (tempo ladder)
     planner/  # session for a time budget, interleaving constraints
@@ -219,6 +220,16 @@ piano/
     cli/      # milestone 1
     desktop/  # Tauri, later
 ```
+
+### Microphone
+
+A microphone take becomes a take like any other before it is evaluated: note-ons at a constant velocity, from a device whose name starts with `Microphone: `, saved with source `microphone`. The evaluator is the same, except that it reports no velocities for such a take; note lengths and the pedal are absent because the take holds no note-offs.
+
+- **The model** is Spotify's [Basic Pitch](https://github.com/spotify/basic-pitch) (Apache-2.0, 36,000 weights), run by a small engine of our own in `crates/hearing`; a test holds it to the original's output. It runs on the computer, and the sound is neither saved nor sent anywhere.
+- **Two hearings.** During the take each note is judged about 0.2 s after it is struck, which is enough to follow the player and for wait mode. When the take ends the whole sound is judged again, with what came after each note, and that is what is graded.
+- **The score helps decide.** A written note, at the time it is due, needs little evidence to count; a note that is not written needs a lot. A note that may be only the overtones of a lower one gets the benefit of the doubt. The errors this leaves are mostly slips an octave from a note played with them, and notes in dense chords.
+- **Clicks** come from the computer at 6.5 and 8 kHz, above what the model is given to hear, so that they are not taken for notes.
+- **Only the notes heard are kept**, so `replay` evaluates them again but does not listen again. The CLI reads WAV recordings to try the listening itself.
 
 ### Aligner
 

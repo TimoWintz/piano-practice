@@ -16,8 +16,10 @@
 
 use crate::cue::Cue;
 use crate::follower::Follower;
+use crate::listening::{self, Ear};
 use crate::wait::{Step, WaitFollower};
-use midi_io::{RawTake, TimedMessage};
+use hearing::{Heard, Sound};
+use midi_io::{CaptureFailure, RawTake, TimedMessage, MICROPHONE};
 use score::NoteId;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -771,20 +773,44 @@ pub fn record_virtual(
     stop: Arc<AtomicBool>,
     sink: Sink,
 ) -> anyhow::Result<RawTake> {
-    let start = Instant::now();
-    sink(CaptureEvent::Opened {
-        input: device.into(),
-    });
     let out = if args.click_port.is_some() || pick_output {
-        open_told(
+        Some((
             args.click_port.as_deref(),
-            None,
             "no MIDI output picked, so nothing is heard",
-            &sink,
-        )
+        ))
     } else {
         None
     };
+    Ok(record_keys(
+        cue,
+        args,
+        device,
+        out,
+        Instant::now(),
+        keys,
+        stop,
+        sink,
+    ))
+}
+
+/// The capture of [`record_virtual`] and [`record_heard`]: keys pressed, by
+/// whatever tells of them, on a take whose clock starts at `start`. `out`
+/// names the MIDI output to open, if any, and what to say without one.
+#[allow(clippy::too_many_arguments)]
+fn record_keys(
+    cue: &Cue,
+    args: &CaptureSettings,
+    device: &str,
+    out: Option<(Option<&str>, &str)>,
+    start: Instant,
+    keys: Keys,
+    stop: Arc<AtomicBool>,
+    sink: Sink,
+) -> RawTake {
+    sink(CaptureEvent::Opened {
+        input: device.into(),
+    });
+    let out = out.and_then(|(selector, none)| open_told(selector, None, none, &sink));
     let out = Arc::new(Mutex::new(out));
     let done = Arc::new(AtomicBool::new(false));
     let listener = Listener::new(cue, args, sink);
@@ -837,12 +863,184 @@ pub fn record_virtual(
     }
     messages.sort_by_key(|m| m.t_us);
     let last = messages.last().map_or(0, |m| m.t_us);
-    Ok(RawTake {
+    RawTake {
         device: Some(device.into()),
         messages,
         end_us: end_us.max(last),
         capture_failure: None,
-    })
+    }
+}
+
+/// Sound still listened to after a take: the network needs what follows a
+/// note to hear it.
+const RING_OUT: Duration = Duration::from_millis(350);
+/// Sound missing for longer than this (the computer was too busy) is filled
+/// with silence, so that what follows keeps its time.
+const GAP: Duration = Duration::from_millis(60);
+
+/// Record a take from a microphone called `name`, which sends `rate`
+/// samples a second to `sound` (see [`crate::listening`]). Same count-in,
+/// bars, stop flag, silence timeout and time limit as [`record_virtual`],
+/// about 0.2 s behind the player. No clicks are sent: the caller sounds
+/// them, above [`hearing::resample::CUTOFF`] so that they are not heard as
+/// notes.
+#[allow(clippy::too_many_arguments)]
+pub fn record_heard(
+    l: &crate::pipeline::Loaded,
+    cue: &Cue,
+    args: &CaptureSettings,
+    name: &str,
+    rate: u32,
+    sound: mpsc::Receiver<Sound>,
+    stop: Arc<AtomicBool>,
+    sink: Sink,
+) -> anyhow::Result<RawTake> {
+    let start = Instant::now();
+    let (tx, keys) = mpsc::channel();
+    let done = Arc::new(AtomicBool::new(false));
+    let ears = {
+        let (done, mut ear) = (done.clone(), Ear::new(cue, args.wait));
+        std::thread::spawn(move || {
+            let mut hearing = Hearing::new(rate);
+            let mut until: Option<Instant> = None;
+            loop {
+                match sound.recv_timeout(Duration::from_millis(20)) {
+                    Ok(Sound::Samples(at, samples)) => {
+                        for (at, h) in hearing.hear(at, &samples) {
+                            if ear.hears(&h) {
+                                let _ = tx.send((at, listening::key(h.pitch)));
+                            }
+                        }
+                    }
+                    Ok(Sound::Lost(reason)) => {
+                        hearing.lost = Some((Instant::now(), reason));
+                        break;
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                if done.load(Ordering::SeqCst)
+                    && Instant::now() >= *until.get_or_insert_with(|| Instant::now() + RING_OUT)
+                {
+                    break;
+                }
+            }
+            hearing
+        })
+    };
+    // Without clicks sent over MIDI.
+    let mut raw = record_keys(cue, args, name, None, start, keys, stop, sink.clone());
+    done.store(true, Ordering::SeqCst);
+    let hearing = ears
+        .join()
+        .map_err(|_| anyhow::anyhow!("listening to the microphone failed"))?;
+    raw.device = Some(format!("{MICROPHONE}{name}"));
+    raw.capture_failure = hearing.failure(start);
+    if let Some(f) = &raw.capture_failure {
+        sink(CaptureEvent::CaptureFailed {
+            reason: f.reason.clone(),
+        });
+    }
+    // In wait mode the score moved on with the notes as they were heard:
+    // they are the take.
+    if !args.wait {
+        let heard = hearing.finish(start, raw.end_us);
+        let expected = l.segment.expected_notes(&l.score);
+        raw.messages =
+            listening::settle(&expected, &heard, cue.target_bpm, name, raw.end_us).messages;
+    }
+    Ok(raw)
+}
+
+/// Open the microphone `microphone` names, or the system's own choice, and
+/// record a take from it.
+#[cfg(feature = "live")]
+pub fn record_microphone(
+    l: &crate::pipeline::Loaded,
+    cue: &Cue,
+    args: &CaptureSettings,
+    microphone: Option<&str>,
+    stop: Arc<AtomicBool>,
+    sink: Sink,
+) -> anyhow::Result<RawTake> {
+    let (tx, sound) = mpsc::channel();
+    let m = hearing::live::Microphone::open(microphone, tx)?;
+    record_heard(l, cue, args, &m.name, m.rate, sound, stop, sink)
+}
+
+/// The sound of a take, on the clock of its microphone.
+struct Hearing {
+    listener: hearing::Listener,
+    rate: u32,
+    /// When the first sample was picked up, and how many came since.
+    from: Option<Instant>,
+    samples: u64,
+    /// Whether anything but digital silence came.
+    sounded: bool,
+    lost: Option<(Instant, String)>,
+}
+
+impl Hearing {
+    fn new(rate: u32) -> Hearing {
+        Hearing {
+            listener: hearing::Listener::new(rate),
+            rate,
+            from: None,
+            samples: 0,
+            sounded: false,
+            lost: None,
+        }
+    }
+
+    /// Samples picked up from `at` on: the notes heard now, and when they
+    /// were played.
+    fn hear(&mut self, at: Instant, samples: &[f32]) -> Vec<(Instant, Heard)> {
+        let from = *self.from.get_or_insert(at);
+        let due = from + Duration::from_secs_f64(self.samples as f64 / self.rate as f64);
+        let mut heard = Vec::new();
+        let gap = at.saturating_duration_since(due);
+        if gap > GAP {
+            let silence = vec![0.0; (gap.as_secs_f64() * self.rate as f64) as usize];
+            self.samples += silence.len() as u64;
+            heard = self.listener.push(&silence);
+        }
+        self.samples += samples.len() as u64;
+        self.sounded |= samples.iter().any(|&s| s != 0.0);
+        heard.extend(self.listener.push(samples));
+        let when = |h: Heard| (from + Duration::from_secs_f64(h.at), h);
+        heard.into_iter().map(when).collect()
+    }
+
+    /// Why the take cannot be graded, if the microphone did not do its part.
+    fn failure(&self, start: Instant) -> Option<CaptureFailure> {
+        if let Some((at, reason)) = &self.lost {
+            return Some(CaptureFailure {
+                at_us: at.saturating_duration_since(start).as_micros() as u64,
+                reason: format!("the microphone stopped: {reason}"),
+            });
+        }
+        (!self.sounded).then(|| CaptureFailure {
+            at_us: 0,
+            reason: "no sound came from the microphone; is it muted, or not allowed for this app?"
+                .into(),
+        })
+    }
+
+    /// Every note that may have been played in a take from `start` until
+    /// `end_us`, on its clock.
+    fn finish(self, start: Instant, end_us: u64) -> Vec<Heard> {
+        let Some(from) = self.from else {
+            return Vec::new();
+        };
+        let before = start.saturating_duration_since(from).as_secs_f64();
+        let after = from.saturating_duration_since(start).as_secs_f64();
+        let mut heard = self.listener.finish();
+        for h in &mut heard {
+            h.at += after - before;
+        }
+        heard.retain(|h| h.at >= 0.0 && h.at * 1e6 <= end_us as f64);
+        heard
+    }
 }
 
 #[cfg(test)]
@@ -868,6 +1066,119 @@ mod tests {
         assert_eq!(remove_echoes(&mut raw, &[(395_000, 0, 108)]), 1);
         assert_eq!(raw.messages.len(), 2);
         assert_eq!(raw.messages[0].bytes[1], 60);
+    }
+
+    /// Play `notes`, as (seconds, pitch), to a microphone in real time, on
+    /// bars 1–2 of the five-finger piece at 240; what the capture makes of
+    /// it. The microphone is lost at `lost` seconds, if at all.
+    fn heard(
+        notes: &[(f64, u8)],
+        seconds: f64,
+        lost: Option<f64>,
+        wait: bool,
+    ) -> (RawTake, Vec<CaptureEvent>) {
+        const RATE: u32 = 24_000;
+        let xml = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/scores/five_finger_c.musicxml"
+        ))
+        .unwrap();
+        let l = crate::testutil::loaded(&xml, "1-2");
+        let cue = crate::cue::cue(&l, 240.0, 0);
+        let (tx, sound) = mpsc::channel();
+        let notes = notes.to_vec();
+        std::thread::spawn(move || {
+            let from = Instant::now();
+            let size = RATE / 50;
+            for k in 0..(seconds * 50.0) as u32 {
+                let at = from + Duration::from_millis(20) * k;
+                std::thread::sleep(at.saturating_duration_since(Instant::now()));
+                if lost.is_some_and(|s| k as f64 / 50.0 >= s) {
+                    let _ = tx.send(Sound::Lost("unplugged".into()));
+                    return;
+                }
+                let sample = |i: u32| {
+                    let t = (k * size + i) as f64 / RATE as f64;
+                    let strike = |&(on, pitch): &(f64, u8)| {
+                        let (s, f) = (t - on, 440.0 * 2f64.powf((pitch as f64 - 69.0) / 12.0));
+                        let wave = |h: i32| {
+                            (std::f64::consts::TAU * f * h as f64 * s).sin() / (h as f64).powf(1.5)
+                        };
+                        if s < 0.0 {
+                            return 0.0;
+                        }
+                        (1..6).map(wave).sum::<f64>() * (-5.0 * s).exp() * 0.2
+                    };
+                    notes.iter().map(strike).sum::<f64>() as f32
+                };
+                if tx
+                    .send(Sound::Samples(at, (0..size).map(sample).collect()))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink: Sink = {
+            let events = events.clone();
+            Arc::new(move |e| events.lock().unwrap().push(e))
+        };
+        let args = CaptureSettings {
+            wait,
+            silence: 1.0,
+            ..CaptureSettings::default()
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let raw = record_heard(&l, &cue, &args, "test", RATE, sound, stop, sink).unwrap();
+        let events = events.lock().unwrap().clone();
+        (raw, events)
+    }
+
+    /// The segment's notes, played a quarter of a second to the quarter.
+    fn five_finger() -> Vec<(f64, u8)> {
+        let xml = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/scores/five_finger_c.musicxml"
+        ))
+        .unwrap();
+        let l = crate::testutil::loaded(&xml, "1-2");
+        let expected = l.segment.expected_notes(&l.score);
+        let note = |n: &score::ExpectedNote| (0.5 + score::q_to_f64(n.onset) / 4.0, n.pitch);
+        expected.iter().map(note).collect()
+    }
+
+    #[test]
+    fn a_microphone_hears_a_take_and_its_end() {
+        let notes = five_finger();
+        let (raw, events) = heard(&notes, 6.0, None, false);
+        assert_eq!(raw.device.as_deref(), Some("Microphone: test"));
+        assert_eq!(raw.capture_failure, None);
+        let mut played: Vec<u8> = raw.messages.iter().map(|m| m.bytes[1]).collect();
+        let mut written: Vec<u8> = notes.iter().map(|n| n.1).collect();
+        played.sort();
+        written.sort();
+        assert_eq!(played, written);
+        assert!(events.contains(&CaptureEvent::End), "{events:?}");
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, CaptureEvent::Bar { index: 1, .. })));
+    }
+
+    #[test]
+    fn wait_mode_moves_on_with_what_a_microphone_hears() {
+        let (raw, events) = heard(&five_finger(), 7.0, None, true);
+        assert!(events.contains(&CaptureEvent::Completed), "{events:?}");
+        assert!(!raw.messages.is_empty());
+    }
+
+    #[test]
+    fn a_microphone_lost_or_silent_is_a_capture_failure() {
+        let (raw, _) = heard(&five_finger(), 3.0, Some(1.2), false);
+        assert!(raw.capture_failure.unwrap().reason.contains("unplugged"));
+        // Nothing but digital silence: muted, or not allowed.
+        let (raw, _) = heard(&[], 0.5, None, false);
+        assert!(raw.capture_failure.unwrap().reason.contains("muted"));
     }
 
     #[test]

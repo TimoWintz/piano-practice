@@ -154,7 +154,14 @@ pub fn evaluate_with(
             &mut staccato_held,
         )
     };
-    let (right, left) = (hand(Hand::Right), hand(Hand::Left));
+    let (mut right, mut left) = (hand(Hand::Right), hand(Hand::Left));
+    if take.by_ear() {
+        // How hard the keys were struck was not heard. (Nor for how long:
+        // the notes have no end, so no length was measured either.)
+        for h in [&mut right, &mut left] {
+            (h.velocity_mean, h.velocity_sd) = (None, None);
+        }
+    }
     let voicing = match (right.velocity_mean, left.velocity_mean) {
         (Some(r), Some(l)) => Some(r3(r - l)),
         _ => None,

@@ -259,7 +259,7 @@ export function mockBackend(storage: Pick<Storage, "getItem" | "setItem"> | unde
       return { ...s, target_bpm: bpm, cue };
     },
     async ports() {
-      return { inputs: ["Digital Piano MIDI 1"], outputs: ["Digital Piano MIDI 1", "Midi Through Port-0"] };
+      return { inputs: ["Digital Piano MIDI 1"], outputs: ["Digital Piano MIDI 1", "Midi Through Port-0"], microphones: ["Built-in Microphone", "USB Microphone"] };
     },
     async startTake(req) {
       const s = await backend.segment(req.segment);

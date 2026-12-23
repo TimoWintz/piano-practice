@@ -31,11 +31,12 @@ impl Arrangement {
     }
 }
 
-/// The MIDI ports the window offers.
+/// The MIDI ports and microphones the window offers.
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct Ports {
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
+    pub microphones: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

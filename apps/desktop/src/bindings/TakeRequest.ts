@@ -9,7 +9,16 @@ export type TakeRequest = { segment: number,
  * Play on the computer keyboard (the window's virtual piano) instead of
  * the MIDI piano, to try things out.
  */
-keyboard: boolean, cold: boolean, 
+keyboard: boolean, 
+/**
+ * Listen to the piano with a microphone instead of MIDI, for a piano
+ * without it.
+ */
+microphone: boolean, 
+/**
+ * Which microphone; `None` takes the system's own choice.
+ */
+microphone_name: string | null, cold: boolean, 
 /**
  * Another tempo than the segment's target, for this take.
  */

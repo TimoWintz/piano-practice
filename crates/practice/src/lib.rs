@@ -10,6 +10,7 @@ pub mod follower;
 pub mod history;
 pub mod items;
 pub mod labels;
+pub mod listening;
 pub mod pipeline;
 pub mod profiles;
 pub mod repertoire;

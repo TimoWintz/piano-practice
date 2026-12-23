@@ -1,7 +1,8 @@
 # piano-practice
 
-A piano practice app that grades MIDI performances against a score and
-schedules practice with a spaced-repetition memory model.
+A piano practice app that grades performances, from MIDI or a microphone,
+against a score and schedules practice with a spaced-repetition memory
+model.
 See [docs/DESIGN.md](docs/DESIGN.md) for the design.
 
 **Milestone 2** adds scheduling: the desktop app opens on **Auto
@@ -29,7 +30,8 @@ cargo build --release
 ```
 
 The binary is `target/release/piano`. It needs nothing else on any
-platform: it reads takes from files and never opens a MIDI port.
+platform: it reads takes from files and never opens a MIDI port or a
+microphone.
 
 ## Install with cargo
 
@@ -168,10 +170,29 @@ used last in focus (Enter takes it, the arrows move between the names);
 with only one, it opens that one. A take must end before the profile can
 change.
 
-**Settings** holds what is set once: the MIDI input, the click sound and
-where the clicks go, and the computer keyboard. When something there would
+**Settings** holds what is set once: the MIDI input or the microphone, the
+click sound and where the clicks go, and the computer keyboard. When something there would
 stop a take (no piano found, several inputs and none chosen), the panel
 says so beside a button that opens it.
+
+**With an acoustic piano**, or one with no MIDI, turn on *Microphone instead
+of MIDI* in Settings, and choose the microphone if the computer's choice is
+not the right one. The app then listens: Record, the score that follows you,
+wait mode and the report work as with MIDI. Put the microphone near the
+piano, in a quiet room, with nothing else playing. The clicks come from the
+computer, very high, so that they are not taken for notes. The sound stays on
+the computer and is not saved, only the notes heard in it. macOS and Windows
+may ask to allow the microphone, or need it allowed in their privacy settings.
+
+A microphone is less certain than a cable, so prefer MIDI if the piano has it:
+
+- It hears which notes are played and when, but not how hard or how long: the
+  report has no dynamics, note lengths or pedal.
+- The score is used to settle doubts, so a soft note that was played is
+  rarely called missed; but a slip can go unseen, above all one an octave
+  from a note played with it. In fast or dense pieces a played note is
+  sometimes called missed. Correct the grade in the report when it is wrong.
+- The score follows you about 0.2 s late.
 
 **Without a piano**, turn on *Computer keyboard instead of the piano* in
 Settings. A full piano appears along the bottom of the window,
@@ -307,6 +328,7 @@ piano import piece.musicxml              # also .mxl; prints bars, tempo, unsupp
 piano bars piece.musicxml                # unfolded bar order with repeat passes
 piano segment add piece.musicxml 5-8 --name "B section" --tempo 92
 piano grade 1 take.json --cold           # save and grade a take file, print the report
+piano grade 1 take.wav                   # the same, from a recording of the piano's sound
 piano replay 7                           # re-evaluate take 7 and compare with what was stored
 piano show 7                             # print the stored report
 piano takes
@@ -357,6 +379,7 @@ piano export 7 take7.json
   evaluation.
 
 `piano check score.musicxml 1-4 take.json` evaluates a take without touching the log.
+It takes a WAV recording too, heard as the desktop app hears its microphone.
 
 ## What the report contains
 
@@ -380,6 +403,7 @@ piano export 7 take7.json
 crates/domain   value types the log, learner and planner share: item types, piece status
 crates/score    MusicXML import, note and occurrence IDs, hands, repeats, segments
 crates/midi_io  timestamped takes, take files, live capture (midir)
+crates/hearing  notes from the sound of a piano: the Basic Pitch model, microphones
 crates/eval     alignment, metrics, rating
 crates/store    append-only SQLite event log: pieces, items and their settings, takes
 crates/practice the loop both apps share: cue, capture, saving and reviewing takes

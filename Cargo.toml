@@ -4,6 +4,7 @@ members = [
     "crates/domain",
     "crates/score",
     "crates/midi_io",
+    "crates/hearing",
     "crates/eval",
     "crates/store",
     "crates/practice",
@@ -20,6 +21,7 @@ default-members = [
     "crates/domain",
     "crates/score",
     "crates/midi_io",
+    "crates/hearing",
     "crates/eval",
     "crates/store",
     "crates/practice",
@@ -38,6 +40,7 @@ publish = false
 [workspace.dependencies]
 domain = { path = "crates/domain" }
 score = { path = "crates/score" }
+hearing = { path = "crates/hearing" }
 midi_io = { path = "crates/midi_io", default-features = false }
 eval = { path = "crates/eval" }
 store = { path = "crates/store" }
@@ -58,6 +61,8 @@ miniz_oxide = "0.8"
 rusqlite = { version = "0.32", features = ["bundled"] }
 clap = { version = "4", features = ["derive"] }
 midir = "0.10"
+cpal = "0.16"
+hound = "3.5"
 chrono = "0.4"
 # FSRS 6, as used by Anki (docs/DESIGN.md, Technical architecture).
 fsrs = { version = "=6.6.2", default-features = false }
@@ -65,3 +70,8 @@ dirs = "5"
 tempfile = "3"
 # TypeScript types for the desktop window, generated from the Rust ones.
 ts-rs = { version = "12", features = ["no-serde-warnings"] }
+
+# Hearing the piano keeps up with the player only when optimised, also in a
+# development build.
+[profile.dev.package.hearing]
+opt-level = 3
